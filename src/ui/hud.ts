@@ -142,8 +142,9 @@ export class HUD {
       text('altUnit', metric ? 'M' : 'FT')
       const vsi = metric ? Math.round(f.vel.y * 10) / 10 : Math.round(f.vel.y * 19.685) * 10
       text('vsi', (vsi > 0 ? '+' : '') + vsi + (metric ? ' M/S' : ' FPM'))
-      text('throttle', Math.round(f.throttle * 100) + '%')
+      text('throttle', Math.round(f.throttle * 100) + '%' + (f.burner > 0.5 ? ' AB' : ''))
       $('powerFill').style.transform = 'scaleX(' + f.throttle + ')'
+      $('stunt').hidden = f.plane.vector <= 0
       if (touch) {
         const el = $('slider')
         el.querySelector('b')!.style.top =
@@ -177,7 +178,9 @@ export class HUD {
       this.marker(f, c, cam)
       let message = '',
         warn = false
-      if (f.stall) {
+      if (f.highAlpha) {
+        message = 'High alpha · Release to recover'
+      } else if (f.stall) {
         message = 'STALL · Release pitch and add power'
         warn = true
       } else if (!f.ground && f.protection > 0) message = 'Recovering airspeed'

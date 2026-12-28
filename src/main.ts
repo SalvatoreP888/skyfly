@@ -602,6 +602,8 @@ async function boot() {
           stall: flight.stall,
           stalls: flight.stallCount,
           power: flight.throttle,
+          highAlpha: flight.highAlpha,
+          burner: flight.burner,
           steering: input.steering,
           look: view.orbit,
           cockpit,
