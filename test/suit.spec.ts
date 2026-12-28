@@ -1312,6 +1312,101 @@ const wrapDeg = (a: number, b: number) => {
   report.toggleDeterminism = { rates: [30, 60, 120], ticks: base.tick }
 }
 
+// ---- high-speed stability: trim solved against commanded-attitude drag -------
+// At speed, pose drag is large. The normal-flight attitude target is solved as
+// the self-consistent trim of the commanded attitude (not from the drag of the
+// body's instantaneous attitude), so perturbations cannot drive a drag/attitude
+// feedback loop that rocks and skids the suit at cruise and boost speeds.
+{
+  // Full roll-rate impulse at 150 m/s cruise dies out quickly without a limit cycle.
+  place(0, 3000, 4000)
+  run(16, { pitch: 1 })
+  assert.ok(f.speed > 149 && f.speed < 151, `high-speed cruise ${f.speed}`)
+  f.omega.z += 0.5
+  let maxWAfter = 0,
+    maxBankAfter = 0
+  for (let i = 0; i < Math.round(2.5 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), pitch: 1 })
+    if (f.time > 17.25) {
+      maxWAfter = Math.max(maxWAfter, Math.abs(f.omega.z))
+      maxBankAfter = Math.max(maxBankAfter, Math.abs(f.bank))
+    }
+  }
+  assert.equal(f.crash, '')
+  assert.ok(maxWAfter < 0.04, `high-speed roll damping ${maxWAfter}`)
+  assert.ok(maxBankAfter < 0.6 * DEG, `high-speed roll residual bank ${maxBankAfter / DEG}`)
+  report.highSpeedRoll = { maxWAfter, maxBankAfterDeg: maxBankAfter / DEG }
+}
+{
+  // Yaw pulse and release at 150 m/s: at most one clean bank reversal, then a
+  // still cruise (the old drag feedback rocked for several seconds).
+  place(0, 3000, 4000)
+  run(16, { pitch: 1 })
+  run(0.4, { pitch: 1, yaw: 1 })
+  const t0 = f.time
+  let cross = 0,
+    last = 0,
+    maxBankRel = 0,
+    maxOmRel = 0,
+    lastBank = 0,
+    lastW = 0
+  for (let i = 0; i < Math.round(4 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), pitch: 1 })
+    const b = f.bank / DEG
+    maxBankRel = Math.max(maxBankRel, Math.abs(b))
+    maxOmRel = Math.max(maxOmRel, f.omega.length())
+    const s = Math.abs(b) < 0.15 ? 0 : Math.sign(b)
+    if (s && last && s !== last) cross++
+    if (s) last = s
+    if (f.time > t0 + 3) {
+      lastBank = Math.max(lastBank, Math.abs(b))
+      lastW = Math.max(lastW, f.omega.length())
+    }
+  }
+  assert.equal(f.crash, '')
+  assert.ok(cross <= 2, `high-speed yaw release bank crossings ${cross}`)
+  assert.ok(maxOmRel < 1.3, `high-speed yaw release omega ${maxOmRel}`)
+  assert.ok(maxBankRel < 20, `high-speed yaw release bank ${maxBankRel}`)
+  assert.ok(lastBank < 0.25, `high-speed yaw release residual bank ${lastBank}`)
+  assert.ok(lastW < 0.05, `high-speed yaw release residual omega ${lastW}`)
+  report.highSpeedYaw = { cross, maxOmRel, maxBankRel, lastBank, lastW }
+}
+{
+  // A boost burn into a supersonic turn and release stays smooth and bounded.
+  place(0, 2500, 4000)
+  run(2.5, { pitch: 1 })
+  run(5.5, { pitch: 1, stunt: true })
+  let maxWTurn = 0,
+    maxBankTurn = 0
+  for (let i = 0; i < Math.round(1.5 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), pitch: 1, stunt: true, yaw: 1 })
+    maxWTurn = Math.max(maxWTurn, f.omega.length())
+    maxBankTurn = Math.max(maxBankTurn, Math.abs(f.bank))
+  }
+  let maxWRel = 0,
+    maxBankRel = 0
+  for (let i = 0; i < Math.round(1 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), pitch: 1, stunt: true })
+    maxWRel = Math.max(maxWRel, f.omega.length())
+    maxBankRel = Math.max(maxBankRel, Math.abs(f.bank))
+  }
+  assert.equal(f.crash, '')
+  assert.ok(f.suit.mach > 0.85, `boost speed mach ${f.suit.mach}`)
+  assert.ok(maxWTurn < 0.9 && maxBankTurn < 12 * DEG, `boost turn ${maxWTurn} ${maxBankTurn / DEG}`)
+  assert.ok(maxWRel < 0.6 && maxBankRel < 10 * DEG, `boost release ${maxWRel} ${maxBankRel / DEG}`)
+  assert.ok(
+    Math.abs(f.bank) < 2 * DEG && f.omega.length() < 0.15,
+    `boost release settle ${f.bank / DEG} ${f.omega.length()}`,
+  )
+  report.highSpeedBoost = {
+    mach: f.suit.mach,
+    maxWTurn,
+    maxBankTurnDeg: maxBankTurn / DEG,
+    maxWRel,
+    maxBankRelDeg: maxBankRel / DEG,
+  }
+}
+
 // ---- determinism across frame rates -------------------------------------------
 {
   const rates = [12, 24, 30, 50, 60, 75, 90, 120, 144, 165, 240]

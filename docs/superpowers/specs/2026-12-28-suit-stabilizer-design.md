@@ -118,15 +118,62 @@ peak body rate.
 - QA telemetry adds `suit.stabilizer`, `suit.stabilizerRecovering`,
   `suit.assist === 'manual'`, and top-level `tilt` (radians).
 
+## High-speed wobble fix (follow-up)
+
+**Symptom.** At cruise and boost speeds (roughly 100 m/s and above) the suit
+rocked and skidded after small inputs: a 0.5 rad/s roll impulse at 150 m/s took
+several seconds to die and then re-grew; a 0.4 s yaw pulse left the bank
+ringing through 15 sign reversals over 8 s; a steady high-speed turn chattered
+in bank, and releasing yaw at Mach ~0.9 made the bank jump 6° → 25° → 10°.
+
+**Root cause.** In normal flight the attitude target (`lean`, `bank`) was
+computed from the thrust force demand `F = m(aDes − g) − drag(current body
+attitude)`. Because pose drag grows with speed², this closed an algebraic
+feedback loop from the body's current attitude back into the commanded
+attitude. The map from a candidate bank to the bank it asks for has slope
+−2.7 at 150 m/s and −37 at Mach 1.2 boost, so the tracking loop became
+underdamped (and any post-boost trim solver starting from upright diverges).
+The brake branch already avoided this by aiming from `aDes`; normal flight
+did not.
+
+**Fix (`SuitFlight.trimTarget` + Newton trim).** In normal flight the attitude
+is now the self-consistent trim `(lean, bank) = G(lean, bank)`, where `G`
+evaluates drag at the candidate commanded attitude (`aeroForce` accepts any
+orientation), clamps force to the available authority and tilt limit, and
+decomposes `F = m(aDes − g) − drag(candidate)` in the heading frame. A damped
+2-D Newton solver (finite-difference Jacobian, ≤ 5 iterations, 0.6 rad step
+limit, warm-started from the body's current attitude so it follows the local
+trim root at Mach 1) finds the root, and the final evaluation leaves the force
+demand consistent with the commanded attitude. The target then depends only on
+velocity, demand and yaw — not on the instantaneous attitude perturbation — so
+the drag loop is broken while the full drag-compensation lean is kept.
+
+**Measured.**
+- 150 m/s roll impulse (0.5 rad/s): residual |ωz| after 1.25 s dropped from
+  ~0.05–0.06 rad/s growing again to ≤ 0.019 rad/s (≤ 0.0004 after 2 s), bank
+  residual ≤ 0.19°, one clean damped return.
+- 150 m/s yaw pulse (0.4 s) then release: from 15 bank sign reversals over 8 s
+  and ~0.5° sustained rocking to 0 reversals, settling within ~2 s; residual
+  bank ≤ 0.002° and ω ≤ 0.001 rad/s in the last second. Peak rate 0.89 rad/s
+  and bank 13.5° on release.
+- Boost turn at 240–285 m/s and release at ~290–318 m/s: bank eases monotonically
+  (peak 8.8°), release max rate 0.24 rad/s, bank settles to ~1° by 318 m/s
+  (Mach 0.96); trim solver residual ≤ 0.03° throughout.
+- Existing turn/strafe/guard/cruise/boost metrics are unchanged within noise
+  (e.g. 42 m/s turn 39.65°, 11.0° lag, 56.8° bank; hover drift 0.0002 m;
+  allocator residual 0.0033).
+
 ## Tests
 
 - `test/suit.spec.ts`: new sections for coordinated turns (lag, bank, rate,
   saturation, release, left/right mirror), hover yaw, strafe feel, guard
   recovery, 60 s assisted chaos, manual mode (fall, tilt hold, throttle,
-  rates, boost gating, re-engage from yawed and tilted states, reset), and
-  toggle determinism across frame rates. Existing hover/cruise/boost/brake/
-  landing/glide/fuzz thresholds remain and pass (114.7k ticks, hover drift
-  0.0002 m, allocator worst residual 0.0033).
+  rates, boost gating, re-engage from yawed and tilted states, reset),
+  toggle determinism across frame rates, and high-speed stability (roll
+  impulse decay at 150 m/s, yaw pulse release crossing/settle bounds, and a
+  Mach ~0.96 boost turn/release). Existing hover/cruise/boost/brake/landing/
+  glide/fuzz thresholds remain and pass (120.7k ticks, hover drift 0.0002 m,
+  allocator worst residual 0.0033).
 - `test/suit.mjs`: real keyboard Z toggle (chip STAB OFF/ON, notice, manual
   pitch rate and attitude hold, re-engage to hover), touch STAB layout and tap
   on/off, plus existing suite.

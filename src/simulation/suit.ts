@@ -360,6 +360,7 @@ const qYaw = new Quaternion(),
   qLean = new Quaternion(),
   qBank = new Quaternion()
 const qDes = new Quaternion(),
+  qTmp = new Quaternion(),
   qInv = new Quaternion(),
   qErr = new Quaternion()
 const vA = new Vector3(),
@@ -371,12 +372,15 @@ const vFwd = new Vector3(),
   vF = new Vector3()
 const vFb = new Vector3(),
   vW = new Vector3(),
-  vDrag = new Vector3()
+  vDrag = new Vector3(),
+  vDragEst = new Vector3()
 const vH = new Vector3(),
   vTmp = new Vector3(),
   vAb = new Vector3()
 const wDes = new Float64Array(6),
   capsScratch = new Float64Array(NT)
+let trimL = 0,
+  trimB = 0
 const AX = new Vector3(1, 0, 0),
   AY = new Vector3(0, 1, 0),
   AZ = new Vector3(0, 0, 1)
@@ -705,12 +709,15 @@ export class SuitFlight implements Flyer {
   private readonly sfW = new Vector3() // specific force (thrust + aero) / mass
 
   // ----- aerodynamics -------------------------------------------------------
-  private aerodynamic(force: Vector3) {
+  // Aerodynamic force for a given body orientation. Used both for the actual
+  // body (the real drag acting this tick) and to evaluate the drag of the
+  // commanded attitude when solving the normal-flight trim attitude.
+  private aeroForce(qBody: Quaternion, force: Vector3) {
     force.set(0, 0, 0)
     if (this.speed < 0.01) return
     const rho = rhoAt(this.pos.y)
     // Body-frame velocity.
-    vA.copy(this.vel).applyQuaternion(qInv.copy(this.orientation).invert())
+    vA.copy(this.vel).applyQuaternion(qInv.copy(qBody).invert())
     const vmag = this.speed
     // Pose weights — the same drivers as the animation: cruise streamlining
     // rises over 7–24 m/s horizontal speed, the airbrake flare over brake
@@ -728,7 +735,7 @@ export class SuitFlight implements Flyer {
       c += (DRAG_BRAKE[k] - c) * ab
       vAb.setComponent(k, q * c * vA.getComponent(k))
     }
-    vA.copy(vAb).applyQuaternion(this.orientation)
+    vA.copy(vAb).applyQuaternion(qBody)
     force.copy(vA)
     // Spread-pose body lift: falling with the body tilted nose-down, the torso
     // acts as a bluff lifting surface (cl = CL sin 2α, peak L/D ≈ 1.5) that
@@ -737,7 +744,7 @@ export class SuitFlight implements Flyer {
     // a step; upright hover has zero angle of attack and therefore no lift.
     const spread = smooth(-0.55, -0.95, this.liftIn)
     if (spread > 0.001 && vmag > 4) {
-      const down = -vFwd.set(0, 0, -1).applyQuaternion(this.orientation).y
+      const down = -vFwd.set(0, 0, -1).applyQuaternion(qBody).y
       if (down > 0.04) {
         const alpha = Math.asin(clamp(down, 0, 1))
         const lift = 0.5 * rho * vmag * vmag * LIFT_AREA * LIFT_CL * Math.sin(2 * alpha) * spread
@@ -747,12 +754,41 @@ export class SuitFlight implements Flyer {
           vA.copy(this.vel).multiplyScalar(1 / vmag) // vhat (world)
           // Body right axis: heading-right in the assisted cruise pose, and it
           // follows the body in manual flight where there is no heading frame.
-          vB.set(1, 0, 0).applyQuaternion(this.orientation)
+          vB.set(1, 0, 0).applyQuaternion(qBody)
           vAb.crossVectors(vB, vA).normalize()
           force.addScaledVector(vAb, lift)
         }
       }
     }
+  }
+  private aerodynamic(force: Vector3) {
+    this.aeroForce(this.orientation, force)
+  }
+  // Trim attitude map for normal flight: given a lean/bank candidate, compute
+  // the required thrust force (drag compensated at that candidate attitude,
+  // capped to the available authority) and the lean/bank it asks for. Writes
+  // the force to vF and the angles to trimL/trimB.
+  private trimTarget(l: number, b: number, aDes: Vector3, maxTilt: number, fcap: number) {
+    qYaw.setFromAxisAngle(AY, -this.yaw)
+    qLean.setFromAxisAngle(AX, -l)
+    qBank.setFromAxisAngle(AZ, -b)
+    qTmp.copy(qYaw).multiply(qLean).multiply(qBank)
+    this.aeroForce(qTmp, vDragEst)
+    vF.set(aDes.x * MASS - vDragEst.x, (aDes.y + G) * MASS - vDragEst.y, aDes.z * MASS - vDragEst.z)
+    // Never ask the thrusters for more force than they can plausibly make:
+    // a saturated demand would corrupt attitude control.
+    const fmag = vF.length()
+    if (fmag > fcap) vF.multiplyScalar(fcap / fmag)
+    const fy = Math.max(vF.y, 0.2 * MASS * G)
+    const hcap = Math.tan(maxTilt) * fy
+    const fh = Math.hypot(vF.x, vF.z)
+    if (fh > hcap) {
+      const k = hcap / fh
+      vF.x *= k
+      vF.z *= k
+    }
+    trimL = Math.atan2(vF.dot(vH), fy)
+    trimB = Math.atan2(vF.dot(vRight), fy)
   }
 
   // ----- main tick -----------------------------------------------------------
@@ -1051,19 +1087,68 @@ export class SuitFlight implements Flyer {
         // horizontal force (rather than scaling the angles) keeps the demanded
         // vertical thrust intact, so a hard lateral stop or a wild re-engage can
         // never tip the suit nearly horizontal with its lifters starved.
+        //
+        // The trim attitude is solved against the drag of the commanded attitude
+        // itself, not the drag at the body's current attitude. Because pose drag
+        // grows with speed squared, feeding the instantaneous drag perturbation
+        // back into the attitude target closes an underdamped loop at high speed
+        // (the suit rocks and skids after every small input). Iterating the
+        // equilibrium keeps the full drag-compensation lean while breaking that
+        // feedback: the target depends only on velocity, demand and yaw.
         const maxTilt =
           (this.boostingActive ? TILT_MAX : TILT_LOW + (TILT_CRUISE - TILT_LOW) * smooth(18, 70, hsp)) *
           (1 - 0.72 * precision)
-        const fy = Math.max(vF.y, 0.2 * MASS * G)
-        const hcap = Math.tan(maxTilt) * fy
-        const fh = Math.hypot(vF.x, vF.z)
-        if (fh > hcap) {
-          const k = hcap / fh
-          vF.x *= k
-          vF.z *= k
+        const fcap = this.boostingActive ? F_CAP_BOOST : F_CAP_DRY
+        // Solve G(l,b) = (l,b) with damped 2-D Newton. Plain fixed-point iteration
+        // diverges here: bank alters lateral drag so strongly at speed that the
+        // map slope is about -2.7 at 150 m/s and -37 at Mach 1.2 boost. Warm-start
+        // from the body's current attitude in the heading frame so the solver
+        // tracks the local trim root smoothly even at Mach 1.
+        vUp.set(0, 1, 0).applyQuaternion(this.orientation)
+        const uY = vUp.y,
+          uF = vUp.dot(vH),
+          uR = vUp.dot(vRight)
+        let l = Math.atan2(uF, uY),
+          b = Math.atan2(uR, Math.hypot(uY, uF))
+        const h = 1e-3
+        for (let iter = 0; iter < 5; iter++) {
+          this.trimTarget(l, b, aDes, maxTilt, fcap)
+          const hL = trimL - l,
+            hB = trimB - b
+          if (Math.abs(hL) < 2e-4 && Math.abs(hB) < 2e-4) break
+          const gL = trimL,
+            gB = trimB
+          this.trimTarget(l + h, b, aDes, maxTilt, fcap)
+          const dLdL = (trimL - gL) / h,
+            dBdL = (trimB - gB) / h
+          this.trimTarget(l, b + h, aDes, maxTilt, fcap)
+          const dLdB = (trimL - gL) / h,
+            dBdB = (trimB - gB) / h
+          const a = dLdL - 1,
+            c = dLdB,
+            d = dBdL,
+            e = dBdB - 1
+          const det = a * e - c * d
+          let dl: number, db: number
+          if (Math.abs(det) < 1e-7) {
+            dl = -hL
+            db = -hB
+          } else {
+            dl = (-hL * e + c * hB) / det
+            db = (-a * hB + d * hL) / det
+          }
+          const mag = Math.hypot(dl, db)
+          if (mag > 0.6) {
+            dl *= 0.6 / mag
+            db *= 0.6 / mag
+          }
+          l += 0.8 * dl
+          b += 0.8 * db
         }
-        lean = Math.atan2(vF.dot(vH), fy)
-        bank = Math.atan2(vF.dot(vRight), fy)
+        // Final pass at the solved attitude leaves vF consistent with qDes.
+        this.trimTarget(l, b, aDes, maxTilt, fcap)
+        lean = l
+        bank = b
       }
       qYaw.setFromAxisAngle(AY, -this.yaw)
       qLean.setFromAxisAngle(AX, -lean)
