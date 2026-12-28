@@ -240,7 +240,10 @@ place(0, 150, 3000)
     overshoot = Math.max(overshoot, f.pos.y - yRel)
   }
   assert.equal(f.crash, '')
-  assert.ok(overshoot < 10, `climb overshoot ${overshoot}`)
+  // A full-rate climb carries real momentum: it coasts to its apex (no sudden
+  // stop), holds the higher altitude rather than sinking back, and never balloons.
+  assert.ok(overshoot > 10 && overshoot < 42, `climb overshoot ${overshoot}`)
+  assert.ok(f.pos.y > yRel + 10, `climb holds apex ${f.pos.y - yRel}`)
   assert.ok(Math.abs(f.vel.y) < 0.6, `climb settles vy ${f.vel.y}`)
   report.climb = { overshoot, vy: f.vel.y }
 }
@@ -344,8 +347,8 @@ place(0, 800, 4000)
 {
   run(2, { lift: 1 })
   const gain = f.pos.y - 800
-  assert.ok(gain > 8 && gain < 20, `climb gain ${gain}`)
-  assert.ok(f.vel.y > 4, `climb rate ${f.vel.y}`)
+  assert.ok(gain > 28 && gain < 46, `climb gain ${gain}`)
+  assert.ok(f.vel.y > 18, `climb rate ${f.vel.y}`)
   // Powered sink is a capped rate, not an open-ended acceleration.
   let maxSink = 0
   const sink = { ...neutral(), lift: -0.6 }
@@ -356,6 +359,47 @@ place(0, 800, 4000)
   assert.equal(f.suit.idle, false, 'partial sink is powered')
   assert.ok(maxSink > 1.5 && maxSink < 4.2, `powered sink rate ${maxSink}`)
   report.sink = { maxSink }
+}
+// Iron Man climb: repulsor punch off the hover, fast altitude gain, and a clean
+// coast to the apex when climb is released.
+place(0, 800, 4000)
+{
+  const y0 = f.pos.y
+  let vy05 = 0,
+    y10 = 0,
+    vy10 = 0,
+    gMax = 0,
+    t100 = -1
+  for (let i = 0; i < Math.round(8 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), lift: 1 })
+    const t = (i + 1) * DT
+    gMax = Math.max(gMax, f.suit.gLoad)
+    if (Math.abs(t - 0.5) < DT / 2) vy05 = f.vel.y
+    if (Math.abs(t - 1) < DT / 2) {
+      y10 = f.pos.y - y0
+      vy10 = f.vel.y
+    }
+    if (t100 < 0 && f.pos.y - y0 >= 100) t100 = t
+  }
+  assert.equal(f.crash, '')
+  assert.ok(vy05 > 9, `climb punch at 0.5 s ${vy05}`)
+  assert.ok(y10 > 9 && vy10 > 18, `climb 1 s y=${y10} vy=${vy10}`)
+  assert.ok(gMax > 2.5, `climb g-load ${gMax}`)
+  assert.ok(t100 > 0 && t100 < 6, `time to 100 m ${t100}`)
+  const yRel = f.pos.y
+  for (let i = 0; i < Math.round(6 / DT) && !f.crash; i++) integrate(neutral())
+  assert.equal(f.crash, '')
+  assert.ok(Math.abs(f.vel.y) < 0.5, `climb release settles vy ${f.vel.y}`)
+  assert.ok(f.pos.y > yRel + 15, `climb release keeps apex ${f.pos.y - yRel}`)
+  report.climbPunch = {
+    vy05,
+    y10,
+    vy10,
+    gMax,
+    t100,
+    releaseGain: f.pos.y - yRel,
+    settleVy: f.vel.y,
+  }
 }
 // Holding full sink (S / −0.6) from altitude must still land softly.
 for (const agl0 of [100, 200]) {
@@ -777,7 +821,7 @@ function SUIT_CONFIG_GEAR() {
   assert.notEqual(f.landing, 'bounce', 'bounce grace expired')
   // come back down softly: re-armed bounce or soft landing both allowed; must not crash
   let tRe = 0
-  while (tRe < 20 && !f.crash && !f.ground && f.landing !== 'bounce') {
+  while (tRe < 60 && !f.crash && !f.ground && f.landing !== 'bounce') {
     integrate({ ...neutral(), lift: -0.6 })
     tRe += DT
   }

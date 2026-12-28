@@ -29,11 +29,12 @@ const A_H = 12 // normal horizontal accel cap (m/s^2)
 const A_H_BOOST = 37 // boost accel cap (m/s^2); tuned so an ~8 s cruise burn peaks at Mach ~1.05–1.15
 const A_H_BRAKE = 20 // regulated brake deceleration target (m/s^2)
 const K_BRAKE = 2.4 // brake deceleration ramp (1/s) below the cap
-const A_UP = 8 // climb accel cap
-const A_DOWN = 7.5 // descent / braking accel cap
-const V_CLIMB = 9 // climb rate target at full lift (m/s)
+const A_UP = 26 // climb accel cap: rocket off the mark like repulsors (m/s², net)
+const A_DOWN = 7.5 // descent / climb-arrest / powered-sink accel cap
+const A_FLARE = 9.6 // low-altitude auto-flare accel cap
+const V_CLIMB = 24 // climb rate target at full lift (m/s)
 const V_SINK = 4.2 // powered-sink rate target at full S (m/s)
-const F_CAP_DRY = 3200 // cap on the linear force demand in dry flight (N)
+const F_CAP_DRY = 5200 // cap on the linear force demand in dry flight (N)
 const F_CAP_BOOST = 30000 // cap while boosting (N)
 const YAW_RATE = 1.6 // commanded yaw rate at rest (rad/s)
 const A_LAT = 18 // lateral / turn acceleration cap (m/s²)
@@ -1010,10 +1011,15 @@ export class SuitFlight implements Flyer {
             this.altAnchor = this.pos.y
             this.hoverAnchor = true
           }
+          // Rising after a climb release: let the hold altitude follow the suit
+          // up to its apex so the momentum coasts to a stop instead of bobbing
+          // back down to the release altitude.
+          if (this.vel.y > 0 && this.pos.y > this.altAnchor) this.altAnchor = this.pos.y
           aDes.y = clamp((this.altAnchor - this.pos.y) * 1.6 - this.vel.y * 4.6, -A_DOWN, A_UP)
         } else {
           // Vertical stick commands a climb/sink rate target (weighty, capped and
-          // always recoverable), not an open-ended acceleration.
+          // always recoverable), not an open-ended acceleration. Climb gets the
+          // full repulsor punch; sink stays gentle for soft landings.
           this.hoverAnchor = false
           this.altAnchor = this.pos.y
           const vyTarget = this.liftIn > 0 ? this.liftIn * V_CLIMB : this.liftIn * V_SINK
@@ -1025,7 +1031,7 @@ export class SuitFlight implements Flyer {
         if (precision > 0.05 && this.liftIn <= 0.05) {
           const vyFloor = -(0.55 + 0.28 * Math.max(0, agl))
           if (this.vel.y < vyFloor) {
-            const flare = Math.min(A_UP * 1.2, (vyFloor - this.vel.y) * 4.5)
+            const flare = Math.min(A_FLARE, (vyFloor - this.vel.y) * 4.5)
             aDes.y = Math.max(aDes.y, flare)
           }
         }

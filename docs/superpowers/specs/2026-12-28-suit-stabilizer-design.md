@@ -163,17 +163,57 @@ the drag loop is broken while the full drag-compensation lean is kept.
   (e.g. 42 m/s turn 39.65°, 11.0° lag, 56.8° bank; hover drift 0.0002 m;
   allocator residual 0.0033).
 
+## Iron Man climb (follow-up)
+
+**Request.** "Takes too long to gain altitude; I want to feel like Iron Man."
+The assisted vertical channel previously topped out at `V_CLIMB = 9 m/s` with
+an `A_UP = 8 m/s²` acceleration cap (0.8 g net, ~10 m in the first 2 s), and a
+full lift-off stayed capped by `F_CAP_DRY = 3200 N`.
+
+**Change.**
+- `A_UP = 26 m/s²` (2.65 g net, ~3.65 g gross on the boosters at the start of
+  a climb), `V_CLIMB = 24 m/s` at full climb demand, and `F_CAP_DRY = 5200 N`
+  so the vertical demand is not clipped before the thrusters can deliver it.
+  The rate gain (`3.2 /s`) and input smoothing stay as before.
+- Neutral altitude hold follows the apex while still rising after a climb
+  release (`altAnchor` tracks `pos.y` when `vy > 0`), so releasing full climb
+  coasts to a stop and holds the higher altitude instead of bobbing back down
+  to the release point. Downward arrest remains `A_DOWN = 7.5 m/s²` (a lower
+  cap there avoids a vertical-flow drag/attitude coupling above ~10 m/s
+  vertical; `-G` was tried and rejected after it produced a growing nose-up
+  transient after fast climb release).
+- Low-altitude auto-flare keeps its own `A_FLARE = 9.6 m/s²` cap instead of
+  scaling with `A_UP`, so landing behaviour is unchanged. Powered sink stays
+  `V_SINK = 4.2 m/s` at `A_DOWN = 7.5 m/s²`.
+- Ground lift-off, hover, precision landing, brakes, cruise and Boost are
+  otherwise unchanged.
+
+**Measured.**
+- From hover, full climb: 11.5 m/s after 0.5 s, 21.6 m/s and +11.3 m after 1 s,
+  +34.7 m after 2 s, 24.0 m/s steady, 100 m in 4.73 s, peak 3.65 g.
+  (Before: 9 m/s cap, ~10 m in 2 s.)
+- Release after 2 s of full climb: coasts 38.6 m to its apex in ~3.2 s, holds
+  the new altitude with vertical speed 0.00002 m/s (no bob back down).
+- Ground start: lift-off at ~0.2 s, +9.3 m at 1 s, +32.4 m at 2 s.
+- Free-fall recovery from terminal velocity: 14.04 s → 4.35 s; releasing full
+  sink recovers in 1.62 s (was 5.13 s); low-altitude pull-up keeps 25.5 m
+  clearance (was 20.4 m).
+- Landing rates unchanged (powered sink lands at ~0.56 m/s); hover drift
+  0.0002 m; all turn, high-speed, guard, chaos, fuzz and determinism checks
+  unchanged.
+
 ## Tests
 
 - `test/suit.spec.ts`: new sections for coordinated turns (lag, bank, rate,
   saturation, release, left/right mirror), hover yaw, strafe feel, guard
   recovery, 60 s assisted chaos, manual mode (fall, tilt hold, throttle,
   rates, boost gating, re-engage from yawed and tilted states, reset),
-  toggle determinism across frame rates, and high-speed stability (roll
+  toggle determinism across frame rates, high-speed stability (roll
   impulse decay at 150 m/s, yaw pulse release crossing/settle bounds, and a
-  Mach ~0.96 boost turn/release). Existing hover/cruise/boost/brake/landing/
-  glide/fuzz thresholds remain and pass (120.7k ticks, hover drift 0.0002 m,
-  allocator worst residual 0.0033).
+  Mach ~0.96 boost turn/release), and Iron Man climb (punch at 0.5 s, altitude
+  and speed at 1 s, peak g-load, time to 100 m, apex hold on release). Existing
+  hover/cruise/boost/brake/landing/glide/fuzz thresholds remain and pass
+  (123.6k ticks, hover drift 0.0002 m, allocator worst residual 0.0033).
 - `test/suit.mjs`: real keyboard Z toggle (chip STAB OFF/ON, notice, manual
   pitch rate and attitude hold, re-engage to hover), touch STAB layout and tap
   on/off, plus existing suite.

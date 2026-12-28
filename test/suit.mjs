@@ -135,9 +135,12 @@ try {
   await p.keyboard.down('w')
   await step(5)
   await p.keyboard.up('w')
-  await step(0.4)
-  const preFall = (await read()).agl
-  assert.ok(preFall > 40, `climbed for free fall agl ${preFall}`)
+  // Let the fast climb coast to its apex and settle before cutting the lifters.
+  for (let i = 0; i < 14 && Math.abs((await read()).vy) > 0.6; i++) await step(0.4)
+  s = await read()
+  const preFall = s.agl
+  assert.ok(preFall > 60, `climbed for free fall agl ${preFall}`)
+  assert.ok(Math.abs(s.vy) < 0.6, `climb settled after release vy ${s.vy}`)
 
   // Free fall by cutting the lifters (X), then recover.
   await p.keyboard.down('x')
