@@ -731,6 +731,67 @@ fn hangar(b: &mut Batch, world: &mut World, s: &Strip, x: f64, z: f64, color: u3
     }
 }
 
+/// Runway threshold designation numbers as flat white geometry (the Rust
+/// port of the TS canvas numbers in airfields.ts `asphalt()`).
+///
+/// Local batch coords: x = across the runway (strip u), z = along the
+/// runway (strip v); the batch transform already yaws by `-s.heading`.
+/// `strip.number` is painted at the +z threshold — the end the flight
+/// modes approach/take off from (`from_strip(s, 0, +length/2 + …)`, course
+/// = heading) — and the reciprocal at the -z threshold, each rotated
+/// 180° from the other so it reads upright to a pilot approaching that
+/// threshold: digit tops point toward the runway centre, reading
+/// direction is the approaching pilot's right. No obstacles are added.
+fn threshold_numbers(b: &mut Batch, s: &Strip) {
+    // 3x5 pixel font, rows top (digit-up) to bottom.
+    fn pattern(d: u32) -> [[bool; 3]; 5] {
+        match d {
+            0 => [[1, 1, 1], [1, 0, 1], [1, 0, 1], [1, 0, 1], [1, 1, 1]],
+            1 => [[0, 1, 0], [1, 1, 0], [0, 1, 0], [0, 1, 0], [1, 1, 1]],
+            2 => [[1, 1, 1], [0, 0, 1], [1, 1, 1], [1, 0, 0], [1, 1, 1]],
+            3 => [[1, 1, 1], [0, 0, 1], [1, 1, 1], [0, 0, 1], [1, 1, 1]],
+            4 => [[1, 0, 1], [1, 0, 1], [1, 1, 1], [0, 0, 1], [0, 0, 1]],
+            5 => [[1, 1, 1], [1, 0, 0], [1, 1, 1], [0, 0, 1], [1, 1, 1]],
+            6 => [[1, 1, 1], [1, 0, 0], [1, 1, 1], [1, 0, 1], [1, 1, 1]],
+            7 => [[1, 1, 1], [0, 0, 1], [0, 0, 1], [0, 1, 0], [0, 1, 0]],
+            8 => [[1, 1, 1], [1, 0, 1], [1, 1, 1], [1, 0, 1], [1, 1, 1]],
+            _ => [[1, 1, 1], [1, 0, 1], [1, 1, 1], [0, 0, 1], [1, 1, 1]], // 9
+        }
+        .map(|row| row.map(|v| v == 1))
+    }
+    // Digit 5.4m wide (3 x 1.8m cells); two digits + 1.2m gap = 12m group.
+    // Height along the runway is elongated to 16.2m (5 x 3.24m cells),
+    // matching the TS canvas proportions: `scale(-0.63, -1.35)` on a 26px
+    // font squeezed to 26 units wide gives ~16m-wide, ~24m-tall glyphs
+    // (a ~3:1 per-digit aspect), which survives the grazing-angle
+    // foreshortening on approach that flattens a square 9m digit.
+    const CELL_X: f64 = 1.8;
+    const CELL_Z: f64 = 3.24;
+    const GAP: f64 = 1.2;
+    let half_len = s.length * 0.5;
+    let reciprocal = (s.number + 18 - 1) % 36 + 1;
+    for (end, code) in [(1.0f64, s.number), (-1.0f64, reciprocal)] {
+        // Centre 61m in from the threshold edge (TS `translate(0, 61)`),
+        // just beyond the piano keys, which end 40.5m from the edge.
+        let cz = end * (half_len - 61.0);
+        for (di, dig) in [code / 10, code % 10].iter().enumerate() {
+            let pat = pattern(*dig);
+            for row in 0..5 {
+                for col in 0..3 {
+                    if !pat[row][col] {
+                        continue;
+                    }
+                    // Reader's right / up, in local coords (see doc):
+                    // +z end: right = +x, up = -z; -z end: right = -x, up = +z.
+                    let right = end * ((di as f64 - 0.5) * (3.0 * CELL_X + GAP) + (col as f64 - 1.0) * CELL_X);
+                    let up = (2.0 - row as f64) * CELL_Z;
+                    b.box_col(0xfffdf1, right, 0.10, cz - end * up, CELL_X, 0.04, CELL_Z);
+                }
+            }
+        }
+    }
+}
+
 fn airfield_batch(world: &mut World, s: &Strip) -> Batch {
     let mut b = Batch::new();
     b.transform = Some(Xform::yaw_scale_pos(-s.heading, 1.0, v3(s.x, s.alt, s.z)));
@@ -755,6 +816,7 @@ fn airfield_batch(world: &mut World, s: &Strip) -> Batch {
             }
         }
     }
+    threshold_numbers(&mut b, s);
     // taxiways / apron
     b.box_col(0x636d72, -80.0, -0.13, 0.0, 23.0, 0.44, s.length - 140.0);
     b.box_col(0x88928f, -166.0, -0.105, 0.0, 165.0, 0.49, s.length * 0.452);
@@ -1414,6 +1476,7 @@ pub struct SceneryRenderer {
     stripe_index_count: u32,
     ring_draws: Vec<ObjectDraw>, // 3 full rings
     stripe_draw: ObjectDraw,
+    gold: f32,
     course: Option<usize>,
     detail: u32,
     tree_far: f64,
@@ -1760,6 +1823,7 @@ impl SceneryRenderer {
             stripe_index_count,
             ring_draws,
             stripe_draw,
+            gold: GOLD,
             course: None,
             detail: 2,
             tree_far: 5650.0,
@@ -1807,6 +1871,21 @@ impl SceneryRenderer {
     }
     pub fn set_course_visible(&mut self, visible: bool, index: usize) {
         self.course = if visible { Some(index) } else { None };
+    }
+
+    /// Sets the golden-hour factor (`u.params.w` in the shaders), clamped
+    /// to `0..=1` (default [`GOLD`] = 0.7). Non-finite values are ignored,
+    /// matching `TerrainRenderer::set_gold`. Takes effect on the next
+    /// [`Self::render`] call.
+    pub fn set_gold(&mut self, gold: f32) {
+        if gold.is_finite() {
+            self.gold = gold.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Current gold factor (see [`Self::set_gold`]); default `0.7`.
+    pub fn gold(&self) -> f32 {
+        self.gold
     }
     pub fn course_index(&self) -> Option<usize> {
         self.course
@@ -1888,11 +1967,11 @@ impl SceneryRenderer {
         let mut data = [0u8; UNIFORM_SIZE as usize];
         put_mat4x4(&mut data, 0, &view_proj);
         put_vec4(&mut data, 64, [cam.pos[0], cam.pos[1], cam.pos[2], 0.0]);
-        put_vec4(&mut data, 80, [sl[0], sl[1], sl[2], GOLD]);
+        put_vec4(&mut data, 80, [sl[0], sl[1], sl[2], self.gold]);
         put_vec4(&mut data, 96, [right[0], right[1], right[2], 0.0]);
         put_vec4(&mut data, 112, [up[0], up[1], up[2], 0.0]);
         put_vec4(&mut data, 128, [fwd[0], fwd[1], fwd[2], 0.0]);
-        put_vec4(&mut data, 144, [tan_half, aspect, time, GOLD]);
+        put_vec4(&mut data, 144, [tan_half, aspect, time, self.gold]);
         self.queue.write_buffer(&self.uniform_buf, 0, &data);
 
         // rotor model uniforms: rotation.z = 1.3*i + t*(0.5+(i%4)*0.07)

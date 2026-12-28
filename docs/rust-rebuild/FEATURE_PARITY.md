@@ -3,14 +3,15 @@
 Acceptance checklist: every row must be implemented and verified before the Rust build replaces
 `main`. Status: ☐ todo · ◐ in progress · ☑ verified (test ref).
 
-Last updated: 2026-12-28 · branch `rust-browser-rebuild` · HEAD `f527456` (M5: terrain
-near-patch+clouds+gold, cockpit/visor interiors, WebGL2 fallback, course completion test
-147.97s, 12 QA scenes). Recent commits: `f527456` M5 hardening · `5bb7630` M4 integration ·
-`096bd16` QA flight scenes · `3824ea6` Rust CI Pages workflow · `fb9cb77` M4a playable
-integration · `0ca0b88` M2 renderers + shell · `a4af1cf` M1 sim core · `592089a` M0 scaffold.
-Evidence re-checked against code on this date (`cargo test --lib` = 51 pass on clean HEAD
-`f527456`; tree clean, no uncommitted wave-5 edits at check time); ◐ = shipped but
-substituted/approximated/untested.
+Last updated: 2026-12-28 · branch `rust-browser-rebuild` · HEAD `9c3bee9` (M6 polish: cloud puff
+texture, aircraft ground shadow, adaptive resolution, cobra/ceiling/Kestrel-course goldens,
+touch scenes, GPU probe 60fps RDNA3). Recent commits: `9c3bee9` M6 polish · `f527456` M5
+hardening · `5bb7630` M4 integration · `096bd16` QA flight scenes · `3824ea6` Rust CI Pages
+workflow · `fb9cb77` M4a playable integration · `0ca0b88` M2 renderers + shell · `a4af1cf` M1
+sim core · `592089a` M0 scaffold. Final pre-publish wave (relief textures, FFT sea normals,
+liveries, scenery/aircraft gold, runway threshold numbers, offline artifact) is uncommitted in
+the working tree at check time. Evidence re-checked against code on this date by grep sweep
+(`cargo test --lib` = 57 pass at check time); ◐ = shipped but substituted/approximated/untested.
 
 ## Craft & flight
 
@@ -31,15 +32,15 @@ substituted/approximated/untested.
 |---|---|---|---|
 | 32.768 km torus heightfield 2048² @16 m | isles.bin decode (predictor+zigzag, f32 heights) | identical decode; f64 interpolation | ☑ identical decode (`world.rs`); `loads_and_periodic` (N² heights, periodic <1e-9) passes |
 | Terrain tiles LOD0–3 + fine tiles, skirts, hysteresis | terrain.ts | CDLOD evolution (ARCHITECTURE) | ☑ far static 257² mesh @128 m + dynamic near patch @16 m (`terrain_render.rs`: 129×129 verts, 2048 m across, snapped to grid, rebuilt on ≥8 m centre move, +0.25 m lift, 8 m edge skirt) — hybrid far-mesh + near-patch, not TS CDLOD tiles |
-| Relief day/dusk maps + grounds RG stamps | day.webp/dusk.webp, grounds.ts | same assets, flipY row order preserved | ☐ not ported — vertex colours instead (deviation accepted for M2) |
-| Sea: skyline reflections, foam, glare; LOW_SEA tier | terrain.ts SEA | LEAN+FFT phases | ◐ procedural WGSL sea shader (`terrain_render.rs` `sea_fs`: waves, sky reflection, sun glare); no FFT, no LOW_SEA tier yet |
-| Sky dome + LITE, sun/cirrus, gold mode | sky.ts | analytic tier-0 first | ☑ analytic gradient + sun disc/glow (`sky_fs`); gold pref wired (`lib.rs` → `terrain_render::set_gold`, 0.7 on / 0.0 off) — LITE/cirrus tiers still absent, scenery tint still uses a fixed `GOLD` constant |
+| Relief day/dusk maps + grounds RG stamps | day.webp/dusk.webp, grounds.ts | same assets, flipY row order preserved | ☑ relief maps wired — TS `src/render/day.webp` (702,584 B) + `dusk.webp` (660,648 B) embedded via `include_bytes!` (`RELIEF_DAY_WEBP`/`RELIEF_DUSK_WEBP` in `terrain_render.rs`), decoded + CPU mip-chained (`relief_levels`, `image` webp dep), mixed 85% into terrain albedo day→dusk by gold factor (`terrain_fs`, group 1 bind group on far + near pipelines); grounds RG stamps ☐ not ported (no grounds/stamp code in `terrain_render.rs`); flipY row-order has no explicit flip in decode/shader (direct world-XZ UV) — visual orientation unverified in this doc pass |
+| Sea: skyline reflections, foam, glare; LOW_SEA tier | terrain.ts SEA | LEAN+FFT phases | ◐ CPU-baked FFT sea normals landed, verification pending — 128×128 Phillips-spectrum field via iterative radix-2 IFFT (`fft2d_inverse`/`sea_normal_texture` in `terrain_render.rs`, texture `sea-normals-fft`), sampled at three scrolling scales in `sea_fs` with crest foam from the baked height channel; substitution: baked-FFT normals vs GPU-compute FFT (documented in code as visual-only deviation); LOW_SEA tier ☐ still absent; no runtime/browser verification in this doc pass |
+| Sky dome + LITE, sun/cirrus, gold mode | sky.ts | analytic tier-0 first | ☑ analytic gradient + sun disc/glow (`sky_fs`); gold pref wired to terrain (`lib.rs` → `terrain_render::set_gold`, 0.7 on / 0.0 off, two call sites); scenery + aircraft `set_gold` methods landed in the final wave (`scenery_render.rs` → shader `u.params.w`, `aircraft_render.rs` → `sun_dir.w`, default 0.7) but `lib.rs` does not yet call them — gold propagation to scenery/aircraft pending wiring — LITE/cirrus tiers still absent |
 | Clouds 91 billboards (40/64/91 by tier) | sky.ts | Tier-0 sprites first | ☑ 91 camera-facing billboards (`terrain_render.rs` `CLOUD_COUNT = 91`, `cloud_geometry`/`cloud_puff_texture` procedural puff, toroidally wrapped in-shader, y 700–1100 m) — procedural puff texture, not the TS atlas; tier counts 40/64 not split |
 | Scenery: bridge, lighthouses, villages, boats, turbines, rings | scenery.ts | batch port; obstacles order preserved | ☑ `scenery_render.rs` (bridge/villages/lighthouses/boats/turbines/course rings) registers obstacles into `world` |
 | Woodland billboard trees + wind + thinning | woodland.ts | instancing hybrid phases | ☑ trees ported in `scenery_render.rs` (detail-tier ranges wired) |
-| Airfields ×3 (runway paint, hangars, parked planes) | airfields.ts | canvas painters → baked textures or Rust 2D | ◐ vertex-colour runway slabs + markings + hangars (`scenery_render.rs` airfield section); canvas paint not ported |
+| Airfields ×3 (runway paint, hangars, parked planes) | airfields.ts | canvas painters → baked textures or Rust 2D | ◐ vertex-colour runway slabs + markings + hangars (`scenery_render.rs` airfield section); runway threshold numbers landed as flat white 3×5-pixel-font geometry at both thresholds (`threshold_numbers` in `scenery_render.rs`), implementation landed, visual verification pending; canvas paint not ported |
 | Fake ground shadow (aircraft) + suit FX ground glow | scenery/suitFx | slope-gated decal logic | ☑ aircraft ellipse shadow (`aircraft_render.rs`, `set_world` wired in `lib.rs`, sun-offset + slope/water fade, verified live on approach) + suit ground blob (`suit_render.rs`) |
-| Craft models + liveries (canvas-painted) | aircraft.ts | bake to textures; Phong-core WGSL | ◐ vertex-colour Lambert models (`aircraft_render.rs`: "no liveries yet"); procedural prop-disc texture |
+| Craft models + liveries (canvas-painted) | aircraft.ts | bake to textures; Phong-core WGSL | ◐ vertex-colour Lambert models + procedural CPU liveries landed, verification pending — per-craft livery textures (`paint_prop_livery`: Swift N412SW, Petrel N730PT; `paint_jet_livery`: Kestrel) multiplied over vertex paint in `opaque_fs` via group 1 livery bind groups (`aircraft_render.rs`); substitution: procedural CPU textures vs TS canvas-painted liveries; procedural prop-disc texture retained; no runtime visual verification in this doc pass |
 | Cockpit scene (panel 24 Hz repaint, wing clones) | cockpit.ts | second pass clearDepth + draw | ☑ `cockpit_render.rs` panel + suit visor geometry (dials as per-frame meshes per the file header, replacing the TS 24 Hz canvas repaint; attitude disc CPU-clipped; panel rolls with `-bank`, visor with `-0.35·bank`; extra RPM dial with no TS counterpart), drawn via `lib.rs` `render_aircraft`/`render_suit_visor`; QA scenes `view-cockpit-swift`/`view-visor-suit` pass |
 | Suit model/atlas/pose/FX (10 FX systems) | suit*.ts | M3 flagship | ☑ `suit_render.rs`: 19-joint model, pose-table animator, plume/glow/particles/contrails/collar/ring/aura FX — deviation: canvas atlas → vertex colours baked per piece, FX simplified |
 | Quality tiers 0/1/2 (materials, radius, shadows, FX) | main.ts/view.ts | pipeline variants pre-created | ◐ scenery detail ranges + suit detail wired from prefs (`lib.rs` `apply_quality`); terrain/sea tier variants not yet split |
@@ -60,7 +61,7 @@ substituted/approximated/untested.
 | Settings/persistence `sunward.aster.v1` schema | main.ts/prefs.ts | identical key/schema incl. best[4] | ☑ `prefs.rs` `STORAGE_KEY = "sunward.aster.v1"`; TS-shape parse/round-trip/defaults tests pass |
 | Map dialog + pin snap rules, mini radar | chart.ts | canvas draw from Rust state | ◐ `lib.rs` `draw_chart` renders 128² heightfield cells + strip markers/player dot; pin-snap rules not ported (only `clearPin`) |
 | QA hooks `?qa&manual` read()/advance() | main.ts | identical field names/semantics | ☑ `lib.rs` exposes `window.__skyfly`/`window.sunward` `{read, advance}`; 12 enabled scenes in `test/scenes.json` |
-| Offline single-file launch (releases/Sunward.html) | offline.mjs | optional second artifact (base64 wasm) | ☐ no Rust single-file artifact found in repo |
+| Offline single-file launch (releases/Sunward.html) | offline.mjs | optional second artifact (base64 wasm) | ☑ `releases-rust/Sunward-Rust.html` exists — 6,111,005 B, built 2026-12-28 16:41 by `scripts/build-offline-rust.mjs` (7,421 B; inlines CSS + `web/glue.js` + wasm-bindgen glue + base64 wasm, zero external requests); caveat: `pkg/` wasm was rebuilt after the artifact was built (16:45, same 5,998,042 B), so regenerate it before publish to embed the final wasm |
 | GitHub Pages deploy (TS main today) | pages.yml | Rust workflow on this branch first | ◐ `.github/workflows/pages-rust.yml` exists on `rust-browser-rebuild`: push = build/artifact only, manual `workflow_dispatch` publishes; TS site on `main` untouched |
 
 ## Golden values (cross-language parity bands)

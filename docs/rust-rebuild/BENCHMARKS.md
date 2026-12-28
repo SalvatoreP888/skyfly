@@ -35,12 +35,17 @@ no craft/mode/cockpit/burner/gold segments, final-frame-only stats, zero asserti
   CPU sim+encode ≲2–3 ms, GPU ≲6 ms at 120 Hz budget; wasm gzip size tracked per build in CI.
 - Correctness gates: cargo goldens vs TS bands in FEATURE_PARITY.md before any perf claim.
 
-## Rust rebuild (measured 2026-12-28, branch `rust-browser-rebuild` @ `f527456`)
+## Rust rebuild (measured 2026-12-28, branch `rust-browser-rebuild` @ `9c3bee9` + uncommitted final wave, as of ~16:46 local)
 
-Build size: `pkg/skyfly_rust_bg.wasm` = **4,415,755 B raw** (M5 measurement was 4,404,299 B /
-gzip-9 2,333,410 B), measured from the local `pkg/` output (built 2026-12-28). Native tests:
-**`cargo test --lib` = 57 passed, 0 failed** (51 at `f527456` + wave-5: Kestrel cobra, jet
-ceiling, Kestrel course completion, 3 adaptive-resolution unit tests) — run with
+Build size: `pkg/skyfly_rust_bg.wasm` = **5,998,042 B raw**, measured NOW from the local `pkg/`
+output (rebuilt 2026-12-28 16:45 with the final wave: relief WebP embed + `image` webp decode,
+FFT sea normals, liveries, threshold numbers) — up from 4,415,755 B at `9c3bee9` (M5 was
+4,404,299 B / gzip-9 2,333,410 B). Offline artifact `releases-rust/Sunward-Rust.html` =
+6,111,005 B (built 16:41, before the latest `pkg/` rebuild — regenerate before publish); see
+FEATURE_PARITY. Native tests: **`cargo test --lib` = 57 passed, 0 failed as of 2026-12-28
+~16:46 local** (same count as `9c3bee9` — 51 at `f527456` + wave-5: Kestrel cobra, jet
+ceiling, Kestrel course completion, 3 adaptive-resolution unit tests; the final wave added no
+tests, so the count may still shift if parallel test additions land) — run with
 `C:\Users\sal\.unsloth\node` prepended to PATH on this box. WebGL2: `?backend=webgl` selects
 the wgpu GL backend (`Backends::GL`, suit joints/sockets as uniform buffers instead of SSBO);
 verified live headless on ANGLE SwiftShader (ready + flight). **GPU fps (real hardware):**

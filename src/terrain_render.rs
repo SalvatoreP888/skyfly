@@ -13,8 +13,14 @@
 //!   a cloned copy of the world's heightfield. Patch vertices are stored
 //!   relative to the patch origin and a second uniform buffer carries
 //!   `camPos - patchOrigin`, so the same terrain shader works unchanged.
-//! - Sea: one 48 km quad at y=0, procedurally wave-perturbed in the
-//!   fragment shader (no textures).
+//! - Relief: day/dusk WebP maps (TS `day.webp`/`dusk.webp`, embedded from
+//!   `src/render/`) decoded + mip-chained CPU-side at construction and mixed
+//!   85% into the terrain albedo by the gold factor.
+//! - Sea: one 48 km quad at y=0. Wave normals come from a CPU-baked
+//!   128x128 Phillips-spectrum FFT field (see `sea_normal_texture`, a
+//!   documented visual-only deviation from a GPU-compute FFT), sampled at
+//!   three scrolling scales and whiteout-blended, with crest foam from the
+//!   baked height channel.
 //! - Sky: a fullscreen triangle drawn FIRST (depth compare `Always`,
 //!   depth write off), golden-hour gradient + sun disc/glow + dither.
 //! - Clouds: ~90 camera-facing billboard quads (y 700-1100 m) with a soft
@@ -54,8 +60,18 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SUN_DIR: [f32; 3] = [0.706, 0.269, -0.655]; // TS golden-hour sun (sky.ts uSun gold)
 /// Default gold factor (see `TerrainRenderer::set_gold`).
 const GOLD: f32 = 0.7;
-/// Uniform buffer size: mat4 + 6 vec4 = 64 + 96 = 160.
-const UNIFORM_SIZE: u64 = 160;
+/// Uniform buffer size: mat4 + 7 vec4 = 64 + 112 = 176.
+const UNIFORM_SIZE: u64 = 176;
+
+/// Embedded TS relief maps (2048x2048 lossy WebP, torus-baked so the
+/// Repeat wrap is seamless).
+const RELIEF_DAY_WEBP: &[u8] = include_bytes!("render/day.webp");
+const RELIEF_DUSK_WEBP: &[u8] = include_bytes!("render/dusk.webp");
+/// Cap on the relief base size; TS ships 2048². Dropped to 1024² only if
+/// decode + mip-chain startup proves too slow on wasm (see verification).
+const RELIEF_MAX_BASE: u32 = 2048;
+/// FFT sea-normal field edge length.
+const SEA_N: usize = 128;
 
 // ---- near patch ----
 /// Patch cells per side: 128 cells @16 m = 2048 m across.
@@ -91,8 +107,13 @@ struct Uniforms {
     cam_up: vec4<f32>,
     cam_fwd: vec4<f32>,
     params: vec4<f32>, // x: tan(fov_y/2), y: aspect, z: time, w: gold
+    world_origin: vec4<f32>, // patch origin (0 for far mesh); see terrain_fs
 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(1) @binding(0) var relief_day: texture_2d<f32>;
+@group(1) @binding(1) var relief_dusk: texture_2d<f32>;
+@group(1) @binding(2) var relief_smp: sampler;
+@group(1) @binding(3) var sea_normal_tex: texture_2d<f32>;
 
 fn horizon_color(dir: vec3<f32>) -> vec3<f32> {
     let s = clamp(dot(dir, u.sun_dir.xyz), 0.0, 1.0);
@@ -142,7 +163,17 @@ fn terrain_fs(v: TerrainOut) -> @location(0) vec4<f32> {
     let diff = max(dot(n, sun), 0.0);
     let hemi = mix(vec3<f32>(0.36, 0.33, 0.28), vec3<f32>(0.42, 0.52, 0.62), n.y * 0.5 + 0.5);
     let sun_col = mix(vec3<f32>(1.0, 0.95, 0.88), vec3<f32>(1.0, 0.72, 0.50), u.params.w);
-    var col = v.color * (hemi * 0.85 + sun_col * diff * 1.05);
+    // World XZ for the relief maps. Far mesh: rel + camPos. Near patch:
+    // camPos' = camPos - patchOrigin and world_origin = patchOrigin, so
+    // rel + camPos' + world_origin is the same true world position
+    // (patch origins are exact multiples of 16 m, exact in f32).
+    let world = v.rel + u.cam_pos.xyz + u.world_origin.xyz;
+    let uv = (world.xz + vec2<f32>(16384.0)) / 32768.0;
+    let day_rgb = textureSample(relief_day, relief_smp, uv).rgb;
+    let dusk_rgb = textureSample(relief_dusk, relief_smp, uv).rgb;
+    let relief = mix(day_rgb, dusk_rgb, smoothstep(0.25, 0.75, u.params.w));
+    let albedo = mix(v.color, relief, 0.85);
+    var col = albedo * (hemi * 0.85 + sun_col * diff * 1.05);
     col = apply_haze(col, v.rel);
     col += (dither(v.clip.xy) - 0.5) / 255.0;
     return vec4<f32>(col, 1.0);
@@ -173,13 +204,30 @@ fn sea_fs(v: SeaOut) -> @location(0) vec4<f32> {
     let dist = length(v.rel);
     // Fade the fine waves out with distance to avoid sparkle/aliasing.
     let detail = mix(1.0, 0.35, clamp(dist * 0.00035, 0.0, 1.0));
-    var gx = (sin(p.x * 0.018 + t * 1.2) * 0.10
-        + sin((p.x + p.y) * 0.0075 - t * 0.8) * 0.07
-        + sin(p.y * 0.041 + t * 1.9) * 0.035) * detail;
-    var gz = (sin(p.y * 0.015 - t * 1.05) * 0.10
-        + sin((p.x - p.y) * 0.0063 + t * 0.65) * 0.07
-        + sin(p.x * 0.033 - t * 1.6) * 0.035) * detail;
-    let n = normalize(vec3<f32>(gx, 1.0, gz));
+    // FFT-baked normal field (128x128 over a 256 m tile, CPU Phillips+IFFT)
+    // at three scrolling scales, whiteout-blended: n = (x1+x2, y1+y2, z1*z2).
+    let s1 = textureSample(sea_normal_tex, relief_smp,
+        p * 0.00390625 + vec2<f32>(t * 0.017, t * 0.009));
+    let rp30 = vec2<f32>(p.x * 0.8660254 - p.y * 0.5, p.x * 0.5 + p.y * 0.8660254);
+    let s2 = textureSample(sea_normal_tex, relief_smp,
+        rp30 * 0.01098901 + vec2<f32>(-t * 0.023, t * 0.031));
+    let rp20 = vec2<f32>(p.x * 0.9396926 + p.y * 0.3420201, -p.x * 0.3420201 + p.y * 0.9396926);
+    let s3 = textureSample(sea_normal_tex, relief_smp,
+        rp20 * 0.02702703 + vec2<f32>(t * 0.051, -t * 0.037));
+    var n1 = s1.rgb * 2.0 - 1.0;
+    var n2 = s2.rgb * 2.0 - 1.0;
+    var n3 = s3.rgb * 2.0 - 1.0;
+    n1.y = abs(n1.y); n2.y = abs(n2.y); n3.y = abs(n3.y);
+    n1 = normalize(n1); n2 = normalize(n2); n3 = normalize(n3);
+    let w2 = 0.75 * detail;
+    let w3 = 0.55 * detail;
+    var nb = normalize(vec3<f32>(n1.x + n2.x * w2, n1.y + n2.y * w2, n1.z * n2.z));
+    nb = normalize(vec3<f32>(nb.x + n3.x * w3, nb.y + n3.y * w3, nb.z * n3.z));
+    // Tiny high-frequency sin detail on top of the baked field.
+    let gx = sin(p.x * 0.18 + t * 2.1) * 0.020 * detail + sin(p.y * 0.23 - t * 1.7) * 0.014 * detail;
+    let gz = sin(p.y * 0.16 - t * 1.9) * 0.020 * detail + sin(p.x * 0.21 + t * 1.4) * 0.014 * detail;
+    let n = normalize(nb + vec3<f32>(gx, 0.0, gz));
+    let crest_h = s1.a * 0.5 + s2.a * 0.3 + s3.a * 0.2;
     let view_dir = normalize(v.rel);
     let refl_dir = reflect(view_dir, n);
     let cos_i = clamp(dot(-view_dir, n), 0.0, 1.0);
@@ -196,6 +244,10 @@ fn sea_fs(v: SeaOut) -> @location(0) vec4<f32> {
     let sr = max(dot(refl_dir, u.sun_dir.xyz), 0.0);
     let shine = mix(vec3<f32>(1.0, 0.938, 0.782), vec3<f32>(1.0, 0.655, 0.352), u.params.w);
     col += shine * (pow(sr, 240.0) * 1.6 + pow(sr, 24.0) * 0.18);
+    // Crest foam from the baked height channel (no shoreline foam: there is
+    // no depth texture in this renderer).
+    let foam = smoothstep(0.68, 0.92, crest_h) * 0.35 * detail;
+    col = mix(col, vec3<f32>(0.92, 0.95, 0.97), foam);
     col = apply_haze(col, v.rel);
     col += (dither(v.clip.xy) - 0.5) / 255.0;
     return vec4<f32>(col, 1.0);
@@ -255,6 +307,7 @@ struct Uniforms {
     cam_up: vec4<f32>,
     cam_fwd: vec4<f32>,
     params: vec4<f32>, // x: tan(fov_y/2), y: aspect, z: time, w: gold
+    world_origin: vec4<f32>, // unused here; keeps the shared buffer layout
 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(1) @binding(0) var puff_tex: texture_2d<f32>;
@@ -372,6 +425,11 @@ pub struct TerrainRenderer {
     cloud_index_buf: wgpu::Buffer,
     cloud_index_count: u32,
     _cloud_tex: wgpu::Texture,
+    /// Relief + FFT sea-normal textures (group(1) of the opaque pipelines).
+    relief_bind_group: wgpu::BindGroup,
+    _relief_day_tex: wgpu::Texture,
+    _relief_dusk_tex: wgpu::Texture,
+    _sea_normal_tex: wgpu::Texture,
     _depth_tex: Option<wgpu::Texture>,
     depth_view: Option<wgpu::TextureView>,
     depth_size: (u32, u32),
@@ -416,9 +474,99 @@ impl TerrainRenderer {
                 resource: uniform_buf.as_entire_binding(),
             }],
         });
+        // ---- relief (day/dusk) + FFT sea normals: opaque group(1) ----
+        let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let relief_tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("relief-sea-layout"),
+            entries: &[
+                tex_entry(0),
+                tex_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(3),
+            ],
+        });
+        let relief_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("relief-sea-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 32.0,
+            compare: None,
+            anisotropy_clamp: 1,
+            border_color: None,
+        });
+        let day_tex = upload_rgba_levels(
+            device,
+            queue,
+            "relief-day",
+            &relief_levels(RELIEF_DAY_WEBP),
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+        let dusk_tex = upload_rgba_levels(
+            device,
+            queue,
+            "relief-dusk",
+            &relief_levels(RELIEF_DUSK_WEBP),
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+        let (sea_bytes, sea_w, sea_h) = sea_normal_texture();
+        let sea_normal_tex = upload_rgba_levels(
+            device,
+            queue,
+            "sea-normals-fft",
+            &[(sea_w, sea_h, sea_bytes)],
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        let relief_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("relief-sea-bg"),
+            layout: &relief_tex_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        &day_tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &dusk_tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&relief_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(
+                        &sea_normal_tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
+            ],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("terrain-pipeline-layout"),
-            bind_group_layouts: &[&bind_layout],
+            bind_group_layouts: &[&bind_layout, &relief_tex_layout],
             push_constant_ranges: &[],
         });
 
@@ -775,6 +923,10 @@ impl TerrainRenderer {
             cloud_index_buf,
             cloud_index_count,
             _cloud_tex: cloud_tex,
+            relief_bind_group,
+            _relief_day_tex: day_tex,
+            _relief_dusk_tex: dusk_tex,
+            _sea_normal_tex: sea_normal_tex,
             _depth_tex: None,
             depth_view: None,
             depth_size: (0, 0),
@@ -948,6 +1100,7 @@ impl TerrainRenderer {
             tan_half,
             aspect,
             time,
+            [0.0, 0.0, 0.0],
         );
         self.queue.write_buffer(&self.uniform_buf, 0, &data);
 
@@ -974,6 +1127,8 @@ impl TerrainRenderer {
                 tan_half,
                 aspect,
                 time,
+                // Exact multiples of 16 m, exact in f32 (values << 2^24).
+                [self.patch_origin[0] as f32, 0.0, self.patch_origin[1] as f32],
             );
             self.queue.write_buffer(&self.patch_uniform_buf, 0, &pdata);
         }
@@ -1004,16 +1159,19 @@ impl TerrainRenderer {
         // Sky first: fullscreen triangle, Always test, no depth write.
         pass.set_pipeline(&self.sky_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.relief_bind_group, &[]);
         pass.draw(0..3, 0..1);
 
         pass.set_pipeline(&self.sea_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.relief_bind_group, &[]);
         pass.set_vertex_buffer(0, self.sea_vertex_buf.slice(..));
         pass.set_index_buffer(self.sea_index_buf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..6, 0, 0..1);
 
         pass.set_pipeline(&self.terrain_pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.relief_bind_group, &[]);
         pass.set_vertex_buffer(0, self.terrain_vertex_buf.slice(..));
         pass.set_index_buffer(self.terrain_index_buf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.terrain_index_count, 0, 0..1);
@@ -1022,6 +1180,7 @@ impl TerrainRenderer {
         if self.patch_enabled && self.patch_built {
             pass.set_pipeline(&self.terrain_pipeline);
             pass.set_bind_group(0, &self.patch_bind_group, &[]);
+            pass.set_bind_group(1, &self.relief_bind_group, &[]);
             pass.set_vertex_buffer(0, self.patch_vertex_buf.slice(..));
             pass.set_index_buffer(self.patch_index_buf.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.patch_index_count, 0, 0..1);
@@ -1064,6 +1223,259 @@ fn buffer_from_u32s(device: &wgpu::Device, label: &'static str, data: &[u32]) ->
     })
 }
 
+/// Decodes an embedded relief WebP and builds its mip chain CPU-side by
+/// progressive TriangleFilter halving to 1x1. Returns (w, h, RGBA8) per
+/// level, level 0 first.
+fn relief_levels(bytes: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+    let decoded = image::load_from_memory(bytes).expect("relief WebP decode");
+    let mut cur = decoded.to_rgba8();
+    let longest = cur.width().max(cur.height());
+    if longest > RELIEF_MAX_BASE {
+        let nw = (cur.width() as u64 * RELIEF_MAX_BASE as u64 / longest as u64).max(1) as u32;
+        let nh = (cur.height() as u64 * RELIEF_MAX_BASE as u64 / longest as u64).max(1) as u32;
+        cur = image::imageops::resize(&cur, nw, nh, image::imageops::FilterType::Triangle);
+    }
+    let mut levels = Vec::new();
+    loop {
+        let (w, h) = (cur.width(), cur.height());
+        levels.push((w, h, cur.as_raw().clone()));
+        if w <= 1 && h <= 1 {
+            break;
+        }
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        cur = image::imageops::resize(&cur, nw, nh, image::imageops::FilterType::Triangle);
+    }
+    levels
+}
+
+/// Uploads RGBA8 levels (level 0 first) as one mipmapped texture.
+fn upload_rgba_levels(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &'static str,
+    levels: &[(u32, u32, Vec<u8>)],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    assert!(!levels.is_empty(), "texture needs at least level 0");
+    let (w0, h0, _) = &levels[0];
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: *w0, height: *h0, depth_or_array_layers: 1 },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (i, (w, h, bytes)) in levels.iter().enumerate() {
+        debug_assert_eq!(bytes.len(), (*w * *h * 4) as usize);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: i as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(*h),
+            },
+            wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+        );
+    }
+    tex
+}
+
+// ---- FFT sea normals (CPU-baked Phillips spectrum) ----
+
+#[derive(Clone, Copy)]
+struct Cplx {
+    re: f64,
+    im: f64,
+}
+
+impl Cplx {
+    const ZERO: Self = Self { re: 0.0, im: 0.0 };
+    const ONE: Self = Self { re: 1.0, im: 0.0 };
+    fn add(self, o: Self) -> Self {
+        Self { re: self.re + o.re, im: self.im + o.im }
+    }
+    fn sub(self, o: Self) -> Self {
+        Self { re: self.re - o.re, im: self.im - o.im }
+    }
+    fn mul(self, o: Self) -> Self {
+        Self { re: self.re * o.re - self.im * o.im, im: self.re * o.im + self.im * o.re }
+    }
+}
+
+/// Iterative radix-2 FFT (bit-reversal + butterflies). Inverse uses the
+/// + exponent and 1/n scaling.
+fn fft1d(a: &mut [Cplx], inverse: bool) {
+    let n = a.len();
+    if n <= 1 {
+        return;
+    }
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            a.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= n {
+        let ang = 2.0 * std::f64::consts::PI / len as f64 * if inverse { 1.0 } else { -1.0 };
+        let wlen = Cplx { re: ang.cos(), im: ang.sin() };
+        let half = len / 2;
+        for i in (0..n).step_by(len) {
+            let mut w = Cplx::ONE;
+            for k in 0..half {
+                let u = a[i + k];
+                let v = a[i + k + half].mul(w);
+                a[i + k] = u.add(v);
+                a[i + k + half] = u.sub(v);
+                w = w.mul(wlen);
+            }
+        }
+        len *= 2;
+    }
+    if inverse {
+        let s = 1.0 / n as f64;
+        for x in a.iter_mut() {
+            x.re *= s;
+            x.im *= s;
+        }
+    }
+}
+
+fn fft2d_inverse(data: &mut [Cplx], n: usize) {
+    let mut line = vec![Cplx::ZERO; n];
+    for row in 0..n {
+        line.copy_from_slice(&data[row * n..(row + 1) * n]);
+        fft1d(&mut line, true);
+        data[row * n..(row + 1) * n].copy_from_slice(&line);
+    }
+    for col in 0..n {
+        for row in 0..n {
+            line[row] = data[row * n + col];
+        }
+        fft1d(&mut line, true);
+        for row in 0..n {
+            data[row * n + col] = line[row];
+        }
+    }
+}
+
+fn gauss(rng: &mut Lcg) -> f64 {
+    let u1 = (1.0 - rng.next_f32()).max(1e-12) as f64;
+    let u2 = rng.next_f32() as f64;
+    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+}
+
+/// CPU-baked wave-normal field: 128x128 Phillips spectrum (two directional
+/// components) realised by an iterative radix-2 IFFT, gradients from
+/// periodic central differences, packed as RGBA8 (normal xyz remapped to
+/// 0..1, height in alpha). Visual-only deviation from a GPU-compute FFT;
+/// the field is static and the shader scrolls/blends scales for motion.
+/// Rgba8Unorm (not half float) keeps WebGL2 filtering universally safe.
+fn sea_normal_texture() -> (Vec<u8>, u32, u32) {
+    let n = SEA_N;
+    let tile_m = 256.0f64;
+    let dx = tile_m / n as f64;
+    let dk = 2.0 * std::f64::consts::PI / tile_m;
+    // Two wind directions (kx, kz): main swell and a chopped cross-swell.
+    let wind1 = (0.35f64.cos(), 0.35f64.sin());
+    let wind2 = ((-0.75f64).cos(), (-0.75f64).sin());
+    let phillips = |k: f64, l0: f64, khx: f64, khz: f64, wind: (f64, f64)| -> f64 {
+        let d = khx * wind.0 + khz * wind.1;
+        let dir = 0.12 + 0.88 * d * d; // symmetric in +-k (Hermitian-safe)
+        let t = 1.0 / (k * l0);
+        (-t * t).exp() / (k * k * k * k) * dir
+    };
+    let mut rng = Lcg(0x5EA5_F17D);
+    let mut spec = vec![Cplx::ZERO; n * n];
+    for uz in 0..n {
+        for ux in 0..n {
+            if (ux == 0 && uz == 0) || ux == n / 2 || uz == n / 2 {
+                continue; // DC + Nyquist lines stay zero (self-conjugate)
+            }
+            let (cu, cv) = ((n - ux) % n, (n - uz) % n);
+            if (uz, ux) >= (cv, cu) {
+                continue; // canonical half only; partner gets the conjugate
+            }
+            let sx = if ux < n / 2 { ux as i64 } else { ux as i64 - n as i64 } as f64;
+            let sz = if uz < n / 2 { uz as i64 } else { uz as i64 - n as i64 } as f64;
+            let (kx, kz) = (sx * dk, sz * dk);
+            let k = (kx * kx + kz * kz).sqrt();
+            if k <= 0.0 {
+                continue;
+            }
+            let (khx, khz) = (kx / k, kz / k);
+            let a1 = phillips(k, 18.0, khx, khz, wind1).sqrt();
+            let a2 = 0.55 * phillips(k, 8.0, khx, khz, wind2).sqrt();
+            let h = Cplx {
+                re: a1 * gauss(&mut rng) + a2 * gauss(&mut rng),
+                im: a1 * gauss(&mut rng) + a2 * gauss(&mut rng),
+            };
+            spec[uz * n + ux] = h;
+            spec[cv * n + cu] = Cplx { re: h.re, im: -h.im };
+        }
+    }
+    fft2d_inverse(&mut spec, n);
+    let mut heights: Vec<f32> = spec.iter().map(|c| c.re as f32).collect();
+    let at = |i: usize, j: usize| heights[(j % n) * n + (i % n)];
+    let mut gx = vec![0.0f32; n * n];
+    let mut gz = vec![0.0f32; n * n];
+    let mut ss = 0.0f64;
+    for j in 0..n {
+        for i in 0..n {
+            let ddx = ((at(i + 1, j) - at(i.wrapping_sub(1), j)) / (2.0 * dx as f32)) as f64;
+            let ddz = ((at(i, j + 1) - at(i, j.wrapping_sub(1))) / (2.0 * dx as f32)) as f64;
+            gx[j * n + i] = ddx as f32;
+            gz[j * n + i] = ddz as f32;
+            ss += ddx * ddx + ddz * ddz;
+        }
+    }
+    // Normalise to a target RMS gradient so the packed slopes are sane
+    // regardless of the arbitrary Phillips amplitude.
+    let rms = (ss / (n * n) as f64).sqrt();
+    let scale = if rms > 1e-12 { 0.32 / rms } else { 0.0 };
+    for v in heights.iter_mut() {
+        *v *= scale as f32;
+    }
+    let sigma_h = (heights.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>() / (n * n) as f64).sqrt();
+    let mut out = vec![0u8; n * n * 4];
+    for j in 0..n {
+        for i in 0..n {
+            let k = j * n + i;
+            let (nx, ny, nz) = {
+                let (x, y, z) = (-gx[k] as f64 * scale, 1.0f64, -gz[k] as f64 * scale);
+                let inv = 1.0 / (x * x + y * y + z * z).sqrt();
+                (x * inv, y * inv, z * inv)
+            };
+            let hn = if sigma_h > 1e-12 {
+                (0.5 + 0.5 * heights[k] as f64 / (2.5 * sigma_h)).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let o = k * 4;
+            out[o] = ((nx * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[o + 1] = ((ny * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[o + 2] = ((nz * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+            out[o + 3] = (hn * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    (out, n as u32, n as u32)
+}
+
 fn put_f32(buf: &mut [u8], offset: usize, v: f32) {
     buf[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
 }
@@ -1099,6 +1511,7 @@ fn fill_uniforms(
     tan_half: f32,
     aspect: f32,
     time: f32,
+    world_origin: [f32; 3],
 ) {
     put_mat4x4(data, 0, view_proj);
     put_vec4(data, 64, [cam_pos[0], cam_pos[1], cam_pos[2], 0.0]);
@@ -1107,6 +1520,7 @@ fn fill_uniforms(
     put_vec4(data, 112, [up[0], up[1], up[2], 0.0]);
     put_vec4(data, 128, [fwd[0], fwd[1], fwd[2], 0.0]);
     put_vec4(data, 144, [tan_half, aspect, time, gold]);
+    put_vec4(data, 160, [world_origin[0], world_origin[1], world_origin[2], 0.0]);
 }
 
 /// Perimeter grid coords of the patch in ring order (clockwise from the

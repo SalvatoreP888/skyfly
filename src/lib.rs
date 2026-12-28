@@ -639,7 +639,10 @@ impl State {
                 }
                 "light" => {
                     self.prefs.gold = !self.prefs.gold;
-                    self.terrain.set_gold(if self.prefs.gold { 0.7 } else { 0.0 });
+                    let g = if self.prefs.gold { 0.7 } else { 0.0 };
+                    self.terrain.set_gold(g);
+                    self.scenery.set_gold(g);
+                    self.aircraft.set_gold(g);
                     self.prefs.save();
                     self.sync_settings_texts();
                 }
@@ -1409,7 +1412,10 @@ async fn run() -> Result<(), String> {
     STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
             st.apply_quality();
-            st.terrain.set_gold(if st.prefs.gold { 0.7 } else { 0.0 });
+            let g = if st.prefs.gold { 0.7 } else { 0.0 };
+            st.terrain.set_gold(g);
+            st.scenery.set_gold(g);
+            st.aircraft.set_gold(g);
             st.sync_settings_texts();
         }
     });

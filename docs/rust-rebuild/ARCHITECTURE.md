@@ -83,11 +83,11 @@ tests/                cargo tests (goldens/replay/property), Playwright visual s
 6. **M5 Hardening**: WebGL2 fallback tier, visual regression baselines, perf budgets, Pages deploy
    of the Rust build on this branch's preview (main stays TS until parity is proven).
 
-## Milestone status (2026-12-28, branch `rust-browser-rebuild` @ `f527456`)
+## Milestone status (2026-12-28, branch `rust-browser-rebuild` @ `9c3bee9` + uncommitted final wave)
 
 - **M0 Scaffold ☑** — wgpu/wasm-pack pipeline live (commits `592089a`…`f527456`).
 - **M1 Sim core ☑** — `math`/`world`/`flight`/`course`/`suit` in Rust with golden tests
-  (`cargo test --lib`: 51 pass, incl. `course_completion_swift` finish 147.97 s).
+  (`cargo test --lib`: 57 pass at final check, incl. `course_completion_swift` finish 147.97 s).
 - **M2 Renderers + shell ☑** — `terrain_render` (sky/sea/static terrain), `scenery_render`,
   `aircraft_render`, `suit_render`, `web/glue.js` input, visual-QA harness
   (`test/scenes.json`: 12 scenes enabled).
@@ -105,18 +105,29 @@ tests/                cargo tests (goldens/replay/property), Playwright visual s
     (`render_aircraft`/`render_suit_visor`); TS differences noted in the file header.
   - WebGL2 fallback ☑ — `?backend=webgl|webgpu|auto` (`Backends::GL` after WebGPU in `lib.rs`),
     suit joints SSBO → uniform (`var<uniform> joints_u`); verified live headless on ANGLE SwiftShader.
-  - Gold toggle wiring ☑ — pref → `terrain_render::set_gold` (0.7/0.0) from `lib.rs`; scenery tint
-    still uses a fixed `GOLD` constant.
-  - Adaptive resolution ☑ — `res_scale` policy landed in the working tree during this check
-    (`stepped_res_scale`/`apply_res_scale`/`res_param` in `lib.rs`, uncommitted at check).
-  - Aircraft fake ground shadow ◐ — renderer landed in the working tree (`shadow_fs`/
-    `set_ground_shadow` in `aircraft_render.rs`, uncommitted) but not yet driven per-frame from `lib.rs`.
+  - Gold toggle wiring ◐ — pref → `terrain_render::set_gold` (0.7/0.0) from `lib.rs` (two call
+    sites); scenery + aircraft `set_gold` methods landed in the final wave (uniform `params.w` /
+    `sun_dir.w`, default 0.7) but `lib.rs` does not yet call them.
+  - Adaptive resolution ☑ — `res_scale` policy in `lib.rs` (`stepped_res_scale`/`apply_res_scale`/
+    `res_param`), committed in `9c3bee9`.
+  - Aircraft fake ground shadow ☑ — `shadow_fs`/`set_ground_shadow` + `set_world` heightfield
+    sampler in `aircraft_render.rs`, wired in `lib.rs`, committed in `9c3bee9` (verified live;
+    see FEATURE_PARITY).
   - Pages deploy ◐ — `.github/workflows/pages-rust.yml` builds an artifact on push; publishing is
     manual `workflow_dispatch` only (`main` stays TS).
-- **M6 remaining** (verified absent from code at check — grep: relief only a comment, no FFT,
-  "no liveries yet", no single-file artifact; GPU probe script landed but no numbers recorded):
-  - Relief day/dusk textures + grounds RG stamps ☐
-  - Sea FFT phases (+ LOW_SEA tier) ☐
-  - Canvas-painted liveries ☐
-  - Offline single-file artifact ☐
-  - Publish real-GPU fps numbers (`test/gpu-probe.mjs` exists; recorded log still pending) ☐
+- **M6 remaining** (final-wave grep sweep 2026-12-28 — struck = grep-verified present in the
+  working tree; runtime verification pending where noted):
+  - ~~Relief day/dusk textures~~ ☑ — TS `day.webp`/`dusk.webp` embedded + decoded (`image` webp) +
+    CPU mip chain in `terrain_render.rs`, mixed 85% into terrain albedo; remaining sub-items:
+    grounds RG stamps ☐, flipY visual orientation check ☐
+  - ~~Sea FFT phases~~ ◐ — CPU-baked 128×128 Phillips/IFFT sea normals landed in `sea_fs`
+    (baked-FFT substitution vs GPU-compute FFT, documented in code), verification pending;
+    LOW_SEA tier ☐ remains
+  - ~~Liveries~~ ◐ — procedural CPU livery textures landed in `aircraft_render.rs` (substitution
+    vs TS canvas-painted liveries), verification pending
+  - ~~Offline single-file artifact~~ ☑ — `releases-rust/Sunward-Rust.html` (6,111,005 B) +
+    `scripts/build-offline-rust.mjs`; regenerate after the latest `pkg/` rebuild before publish
+  - ~~Publish real-GPU fps numbers~~ ☑ — ~60 fps locked on AMD RDNA-3 recorded in BENCHMARKS.md
+  - Still open ☐: wire scenery/aircraft `set_gold` from the `lib.rs` pref toggle; browser/runtime
+    verification of relief orientation, sea normals, liveries, threshold numbers and the offline
+    artifact; commit the final wave

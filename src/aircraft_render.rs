@@ -4,7 +4,8 @@
 //! loft stations, wing/fin patch sections, gear/intake Batch pieces) with
 //! local Batch-style `box`/`ball`/`rod` merging. Materials are one
 //! vertex-colour Lambert + hemisphere + Blinn-specular WGSL material
-//! (DoubleSide, no liveries yet — primary paint from `flight::FLEET`).
+//! (DoubleSide; per-craft CPU liveries multiplied over the vertex paint,
+//! primary paint from `flight::FLEET`).
 //!
 //! Integration: call [`AircraftRenderer::new`], optionally
 //! [`AircraftRenderer::resize`] (same size as the terrain depth target),
@@ -61,17 +62,21 @@ struct Uniforms {
     params: vec4<f32>, // x: time, y: burner/disc-alpha, z: engine, w: nav intensity
 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
+@group(1) @binding(0) var livery: texture_2d<f32>;
+@group(1) @binding(1) var livery_samp: sampler;
 
 struct VcIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
+    @location(3) uv: vec2<f32>,
 }
 struct VcOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) color: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) rel: vec3<f32>,
+    @location(3) uv: vec2<f32>,
 }
 @vertex
 fn opaque_vs(input: VcIn) -> VcOut {
@@ -81,6 +86,7 @@ fn opaque_vs(input: VcIn) -> VcOut {
     out.color = input.color;
     out.normal = (u.model * vec4<f32>(input.normal, 0.0)).xyz;
     out.rel = wp;
+    out.uv = input.uv;
     return out;
 }
 struct VcFragIn {
@@ -88,6 +94,7 @@ struct VcFragIn {
     @location(0) color: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) rel: vec3<f32>,
+    @location(3) uv: vec2<f32>,
     @builtin(front_facing) front: bool,
 }
 fn face_normal(n: vec3<f32>, front: bool) -> vec3<f32> {
@@ -102,7 +109,8 @@ fn opaque_fs(v: VcFragIn) -> @location(0) vec4<f32> {
     let diff = max(dot(n, sun), 0.0);
     let hemi = mix(vec3<f32>(0.36, 0.33, 0.28), vec3<f32>(0.42, 0.52, 0.62), n.y * 0.5 + 0.5);
     let sun_col = mix(vec3<f32>(1.0, 0.95, 0.88), vec3<f32>(1.0, 0.72, 0.50), u.sun_dir.w);
-    var col = v.color * (hemi * 0.85 + sun_col * diff * 1.05);
+    let liv = textureSample(livery, livery_samp, v.uv);
+    var col = v.color * liv.rgb * (hemi * 0.85 + sun_col * diff * 1.05);
     let rl = max(length(v.rel), 1e-4);
     let view_dir = -v.rel / rl;
     let hv = normalize(sun + view_dir);
@@ -371,10 +379,12 @@ const WHITE: u32 = 0xb9bcba;
 // ---------------- CPU mesh builder (Batch-style merging) ----------------
 
 struct MeshBuilder {
-    verts: Vec<f32>, // interleaved pos3, normal3, color3
+    verts: Vec<f32>, // interleaved pos3, normal3, color3, uv2
     indices: Vec<u32>,
     transform: Mat4, // Batch.transform equivalent (prop blades)
 }
+
+const VERT_FLOATS: usize = 11;
 
 impl MeshBuilder {
     fn new() -> Self {
@@ -384,8 +394,8 @@ impl MeshBuilder {
         let wp = apply_point(xf, p);
         let nm = normal_matrix(xf);
         let wn = vnorm(apply_mat3(&nm, n), n);
-        self.verts.extend_from_slice(&[wp[0], wp[1], wp[2], wn[0], wn[1], wn[2], c[0], c[1], c[2]]);
-        (self.verts.len() / 9 - 1) as u32
+        self.verts.extend_from_slice(&[wp[0], wp[1], wp[2], wn[0], wn[1], wn[2], c[0], c[1], c[2], 0.0, 0.0]);
+        (self.verts.len() / VERT_FLOATS - 1) as u32
     }
     fn push(&mut self, p: [f32; 3], n: [f32; 3], c: [f32; 3]) -> u32 {
         let xf = self.transform;
@@ -410,7 +420,7 @@ impl MeshBuilder {
     }
     fn emit_sphere(&mut self, xf: &Mat4, color: [f32; 3], parts: usize) {
         let stacks = ((parts as f32 * 0.65).floor() as usize).max(5);
-        let start = (self.verts.len() / 9) as u32;
+        let start = (self.verts.len() / VERT_FLOATS) as u32;
         let cols = parts + 1;
         for iy in 0..=stacks {
             let phi = iy as f32 / stacks as f32 * PI32;
@@ -463,7 +473,7 @@ impl MeshBuilder {
         let refv = if axis[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
         let u = vnorm(vcross(refv, axis), [1.0, 0.0, 0.0]);
         let v = vcross(axis, u);
-        let start = (self.verts.len() / 9) as u32;
+        let start = (self.verts.len() / VERT_FLOATS) as u32;
         for (center, rad) in [(p, r), (q, r2)] {
             for j in 0..parts {
                 let a = j as f32 / parts as f32 * TAU32;
@@ -482,7 +492,7 @@ impl MeshBuilder {
         // End caps (flat normals, duplicated rings).
         for (center, rad, nrm, flip) in [(p, r, vscale(axis, -1.0), false), (q, r2, axis, true)] {
             let cap_center = self.push(center, nrm, c);
-            let cap_start = (self.verts.len() / 9) as u32;
+            let cap_start = (self.verts.len() / VERT_FLOATS) as u32;
             for j in 0..parts {
                 let a = j as f32 / parts as f32 * TAU32;
                 let (s, co) = a.sin_cos();
@@ -505,8 +515,8 @@ impl MeshBuilder {
 }
 
 /// TS `patch()` loft: smooth (computeVertexNormals-style) normals, per-vertex
-/// colours supplied by `point`, same winding convention as batch.ts.
-fn patch_into<F: FnMut(usize, usize) -> ([f32; 3], [f32; 3])>(
+/// colours and livery uvs supplied by `point`, same winding as batch.ts.
+fn patch_into<F: FnMut(usize, usize) -> ([f32; 3], [f32; 3], [f32; 2])>(
     b: &mut MeshBuilder,
     rows: usize,
     cols: usize,
@@ -515,11 +525,13 @@ fn patch_into<F: FnMut(usize, usize) -> ([f32; 3], [f32; 3])>(
 ) {
     let mut pos: Vec<[f32; 3]> = Vec::with_capacity((rows + 1) * (cols + 1));
     let mut col: Vec<[f32; 3]> = Vec::with_capacity((rows + 1) * (cols + 1));
+    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity((rows + 1) * (cols + 1));
     for i in 0..=rows {
         for j in 0..=cols {
-            let (p, c) = point(i, j);
+            let (p, c, uv) = point(i, j);
             pos.push(p);
             col.push(c);
+            uvs.push(uv);
         }
     }
     let mut idx: Vec<u32> = Vec::new();
@@ -542,10 +554,10 @@ fn patch_into<F: FnMut(usize, usize) -> ([f32; 3], [f32; 3])>(
             normals[k] = vadd(normals[k], f);
         }
     }
-    let base = (b.verts.len() / 9) as u32;
+    let base = (b.verts.len() / VERT_FLOATS) as u32;
     for k in 0..pos.len() {
         let n = vnorm(normals[k], [0.0, 1.0, 0.0]);
-        b.verts.extend_from_slice(&[pos[k][0], pos[k][1], pos[k][2], n[0], n[1], n[2], col[k][0], col[k][1], col[k][2]]);
+        b.verts.extend_from_slice(&[pos[k][0], pos[k][1], pos[k][2], n[0], n[1], n[2], col[k][0], col[k][1], col[k][2], uvs[k][0], uvs[k][1]]);
     }
     for ix in idx {
         b.indices.push(base + ix);
@@ -892,6 +904,259 @@ fn prop_disc_texture(device: &wgpu::Device, queue: &wgpu::Queue, blades: usize, 
     (tex, view)
 }
 
+// ---------------- per-craft liveries (CPU-painted, multiplied) ----------------
+//
+// 512x256 RGBA. Texture x = u around the fuselage (0/1 = belly seam,
+// 0.25 = -X side, 0.5 = top, 0.75 = +X side); texture y = v along the
+// length (0 = nose, 1 = tail). Data row 0 is uploaded first, so v=0 is
+// the first row in memory. The base is WHITE (multiply-neutral) and the
+// painted elements use the TS canvas colours (bodyMap / jetBodyMap);
+// large bands are lightened toward white to compensate for the multiply
+// over the already-painted vertex colours. Texel (0,0) is forced white
+// so parts with uv=(0,0) (box/ball/rod detail) sample it unchanged.
+// Wing/tailplane/fin/canopy patches sample compressed zones of the top
+// strip (u 0.38..0.62): wing panel lines + root walkway there, canopy in
+// the blank band v 0.52..0.58.
+
+const LIVERY_W: usize = 512;
+const LIVERY_H: usize = 256;
+
+fn hx3(hex: u32) -> [u8; 3] {
+    [((hex >> 16) & 0xff) as u8, ((hex >> 8) & 0xff) as u8, (hex & 0xff) as u8]
+}
+fn mix_white(c: [u8; 3], t: f32) -> [u8; 3] {
+    [
+        (c[0] as f32 + (255.0 - c[0] as f32) * t) as u8,
+        (c[1] as f32 + (255.0 - c[1] as f32) * t) as u8,
+        (c[2] as f32 + (255.0 - c[2] as f32) * t) as u8,
+    ]
+}
+fn liv_px(data: &mut [u8], x: i32, y: i32, col: [u8; 3]) {
+    if x >= 0 && y >= 0 && (x as usize) < LIVERY_W && (y as usize) < LIVERY_H {
+        let i = ((y as usize) * LIVERY_W + x as usize) * 4;
+        data[i] = col[0];
+        data[i + 1] = col[1];
+        data[i + 2] = col[2];
+        data[i + 3] = 255;
+    }
+}
+fn liv_rect_uv(data: &mut [u8], u0: f32, u1: f32, v0: f32, v1: f32, col: [u8; 3]) {
+    let x0 = (u0 * LIVERY_W as f32).round().clamp(0.0, LIVERY_W as f32) as i32;
+    let x1 = (u1 * LIVERY_W as f32).round().clamp(0.0, LIVERY_W as f32) as i32;
+    let y0 = (v0 * LIVERY_H as f32).round().clamp(0.0, LIVERY_H as f32) as i32;
+    let y1 = (v1 * LIVERY_H as f32).round().clamp(0.0, LIVERY_H as f32) as i32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            liv_px(data, x, y, col);
+        }
+    }
+}
+
+/// Tiny 3x5 bitmap font (rows top-to-bottom) for the markings used here.
+fn glyph3x5(ch: char) -> [[bool; 3]; 5] {
+    let b = |s: &str| {
+        let mut a = [[false; 3]; 5];
+        for (r, line) in s.lines().enumerate() {
+            for (c, ch2) in line.chars().enumerate() {
+                a[r][c] = ch2 == '#';
+            }
+        }
+        a
+    };
+    match ch {
+        '0' => b("###\n#.#\n#.#\n#.#\n###"),
+        '1' => b(".#.\n##.\n.#.\n.#.\n###"),
+        '2' => b("###\n..#\n###\n#..\n###"),
+        '3' => b("###\n..#\n###\n..#\n###"),
+        '4' => b("#.#\n#.#\n###\n..#\n..#"),
+        '5' => b("###\n#..\n###\n..#\n###"),
+        '6' => b("###\n#..\n###\n#.#\n###"),
+        '7' => b("###\n..#\n..#\n.#.\n.#."),
+        '8' => b("###\n#.#\n###\n#.#\n###"),
+        '9' => b("###\n#.#\n###\n..#\n###"),
+        'E' => b("###\n#..\n##.\n#..\n###"),
+        'J' => b("..#\n..#\n..#\n#.#\n.#."),
+        'K' => b("#.#\n##.\n#..\n##.\n#.#"),
+        'L' => b("#..\n#..\n#..\n#..\n###"),
+        'N' => b("#.#\n###\n###\n#.#\n#.#"),
+        'P' => b("##.\n#.#\n##.\n#..\n#.."),
+        'R' => b("##.\n#.#\n##.\n#.#\n#.#"),
+        'S' => b(".##\n#..\n.#.\n..#\n##."),
+        'T' => b("###\n.#.\n.#.\n.#.\n.#."),
+        'W' => b("#.#\n#.#\n#.#\n###\n#.#"),
+        _ => b("...\n...\n...\n...\n..."),
+    }
+}
+
+/// Draw text along the fuselage length (texture v). `plus_x` selects the
+/// +X flank (u≈0.75 zone): reading runs toward the nose and glyph tops
+/// toward the spine, so the run is unmirrored from that side; the -X
+/// flank mirrors both axes. Glyph cells are anisotropically scaled
+/// (col_px along v, row_px along u) to offset the texel aspect.
+fn liv_text(data: &mut [u8], text: &str, u_center: f32, v_center: f32, col: [u8; 3], plus_x: bool, col_px: i32, row_px: i32) {
+    let cu = (u_center * LIVERY_W as f32) as i32;
+    let cv = (v_center * LIVERY_H as f32) as i32;
+    let adv = 3 * col_px + col_px;
+    let total = text.chars().count() as i32 * adv - col_px;
+    for (ci, ch) in text.chars().enumerate() {
+        let g = glyph3x5(ch);
+        for row in 0..5i32 {
+            for c in 0..3i32 {
+                if !g[row as usize][c as usize] {
+                    continue;
+                }
+                for du in 0..row_px {
+                    for dv in 0..col_px {
+                        let (px, py) = if plus_x {
+                            (
+                                cu - 5 * row_px / 2 + row * row_px + du,
+                                cv + total / 2 - ci as i32 * adv - c * col_px - dv,
+                            )
+                        } else {
+                            (
+                                cu + 5 * row_px / 2 - row * row_px - du - 1,
+                                cv - total / 2 + ci as i32 * adv + c * col_px + dv,
+                            )
+                        };
+                        liv_px(data, px, py, col);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn paint_prop_livery(accent: u32, dark: u32, reg: &str, name: &str, walkway: bool) -> Vec<u8> {
+    let mut data = vec![255u8; LIVERY_W * LIVERY_H * 4];
+    let accent = hx3(accent);
+    let dark = hx3(dark);
+    let line = mix_white(hx3(0x1e2937), 0.35);
+    // Belly bands (wrapping the underside seam) and nose cowling band.
+    let belly = mix_white(dark, 0.30);
+    liv_rect_uv(&mut data, 0.0, 0.15, 0.03, 0.97, belly);
+    liv_rect_uv(&mut data, 0.85, 1.0, 0.03, 0.97, belly);
+    liv_rect_uv(&mut data, 0.0, 1.0, 0.0, 0.07, mix_white(dark, 0.35));
+    // Cheatlines with the TS '#928777' pinline above them, tail flash.
+    let cheat = mix_white(accent, 0.22);
+    for &(u0, u1) in &[(0.195f32, 0.305f32), (0.695, 0.805)] {
+        liv_rect_uv(&mut data, u0, u1, 0.07, 0.93, cheat);
+        liv_rect_uv(&mut data, u0, u0 + 0.10, 0.93, 0.985, mix_white(accent, 0.10));
+    }
+    let pin = mix_white(hx3(0x928777), 0.15);
+    liv_rect_uv(&mut data, 0.310, 0.322, 0.10, 0.90, pin);
+    liv_rect_uv(&mut data, 0.678, 0.690, 0.10, 0.90, pin);
+    // Wing-root walkway (TS Swift wingMap pad); hidden under the canopy
+    // where the fuselage top samples the same zone.
+    if walkway {
+        liv_rect_uv(&mut data, 0.476, 0.524, 0.35, 0.46, mix_white(hx3(0x25333b), 0.10));
+    }
+    // Panel lines: frame stations across the wrap, longerons along it,
+    // and spanwise lines inside the wing zone.
+    for &vv in &[0.12f32, 0.24, 0.36, 0.48, 0.62, 0.74, 0.86] {
+        liv_rect_uv(&mut data, 0.04, 0.96, vv, vv + 0.004, line);
+    }
+    for &uu in &[0.16f32, 0.34, 0.66, 0.84] {
+        liv_rect_uv(&mut data, uu, uu + 0.003, 0.09, 0.91, line);
+    }
+    for &uu in &[0.44f32, 0.50, 0.56] {
+        liv_rect_uv(&mut data, uu, uu + 0.003, 0.30, 0.50, line);
+    }
+    // Keep the canopy band blank white.
+    liv_rect_uv(&mut data, 0.42, 0.58, 0.52, 0.58, [255, 255, 255]);
+    // Registration aft, name forward, both flanks, above the cheatline.
+    liv_text(&mut data, reg, 0.34, 0.64, dark, false, 2, 6);
+    liv_text(&mut data, reg, 0.66, 0.64, dark, true, 2, 6);
+    liv_text(&mut data, name, 0.34, 0.30, dark, false, 1, 4);
+    liv_text(&mut data, name, 0.66, 0.30, dark, true, 1, 4);
+    data[0] = 255;
+    data[1] = 255;
+    data[2] = 255;
+    data[3] = 255;
+    data
+}
+
+fn paint_jet_livery() -> Vec<u8> {
+    let mut data = vec![255u8; LIVERY_W * LIVERY_H * 4];
+    let navy = hx3(0x14253a);
+    let cream = hx3(0xf3ead4);
+    let gold = hx3(0xe9a13b);
+    let line = mix_white(hx3(0x16202e), 0.30);
+    // Navy belly + aft block + nose cap (TS jetBodyMap).
+    let belly = mix_white(navy, 0.25);
+    liv_rect_uv(&mut data, 0.0, 0.15, 0.05, 0.95, belly);
+    liv_rect_uv(&mut data, 0.85, 1.0, 0.05, 0.95, belly);
+    liv_rect_uv(&mut data, 0.0, 1.0, 0.82, 1.0, mix_white(navy, 0.45));
+    liv_rect_uv(&mut data, 0.0, 1.0, 0.0, 0.06, mix_white(navy, 0.40));
+    // Cream cheat band flanked by gold pinlines; gold tail flash blocks.
+    for &(u0, u1) in &[(0.195f32, 0.305f32), (0.695, 0.805)] {
+        liv_rect_uv(&mut data, u0, u1, 0.20, 0.80, mix_white(cream, 0.12));
+        liv_rect_uv(&mut data, u0 - 0.010, u0, 0.20, 0.80, mix_white(gold, 0.10));
+        liv_rect_uv(&mut data, u1, u1 + 0.010, 0.20, 0.80, mix_white(gold, 0.10));
+        liv_rect_uv(&mut data, u0 + 0.005, u1 - 0.005, 0.86, 0.96, mix_white(gold, 0.15));
+    }
+    // Wing-root dark patch (under the canopy on the fuselage top).
+    liv_rect_uv(&mut data, 0.478, 0.522, 0.40, 0.47, mix_white(navy, 0.15));
+    // Panel lines + inspection-panel outlines on the flanks.
+    for &vv in &[0.12f32, 0.24, 0.36, 0.48, 0.62, 0.74, 0.86] {
+        liv_rect_uv(&mut data, 0.04, 0.96, vv, vv + 0.004, line);
+    }
+    for &uu in &[0.13f32, 0.37, 0.63, 0.87] {
+        liv_rect_uv(&mut data, uu, uu + 0.003, 0.08, 0.92, line);
+    }
+    for &uu in &[0.44f32, 0.50, 0.56] {
+        liv_rect_uv(&mut data, uu, uu + 0.003, 0.30, 0.50, line);
+    }
+    let insp = mix_white(hx3(0x16202e), 0.20);
+    for &(uc, vc) in &[(0.25f32, 0.38f32), (0.75, 0.38), (0.25, 0.60), (0.75, 0.60)] {
+        liv_rect_uv(&mut data, uc - 0.035, uc + 0.035, vc - 0.05, vc - 0.048, insp);
+        liv_rect_uv(&mut data, uc - 0.035, uc + 0.035, vc + 0.048, vc + 0.05, insp);
+        liv_rect_uv(&mut data, uc - 0.035, uc - 0.033, vc - 0.05, vc + 0.05, insp);
+        liv_rect_uv(&mut data, uc + 0.033, uc + 0.035, vc - 0.05, vc + 0.05, insp);
+    }
+    liv_rect_uv(&mut data, 0.42, 0.58, 0.52, 0.58, [255, 255, 255]);
+    // Navy titles on the cream cheat band (TS: cream on red — inverted
+    // here so the multiply over the cream vertex band stays legible).
+    liv_text(&mut data, "KESTREL", 0.25, 0.48, navy, false, 2, 5);
+    liv_text(&mut data, "KESTREL", 0.75, 0.48, navy, true, 2, 5);
+    liv_text(&mut data, "N2KJ", 0.25, 0.66, navy, false, 2, 5);
+    liv_text(&mut data, "N2KJ", 0.75, 0.66, navy, true, 2, 5);
+    data[0] = 255;
+    data[1] = 255;
+    data[2] = 255;
+    data[3] = 255;
+    data
+}
+
+fn livery_texture(device: &wgpu::Device, queue: &wgpu::Queue, craft: usize) -> (wgpu::Texture, wgpu::TextureView) {
+    let (data, label) = match craft {
+        0 => (paint_prop_livery(0xda602b, 0x162637, "N412SW", "SWIFT", true), "livery-swift"),
+        1 => (paint_prop_livery(0xad3a24, 0x1c494a, "N730PT", "PETREL", false), "livery-petrel"),
+        _ => (paint_jet_livery(), "livery-kestrel"),
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: LIVERY_W as u32, height: LIVERY_H as u32, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        &data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some((LIVERY_W * 4) as u32),
+            rows_per_image: Some(LIVERY_H as u32),
+        },
+        wgpu::Extent3d { width: LIVERY_W as u32, height: LIVERY_H as u32, depth_or_array_layers: 1 },
+    );
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    (tex, view)
+}
+
 // ---------------- per-craft geometry builders ----------------
 
 fn build_prop_craft(device: &wgpu::Device, craft: usize) -> CraftMeshes {
@@ -926,11 +1191,17 @@ fn build_prop_craft(device: &wgpu::Device, craft: usize) -> CraftMeshes {
     };
     {
         let rows = profile.len() - 1;
-        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+        let (z0, z1) = (profile[0][0], profile[profile.len() - 1][0]);
+        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
             let [z, rx, ry, yc] = profile[i];
-            let t = j as f32 * TAU32 / 48.0;
+            // Start the loop at the belly so the u seam sits underside.
+            let t = PI32 + j as f32 * TAU32 / 48.0;
             let (s, c) = t.sin_cos();
-            ([rx * s, yc + ry * c, z], prop_fuselage_color(&pal, c, s, z))
+            (
+                [rx * s, yc + ry * c, z],
+                prop_fuselage_color(&pal, c, s, z),
+                [j as f32 / 48.0, (z - z0) / (z1 - z0)],
+            )
         };
         patch_into(&mut b, rows, 48, true, &mut pt);
     }
@@ -942,7 +1213,7 @@ fn build_prop_craft(device: &wgpu::Device, craft: usize) -> CraftMeshes {
         // Main wing + tailplane patches (exact TS airfoil-loft formulas).
         for tail in [false, true] {
             let sections: [f32; 11] = [0.0, 0.07, 0.15, 0.22, 0.61, 0.83, 0.925, 0.963, 0.982, 0.994, 1.0];
-            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
                 let u = sections[i];
                 let t = TAU32 * j as f32 / 32.0;
                 let (s, c) = t.sin_cos();
@@ -971,21 +1242,27 @@ fn build_prop_craft(device: &wgpu::Device, craft: usize) -> CraftMeshes {
                     -0.249 + 0.32 * u
                 }) + (0.56 - chord * 0.24) * s * span_c * (if tail { 0.11 } else { 0.145 })
                     + span_c * 0.012 * (chord * PI32).sin();
-                ([u * side * r, y, z], prop_wing_color(&pal, u, chord, s))
+                // Planar uv compressed into the livery's clean top strip:
+                // span across u 0.38..0.62 (root at centre), chord along v.
+                let uv = [
+                    0.5 + side * 0.12 * u,
+                    if tail { 0.62 + 0.20 * (1.0 - chord) } else { 0.30 + 0.20 * (1.0 - chord) },
+                ];
+                ([u * side * r, y, z], prop_wing_color(&pal, u, chord, s), uv)
             };
             patch_into(&mut b, sections.len() - 1, 32, side < 0.0, &mut pt);
         }
         // Fin.
         let fin_h = if petrel { 1.58 } else { 1.48 };
         let fin_us: [f32; 6] = [0.0, 0.11, 0.22, 0.88, 0.976, 1.0];
-        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
             let u = fin_us[i];
             let c = j as f32 / 16.0;
             let leading = 2.02 + 1.07 * u.sqrt() + 0.42 * u;
             let trailing = 4.01 + 0.21 * u - 0.045 * u.powi(7);
             let y = 0.235 + u * fin_h - (if u == 1.0 { 0.065 * (1.0 - c).powi(4) } else { 0.0 });
             let x = side * (0.004 + (c * PI32).sin().powf(0.64) * (0.098 - 0.069 * u));
-            ([x, y, mixf(leading, trailing, c)], prop_fin_color(&pal, u))
+            ([x, y, mixf(leading, trailing, c)], prop_fin_color(&pal, u), [0.44 + 0.12 * c, 0.84 + 0.14 * u])
         };
         patch_into(&mut b, 5, 16, side > 0.0, &mut pt);
 
@@ -1080,13 +1357,15 @@ fn build_prop_craft(device: &wgpu::Device, craft: usize) -> CraftMeshes {
     {
         let expo = if petrel { 0.45 } else { 0.78 };
         let rows = ring.len() - 1;
-        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
             let [z, x, h] = ring[i];
             let t = j as f32 * PI32 / 26.0;
             let (s, c) = t.sin_cos();
             let px = x * c.signum() * c.abs().powf(expo);
             let py = 0.2 + h * s.max(0.0).powf(expo);
-            ([px, py, z], canopy_col)
+            // Across the dome, along its length — compressed into the
+            // livery's blank white band so the glass stays untinted.
+            ([px, py, z], canopy_col, [0.44 + 0.12 * (j as f32 / 26.0), 0.53 + 0.04 * (i as f32 / rows as f32)])
         };
         patch_into(&mut b, rows, 26, false, &mut pt);
     }
@@ -1156,11 +1435,16 @@ fn build_jet_craft(device: &wgpu::Device) -> CraftMeshes {
         [4.25, 0.235, 0.23, 0.08], [4.36, 0.19, 0.19, 0.08],
     ];
     {
-        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
             let [z, rx, ry, yc] = profile[i];
-            let t = j as f32 * TAU32 / 40.0;
+            // Start the loop at the belly so the u seam sits underside.
+            let t = PI32 + j as f32 * TAU32 / 40.0;
             let (s, c) = t.sin_cos();
-            ([rx * s, yc + ry * c, z], jet_fuselage_color(&pal, c, s, z))
+            (
+                [rx * s, yc + ry * c, z],
+                jet_fuselage_color(&pal, c, s, z),
+                [j as f32 / 40.0, (z + 4.45) / 8.81],
+            )
         };
         patch_into(&mut b, profile.len() - 1, 40, true, &mut pt);
     }
@@ -1172,7 +1456,7 @@ fn build_jet_craft(device: &wgpu::Device) -> CraftMeshes {
         // Main wing.
         let wing_sections: [f32; 9] = [0.0, 0.08, 0.2, 0.45, 0.7, 0.88, 0.95, 0.985, 1.0];
         {
-            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
                 let u = wing_sections[i];
                 let t = TAU32 * j as f32 / 24.0;
                 let (s, c) = t.sin_cos();
@@ -1184,14 +1468,14 @@ fn build_jet_craft(device: &wgpu::Device) -> CraftMeshes {
                     -0.02 + u * 0.1 + (0.56 - chord * 0.24) * s * chord_c * 0.1 + chord_c * 0.01 * (chord * PI32).sin(),
                     mixf(1.05, 2.35, u) + (chord - 0.5) * chord_c,
                 ];
-                (p, jet_wing_color(&pal, u, chord, s))
+                (p, jet_wing_color(&pal, u, chord, s), [0.5 + side * 0.12 * u, 0.30 + 0.20 * (1.0 - chord)])
             };
             patch_into(&mut b, wing_sections.len() - 1, 24, side < 0.0, &mut pt);
         }
         // Tailplane.
         let tail_sections: [f32; 6] = [0.0, 0.2, 0.5, 0.8, 0.95, 1.0];
         {
-            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
                 let u = tail_sections[i];
                 let t = TAU32 * j as f32 / 24.0;
                 let (s, c) = t.sin_cos();
@@ -1203,21 +1487,21 @@ fn build_jet_craft(device: &wgpu::Device) -> CraftMeshes {
                     0.1 + u * 0.08 + (0.56 - chord * 0.24) * s * chord_c * 0.09,
                     mixf(3.3, 3.95, u) + (chord - 0.5) * chord_c,
                 ];
-                (p, jet_wing_color(&pal, u, chord, s))
+                (p, jet_wing_color(&pal, u, chord, s), [0.5 + side * 0.12 * u, 0.62 + 0.20 * (1.0 - chord)])
             };
             patch_into(&mut b, tail_sections.len() - 1, 24, side < 0.0, &mut pt);
         }
         // Fin.
         let fin_us: [f32; 6] = [0.0, 0.11, 0.22, 0.88, 0.976, 1.0];
         {
-            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+            let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
                 let u = fin_us[i];
                 let c = j as f32 / 16.0;
                 let leading = 2.35 + 1.15 * u.sqrt() + 0.32 * u;
                 let trailing = 4.25 + 0.12 * u - 0.05 * u.powi(7);
                 let y = 0.3 + u * 1.55 - (if u == 1.0 { 0.065 * (1.0 - c).powi(4) } else { 0.0 });
                 let x = side * (0.004 + (c * PI32).sin().powf(0.64) * (0.085 - 0.06 * u));
-                ([x, y, mixf(leading, trailing, c)], jet_fin_color(&pal, u))
+                ([x, y, mixf(leading, trailing, c)], jet_fin_color(&pal, u), [0.44 + 0.12 * c, 0.84 + 0.14 * u])
             };
             patch_into(&mut b, 5, 16, side > 0.0, &mut pt);
         }
@@ -1261,13 +1545,13 @@ fn build_jet_craft(device: &wgpu::Device) -> CraftMeshes {
     ];
     let canopy_col = rgb(0x182f45);
     {
-        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3]) {
+        let mut pt = |i: usize, j: usize| -> ([f32; 3], [f32; 3], [f32; 2]) {
             let [z, x, h] = ring[i];
             let t = j as f32 * PI32 / 24.0;
             let (s, c) = t.sin_cos();
             let px = x * c.signum() * c.abs().powf(0.6);
             let py = 0.2 + h * s.max(0.0).powf(0.6);
-            ([px, py, z], canopy_col)
+            ([px, py, z], canopy_col, [0.44 + 0.12 * (j as f32 / 24.0), 0.53 + 0.04 * (i as f32 / (ring.len() - 1) as f32)])
         };
         patch_into(&mut b, ring.len() - 1, 24, false, &mut pt);
     }
@@ -1309,6 +1593,9 @@ pub struct AircraftRenderer {
     queue: wgpu::Queue,
     uniform_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    livery_bind_groups: Vec<wgpu::BindGroup>,
+    _livery_textures: Vec<wgpu::Texture>,
+    gold: f32,
     disc_bind_groups: Vec<Option<wgpu::BindGroup>>,
     _disc_textures: Vec<wgpu::Texture>,
     opaque_pipe: wgpu::RenderPipeline,
@@ -1386,12 +1673,16 @@ fn draw_mesh(
     group: &wgpu::BindGroup,
     slot: u32,
     mesh: &GpuMesh,
+    livery: Option<&wgpu::BindGroup>,
 ) {
     if mesh.index_count == 0 {
         return;
     }
     pass.set_pipeline(pipe);
     pass.set_bind_group(0, group, &[slot * SLOT_SIZE]);
+    if let Some(livery) = livery {
+        pass.set_bind_group(1, livery, &[]);
+    }
     pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
     pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
     pass.draw_indexed(0..mesh.index_count, 0, 0..1);
@@ -1506,6 +1797,32 @@ impl AircraftRenderer {
             bind_group_layouts: &[&disc_layout],
             push_constant_ranges: &[],
         });
+        let livery_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("livery-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let vc_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("aircraft-vc-pipeline-layout"),
+            bind_group_layouts: &[&bind_layout, &livery_layout],
+            push_constant_ranges: &[],
+        });
 
         // Craft geometry (Swift, Petrel, Kestrel) + blur-disc textures.
         let crafts = vec![
@@ -1545,13 +1862,46 @@ impl AircraftRenderer {
             disc_textures.push(tex);
         }
 
+        // Per-craft livery textures + bind groups (group 1 on the opaque
+        // and nav pipelines); selected by craft index at render time.
+        let livery_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("livery-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 0.0,
+            compare: None,
+            anisotropy_clamp: 1,
+            border_color: None,
+        });
+        let mut livery_textures: Vec<wgpu::Texture> = Vec::new();
+        let mut livery_bind_groups: Vec<wgpu::BindGroup> = Vec::new();
+        for craft in 0..3usize {
+            let (tex, view) = livery_texture(device, queue, craft);
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("livery-bg"),
+                layout: &livery_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&livery_sampler) },
+                ],
+            });
+            livery_bind_groups.push(bg);
+            livery_textures.push(tex);
+        }
+
         let vc_layout = wgpu::VertexBufferLayout {
-            array_stride: 36,
+            array_stride: 44,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
                 wgpu::VertexAttribute { offset: 0, shader_location: 0, format: wgpu::VertexFormat::Float32x3 },
                 wgpu::VertexAttribute { offset: 12, shader_location: 1, format: wgpu::VertexFormat::Float32x3 },
                 wgpu::VertexAttribute { offset: 24, shader_location: 2, format: wgpu::VertexFormat::Float32x3 },
+                wgpu::VertexAttribute { offset: 36, shader_location: 3, format: wgpu::VertexFormat::Float32x2 },
             ],
         };
         let uv_layout = wgpu::VertexBufferLayout {
@@ -1574,10 +1924,10 @@ impl AircraftRenderer {
         let mk = |label: &'static str, vs: &'static str, fs: &'static str, sh: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, buffers: &[wgpu::VertexBufferLayout], blend: Option<wgpu::BlendState>, write: bool, with_depth: bool| {
             make_pipeline(device, sh, label, vs, fs, layout, buffers, blend, write, with_depth, format)
         };
-        let opaque_pipe = mk("aircraft-opaque", "opaque_vs", "opaque_fs", &shader, &pipeline_layout, &[vc_layout.clone()], None, true, true);
-        let opaque_nd_pipe = mk("aircraft-opaque-nd", "opaque_vs", "opaque_fs", &shader, &pipeline_layout, &[vc_layout.clone()], None, true, false);
-        let nav_pipe = mk("aircraft-nav", "opaque_vs", "nav_fs", &shader, &pipeline_layout, &[vc_layout.clone()], None, true, true);
-        let nav_nd_pipe = mk("aircraft-nav-nd", "opaque_vs", "nav_fs", &shader, &pipeline_layout, &[vc_layout], None, true, false);
+        let opaque_pipe = mk("aircraft-opaque", "opaque_vs", "opaque_fs", &shader, &vc_pipeline_layout, &[vc_layout.clone()], None, true, true);
+        let opaque_nd_pipe = mk("aircraft-opaque-nd", "opaque_vs", "opaque_fs", &shader, &vc_pipeline_layout, &[vc_layout.clone()], None, true, false);
+        let nav_pipe = mk("aircraft-nav", "opaque_vs", "nav_fs", &shader, &vc_pipeline_layout, &[vc_layout.clone()], None, true, true);
+        let nav_nd_pipe = mk("aircraft-nav-nd", "opaque_vs", "nav_fs", &shader, &vc_pipeline_layout, &[vc_layout], None, true, false);
         let disc_pipe = mk("prop-disc-pipe", "disc_vs", "disc_fs", &disc_shader, &disc_pipeline_layout, &[uv_layout.clone()], Some(alpha_blend), false, true);
         let disc_nd_pipe = mk("prop-disc-pipe-nd", "disc_vs", "disc_fs", &disc_shader, &disc_pipeline_layout, &[uv_layout.clone()], Some(alpha_blend), false, false);
         let burner_pipe = mk("afterburner", "burner_vs", "burner_fs", &shader, &pipeline_layout, &[uv_layout.clone()], Some(additive_blend), false, true);
@@ -1590,6 +1940,9 @@ impl AircraftRenderer {
             queue: queue.clone(),
             uniform_buf,
             bind_group,
+            livery_bind_groups,
+            _livery_textures: livery_textures,
+            gold: GOLD,
             disc_bind_groups,
             _disc_textures: disc_textures,
             opaque_pipe,
@@ -1623,6 +1976,15 @@ impl AircraftRenderer {
         let mut r = Self::new(device, queue, format);
         r.set_world(world);
         r
+    }
+
+    /// Set the golden-hour factor written into `sun_dir.w` each frame
+    /// (0 = neutral daylight tint, 1 = full golden). Clamped to 0..=1;
+    /// non-finite values are ignored. Defaults to [`GOLD`].
+    pub fn set_gold(&mut self, gold: f32) {
+        if gold.is_finite() {
+            self.gold = gold.clamp(0.0, 1.0);
+        }
     }
 
     /// Build (or rebuild) the ground-shadow heightfield sampler from a
@@ -1809,7 +2171,7 @@ impl AircraftRenderer {
 
         let shadow = self.ground_shadow(flight, craft, cam);
 
-        let sun = [SUN_DIR[0], SUN_DIR[1], SUN_DIR[2], GOLD];
+        let sun = [SUN_DIR[0], SUN_DIR[1], SUN_DIR[2], self.gold];
         let write_slot = |slot: u32, model: &Mat4, params: [f32; 4]| {
             let mut data = [0u8; UNIFORM_BYTES];
             put_mat4x4(&mut data, 0, &view_proj);
@@ -1864,30 +2226,31 @@ impl AircraftRenderer {
         // Ground shadow first (depth-write off): the body then draws
         // over it in this pass's own depth buffer.
         if shadow.is_some() {
-            draw_mesh(&mut pass, &shadow_pipe, &self.bind_group, SLOT_SHADOW, &self.shadow_mesh);
+            draw_mesh(&mut pass, &shadow_pipe, &self.bind_group, SLOT_SHADOW, &self.shadow_mesh, None);
         }
 
         let meshes = &self.crafts[craft];
-        draw_mesh(&mut pass, &body_pipe, &self.bind_group, SLOT_BODY, &meshes.body);
+        let livery = &self.livery_bind_groups[craft];
+        draw_mesh(&mut pass, &body_pipe, &self.bind_group, SLOT_BODY, &meshes.body, Some(livery));
         if blades_visible {
             if let Some(blades) = &meshes.prop_blades {
-                draw_mesh(&mut pass, &body_pipe, &self.bind_group, SLOT_PROP, blades);
+                draw_mesh(&mut pass, &body_pipe, &self.bind_group, SLOT_PROP, blades, Some(livery));
             }
         }
-        draw_mesh(&mut pass, &nav_pipe, &self.bind_group, SLOT_NAV, &meshes.nav);
+        draw_mesh(&mut pass, &nav_pipe, &self.bind_group, SLOT_NAV, &meshes.nav, Some(livery));
         // Beacon strobe: TS windows t%1.47 < 0.06 and (t+0.14)%1.47 < 0.042.
         let blink = time.rem_euclid(1.47) < 0.06 || (time + 0.14).rem_euclid(1.47) < 0.042;
         if blink {
-            draw_mesh(&mut pass, &nav_pipe, &self.bind_group, SLOT_BEACON, &meshes.beacon);
+            draw_mesh(&mut pass, &nav_pipe, &self.bind_group, SLOT_BEACON, &meshes.beacon, Some(livery));
         }
         if disc_visible {
             if let (Some(disc), Some(bg)) = (&meshes.prop_disc, &self.disc_bind_groups[craft]) {
-                draw_mesh(&mut pass, &disc_pipe, bg, SLOT_DISC, disc);
+                draw_mesh(&mut pass, &disc_pipe, bg, SLOT_DISC, disc, None);
             }
         }
         if is_jet && burner > 0.02 {
             if let Some(burner_mesh) = &meshes.burner {
-                draw_mesh(&mut pass, &burner_pipe, &self.bind_group, SLOT_BURNER, burner_mesh);
+                draw_mesh(&mut pass, &burner_pipe, &self.bind_group, SLOT_BURNER, burner_mesh, None);
             }
         }
     }
