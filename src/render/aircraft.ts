@@ -262,7 +262,7 @@ function band(
   for (let j = 0; j < 16; j++)
     b.rod(c, at(mix(start, end, j / 16)), at(mix(start, end, (j + 1) / 16)), w, w, 5)
 }
-function finishCoat(map: T.Texture, sky: Sky) {
+export function finishCoat(map: T.Texture, sky: Sky) {
   const material = new T.MeshPhongMaterial({ map, shininess: 76, specular: 0x3e444b, side: T.DoubleSide })
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, sky.uniforms)
@@ -293,7 +293,7 @@ function finishCoat(map: T.Texture, sky: Sky) {
   }
   return material
 }
-const solid = () => new T.MeshPhongMaterial({ vertexColors: true, shininess: 46, specular: 0x404751 })
+export const solid = () => new T.MeshPhongMaterial({ vertexColors: true, shininess: 46, specular: 0x404751 })
 const spinnerMap = () =>
   canvasMap(256, 256, (g) => {
     g.translate(128, 128)
@@ -316,7 +316,7 @@ const spinnerMap = () =>
 
 // The lightweight paint shader keeps the same panel work and silhouette.
 // Highlights move to the vertices on constrained devices.
-function economyCoat(src: T.MeshPhongMaterial, sky: Sky) {
+export function economyCoat(src: T.MeshPhongMaterial, sky: Sky) {
   return new T.ShaderMaterial({
     uniforms: { ...sky.uniforms, uTexture: { value: src.map }, uBody: { value: src.color } },
     defines: { ...(src.map ? { PAINTED: 1 } : {}), ...(src.vertexColors ? { METAL: 1 } : {}) },
@@ -361,7 +361,7 @@ function economyCoat(src: T.MeshPhongMaterial, sky: Sky) {
       }`,
   })
 }
-function canopyGlass(sky: Sky) {
+export function canopyGlass(sky: Sky) {
   return new T.ShaderMaterial({
     uniforms: sky.uniforms,
     side: T.DoubleSide,
