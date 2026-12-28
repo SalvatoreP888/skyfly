@@ -5,14 +5,7 @@ import type { Sky } from './sky'
 import type { World } from '../simulation/world'
 import type { SuitFlight } from '../simulation/suit'
 import { clamp, rng, TAU } from '../simulation/math'
-import {
-  J,
-  N_JOINTS,
-  SuitAnimator,
-  FOOT_SOLE,
-  solveLegIK,
-  type LegIKResult,
-} from './suitPose'
+import { J, N_JOINTS, SuitAnimator, FOOT_SOLE, solveLegIK, type LegIKResult } from './suitPose'
 import { SuitFx } from './suitFx'
 
 // Halcyon H1 — 1.9 m armoured humanoid. Root/body frame: origin at hip/CG,
@@ -43,15 +36,9 @@ const R_NEUT: Rect = [512, 192, 512, 192]
 const PAD = 6
 
 function atlasUv(rect: Rect, u: number, v: number): [number, number] {
-  return [
-    (rect[0] + PAD + u * (rect[2] - PAD * 2)) / AW,
-    1 - (rect[1] + PAD + v * (rect[3] - PAD * 2)) / AH,
-  ]
+  return [(rect[0] + PAD + u * (rect[2] - PAD * 2)) / AW, 1 - (rect[1] + PAD + v * (rect[3] - PAD * 2)) / AH]
 }
-const NEUT_UV: [number, number] = [
-  (R_NEUT[0] + R_NEUT[2] * 0.5) / AW,
-  1 - (R_NEUT[1] + R_NEUT[3] * 0.5) / AH,
-]
+const NEUT_UV: [number, number] = [(R_NEUT[0] + R_NEUT[2] * 0.5) / AW, 1 - (R_NEUT[1] + R_NEUT[3] * 0.5) / AH]
 
 function drawAtlas(g: CanvasRenderingContext2D) {
   const rand = rng(47171)
@@ -367,19 +354,19 @@ function loftY(part: Part, rect: Rect, rings: number[][], cols: number) {
 function visorGeometry(): T.BufferGeometry {
   const pos: number[] = []
   const idx: number[] = []
-  const ROWS = 3
-  const COLS = 4
+  const ROWS = 4
+  const COLS = 5
   for (const s of [-1, 1]) {
     const base = pos.length / 3
     for (let i = 0; i <= ROWS; i++)
       for (let j = 0; j <= COLS; j++) {
         const u = j / COLS
         const v = i / ROWS
-        const yb = 0.078 + 0.016 * u
-        const yt = 0.166 - 0.026 * u
+        const yb = 0.08 + 0.018 * u
+        const yt = 0.17 - 0.028 * u
         const y = yb + v * (yt - yb)
-        const x = s * (0.007 + u * 0.077 - 0.004 * Math.sin(Math.PI * v) * u)
-        const z = -0.11 + 0.04 * u * u - 0.008 * Math.sin(Math.PI * v) * (1 - 0.5 * u)
+        const x = s * (0.008 + u * 0.08)
+        const z = -0.124 + 0.055 * Math.pow(u, 1.7) - 0.006 * Math.sin(Math.PI * v)
         pos.push(x, y, z)
       }
     for (let i = 0; i < ROWS; i++)
@@ -529,23 +516,25 @@ export function buildSuitGeometry(): {
       R_TEAL,
       [
         [0.0, 0.062, 0.066, 0, 0.012],
-        [0.03, 0.088, 0.096, 0, 0.008],
-        [0.075, 0.104, 0.116, 0, 0.004],
-        [0.13, 0.109, 0.122, 0, 0.004],
-        [0.175, 0.103, 0.116, 0, 0.007],
-        [0.212, 0.084, 0.096, 0, 0.011],
-        [0.234, 0.048, 0.058, 0, 0.014],
+        [0.03, 0.088, 0.094, 0, 0.008],
+        [0.075, 0.104, 0.105, 0, 0.008],
+        [0.13, 0.11, 0.112, 0, 0.009],
+        [0.175, 0.104, 0.112, 0, 0.01],
+        [0.212, 0.086, 0.096, 0, 0.012],
+        [0.234, 0.05, 0.06, 0, 0.014],
         [0.242, 0.016, 0.02, 0, 0.015],
       ],
       18,
     )
     const b = new Batch()
-    b.ball(GRAPHITE, 0, 0.112, -0.05, 0.088, 0.086, 0.07, 10)
-    b.ball(TEAL, 0, 0.176, -0.07, 0.1, 0.026, 0.06, 10)
-    b.box(TEAL, 0, 0.118, -0.105, 0.024, 0.092, 0.032, -0.1)
+    // Dark backing behind the split visor, set back so the glass sits proud.
+    b.ball(GRAPHITE, 0, 0.108, -0.028, 0.084, 0.084, 0.06, 10)
+    // Brow ridge and narrow centre splitter between the two lens panes.
+    b.ball(TEAL, 0, 0.188, -0.088, 0.108, 0.03, 0.052, 10)
+    b.box(TEAL, 0, 0.12, -0.119, 0.02, 0.094, 0.026, -0.08)
     for (const s of [-1, 1]) {
-      b.ball(TEAL, s * 0.07, 0.058, -0.05, 0.04, 0.048, 0.062, 9)
-      b.box(BONE, s * 0.082, 0.098, -0.036, 0.02, 0.026, 0.07, 0, s * 0.3)
+      b.ball(TEAL, s * 0.078, 0.05, -0.045, 0.038, 0.05, 0.064, 9)
+      b.box(BONE, s * 0.09, 0.095, -0.03, 0.018, 0.024, 0.062, 0, s * 0.35)
       b.rod(GRAPH, [s * 0.052, 0.052, -0.068], [s * 0.08, 0.046, -0.058], 0.02, 0.015, 7)
       b.rod(GRAPH, [s * 0.094, 0.104, 0.01], [s * 0.118, 0.104, 0.01], 0.042, 0.036, 10)
       b.box(BONE, s * 0.121, 0.104, 0.01, 0.01, 0.03, 0.055)
@@ -765,6 +754,9 @@ export class SuitModel {
   private lastTime = -1
   private lastMode = ''
   private lastCrash = ''
+  private hasLastPos = false
+  private lastPx = 0
+  private lastPz = 0
   // Scratch.
   private rootPos = new T.Vector3()
   private rootQuat = new T.Quaternion()
@@ -851,22 +843,8 @@ export class SuitModel {
         0.23,
         0.005,
       )
-      const ua = mk(
-        L ? J.UPPER_L : J.UPPER_R,
-        L ? 'upperArmL' : 'upperArmR',
-        sh,
-        s * -0.01,
-        -0.015,
-        0,
-      )
-      const fa = mk(
-        L ? J.FOREARM_L : J.FOREARM_R,
-        L ? 'forearmL' : 'forearmR',
-        ua,
-        0,
-        -0.29,
-        0,
-      )
+      const ua = mk(L ? J.UPPER_L : J.UPPER_R, L ? 'upperArmL' : 'upperArmR', sh, s * -0.01, -0.015, 0)
+      const fa = mk(L ? J.FOREARM_L : J.FOREARM_R, L ? 'forearmL' : 'forearmR', ua, 0, -0.29, 0)
       mk(L ? J.HAND_L : J.HAND_R, L ? 'handL' : 'handR', fa, 0, -0.26, 0)
     }
     for (const s of [-1, 1] as const) {
@@ -918,6 +896,7 @@ export class SuitModel {
     this.lastTime = -1
     this.lastMode = ''
     this.lastCrash = ''
+    this.hasLastPos = false
   }
 
   private fillMenuPower(time: number) {
@@ -934,16 +913,18 @@ export class SuitModel {
     p[9] = 0.05 + 0.02 * Math.sin(time * 1.8 + 2.6)
   }
 
+  // IMPORTANT: the view must have placed `root.position` / `root.quaternion`
+  // (or menu rotation) for the current frame before calling update(); poses,
+  // leg IK and VFX sockets are all derived from that root transform.
   update(f: SuitFlight, dt: number, time: number, menu: boolean, detail: number) {
     const adt = Math.min(Math.max(dt, 0), 0.05)
     this.root.updateMatrixWorld(true)
     this.rootPos.setFromMatrixPosition(this.root.matrixWorld)
     this.rootQuat.setFromRotationMatrix(this.root.matrixWorld)
 
-    // Restart / crash detection.
+    // Restart / crash / teleport detection.
     if (!menu) {
-      const restart =
-        this.lastMode === '' || f.mode !== this.lastMode || f.time + 1e-5 < this.lastTime
+      const restart = this.lastMode === '' || f.mode !== this.lastMode || f.time + 1e-5 < this.lastTime
       if (restart) this.reset()
       else if (f.crash && !this.lastCrash) {
         this.anim.resetSprings()
@@ -959,6 +940,21 @@ export class SuitModel {
     const px = this.rootPos.x
     const py = this.rootPos.y
     const pz = this.rootPos.z
+    if (!menu) {
+      if (this.hasLastPos) {
+        const dx = px - this.lastPx
+        const dz = pz - this.lastPz
+        // Course retry / relaunch / world wrap (well above a supersonic frame
+        // step, even at low frame rates): drop stale trails & spring load.
+        if (dx * dx + dz * dz > 14400) {
+          this.anim.resetSprings()
+          this.fx.reset()
+        }
+      }
+      this.hasLastPos = true
+      this.lastPx = px
+      this.lastPz = pz
+    }
     const rawH = this.world.height(px, pz)
     const water = rawH <= 0.05
     const groundY = Math.max(0, rawH)

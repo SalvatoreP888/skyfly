@@ -26,16 +26,7 @@ export const J = {
   FOOT_R: 18,
 } as const
 
-export const POSE_NAMES = [
-  'hover',
-  'cruise',
-  'bankR',
-  'bankL',
-  'flare',
-  'crouch',
-  'takeoff',
-  'idle',
-] as const
+export const POSE_NAMES = ['hover', 'cruise', 'bankR', 'bankL', 'flare', 'crouch', 'takeoff', 'idle'] as const
 export const POSE_COUNT = POSE_NAMES.length
 export const POSE_HOVER = 0
 export const POSE_CRUISE = 1
@@ -388,11 +379,7 @@ export class SuitAnimator {
     const rise = smooth(0.1, 1.4, vel.y)
     this.dTake = damp(
       this.dTake,
-      air *
-        (1 - smooth(1.8, 6.5, clearance)) *
-        (1 - smooth(4, 10, hSpeed)) *
-        smooth(0.3, 0.72, pk) *
-        rise,
+      air * (1 - smooth(1.8, 6.5, clearance)) * (1 - smooth(4, 10, hSpeed)) * smooth(0.3, 0.72, pk) * rise,
       8,
       adt,
     )
@@ -434,8 +421,7 @@ export class SuitAnimator {
     this.lookPitch = clamp(Math.atan2(this.vB.y, hb + 0.01), -0.32, 0.46) * 0.3 * lookBase
 
     // Two-bone leg IK fade: full on the ground, gone above ~4 m or fast.
-    const wantIk =
-      (1 - smooth(2.2, 4.6, clearance)) * (1 - smooth(7, 13, speed)) * (1 - 0.85 * idle)
+    const wantIk = (1 - smooth(2.2, 4.6, clearance)) * (1 - smooth(7, 13, speed)) * (1 - 0.85 * idle)
     this.ikFade = damp(this.ikFade, grounded ? Math.max(wantIk, 0.92) : wantIk, 12, adt)
 
     let ry = 0
@@ -582,52 +568,17 @@ export class SuitAnimator {
       0,
       sp[3] + idle * (0.07 + 0.05 * Math.sin(time * 1.8 + 1.1)),
     )
-    this.addEuler(
-      J.FOREARM_L,
-      sp[0] * 0.35 + idle * 0.08 * Math.sin(time * 2.1 + 0.7),
-      0,
-      sp[1] * 0.25,
-    )
-    this.addEuler(
-      J.FOREARM_R,
-      sp[2] * 0.35 + idle * 0.08 * Math.sin(time * 2.1 + 2.8),
-      0,
-      sp[3] * 0.25,
-    )
-    this.addEuler(
-      J.THIGH_L,
-      (sp[4] + idle * 0.05 * Math.sin(time * 1.5 + 0.2)) * legW,
-      0,
-      sp[5] * legW,
-    )
-    this.addEuler(
-      J.THIGH_R,
-      (sp[6] + idle * 0.05 * Math.sin(time * 1.5 + 1.9)) * legW,
-      0,
-      sp[7] * legW,
-    )
+    this.addEuler(J.FOREARM_L, sp[0] * 0.35 + idle * 0.08 * Math.sin(time * 2.1 + 0.7), 0, sp[1] * 0.25)
+    this.addEuler(J.FOREARM_R, sp[2] * 0.35 + idle * 0.08 * Math.sin(time * 2.1 + 2.8), 0, sp[3] * 0.25)
+    this.addEuler(J.THIGH_L, (sp[4] + idle * 0.05 * Math.sin(time * 1.5 + 0.2)) * legW, 0, sp[5] * legW)
+    this.addEuler(J.THIGH_R, (sp[6] + idle * 0.05 * Math.sin(time * 1.5 + 1.9)) * legW, 0, sp[7] * legW)
     this.addEuler(J.SHIN_L, (-sp[4] * 0.45 - idle * 0.06 * Math.sin(time * 1.5 + 0.9)) * legW, 0, 0)
-    this.addEuler(
-      J.SHIN_R,
-      (-sp[6] * 0.45 - idle * 0.06 * Math.sin(time * 1.5 + 2.6)) * legW,
-      0,
-      0,
-    )
+    this.addEuler(J.SHIN_R, (-sp[6] * 0.45 - idle * 0.06 * Math.sin(time * 1.5 + 2.6)) * legW, 0, 0)
     // Chest breathing.
     this.addEuler(J.CHEST, 0.012 * Math.sin(time * 1.35) * (w[POSE_HOVER] + 0.4), 0, 0)
     // Head look + spring lag (split across neck and head).
-    this.addEuler(
-      J.NECK,
-      this.lookPitch * 0.4 + sp[8] * 0.35,
-      this.lookYaw * 0.4,
-      sp[9] * 0.35,
-    )
-    this.addEuler(
-      J.HEAD,
-      this.lookPitch * 0.6 + sp[8] * 0.65,
-      this.lookYaw * 0.6,
-      sp[9] * 0.65,
-    )
+    this.addEuler(J.NECK, this.lookPitch * 0.4 + sp[8] * 0.35, this.lookYaw * 0.4, sp[9] * 0.35)
+    this.addEuler(J.HEAD, this.lookPitch * 0.6 + sp[8] * 0.65, this.lookYaw * 0.6, sp[9] * 0.65)
   }
 
   private addEuler(joint: number, x: number, y: number, z: number) {
@@ -700,10 +651,7 @@ export function solveLegIK(
     }
   }
   ikBend.normalize()
-  ikThighDir
-    .copy(ikD)
-    .multiplyScalar(Math.cos(a))
-    .addScaledVector(ikBend, Math.sin(a))
+  ikThighDir.copy(ikD).multiplyScalar(Math.cos(a)).addScaledVector(ikBend, Math.sin(a))
   ikKnee.copy(hip).addScaledVector(ikThighDir, THIGH_LEN)
   ikAnkle.copy(hip).addScaledVector(ikD, reach)
   ikShinDir.subVectors(ikAnkle, ikKnee).normalize()

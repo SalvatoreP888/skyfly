@@ -220,7 +220,10 @@ export class SuitFx {
   private tmpQ = new T.Quaternion()
   private tmpQ2 = new T.Quaternion()
 
-  constructor(_sky: Sky, private ground: World) {
+  constructor(
+    _sky: Sky,
+    private ground: World,
+  ) {
     for (let i = 0; i < THRUSTER_COUNT; i++) {
       this.upos.push(new T.Vector3())
       this.uquat.push(new T.Vector4(0, 0, 0, 1))
@@ -542,7 +545,6 @@ export class SuitFx {
 
     // ---- Detail >= 1: dust / water spray pool -----------------------------
     if (detail >= 1 && !menu) {
-      this.partMesh.visible = true
       const emitOn = agl < 5.6 && down > 0.08
       if (emitOn) {
         this.emitAcc += dt * (10 + 46 * down) * (1 - smooth(2.2, 5.6, agl))
@@ -580,6 +582,7 @@ export class SuitFx {
       }
       const gp = this.partPosAttr.array as Float32Array
       const gd = this.partDataAttr.array as Float32Array
+      let anyAlive = false
       for (let i = 0; i < PARTICLE_COUNT; i++) {
         let life = this.pLife[i]
         if (life > 0) {
@@ -615,11 +618,11 @@ export class SuitFx {
         let alpha = 0
         let size = 0
         if (life > 0) {
+          anyAlive = true
           const t = life / this.pMax[i]
           const age = 1 - t
           size = this.pSize[i] * (0.7 + 1.15 * age) * (this.pKind[i] > 0.5 ? 1.15 : 1)
-          alpha =
-            Math.sqrt(Math.min(1, age * 6)) * Math.pow(t, 1.1) * (this.pKind[i] > 0.5 ? 0.56 : 0.38)
+          alpha = Math.sqrt(Math.min(1, age * 6)) * Math.pow(t, 1.1) * (this.pKind[i] > 0.5 ? 0.56 : 0.38)
         }
         const cx = this.pX[i]
         const cy = this.pY[i]
@@ -635,8 +638,11 @@ export class SuitFx {
           gd[v * 3 + 2] = kind
         }
       }
-      this.partPosAttr.needsUpdate = true
-      this.partDataAttr.needsUpdate = true
+      this.partMesh.visible = anyAlive
+      if (anyAlive) {
+        this.partPosAttr.needsUpdate = true
+        this.partDataAttr.needsUpdate = true
+      }
     } else {
       this.partMesh.visible = false
     }
@@ -774,11 +780,11 @@ export class SuitFx {
         const prog = this.shockT / 0.8
         if (prog >= 1) this.shockT = -1
         else {
-          popA = Math.pow(1 - prog, 1.5) * 0.95
-          popScale = 2.2 + 6.4 * prog
+          popA = Math.pow(1 - prog, 1.6) * 0.85
+          popScale = 2.0 + 6.2 * prog
         }
       }
-      const susA = mach > 1.02 ? 0.1 + 0.04 * Math.sin(time * 31) : 0
+      const susA = mach > 1.02 ? 0.085 + 0.03 * Math.sin(time * 31) : 0
       let ringA = 0
       let ringScale = 1
       if (popA > 0) {
@@ -822,9 +828,7 @@ export class SuitFx {
     }
 
     // Supersonic speed streaks.
-    const streakAmt = high
-      ? smooth(95, 155, speed) * 0.6 + warm * 0.35 * smooth(60, 110, speed)
-      : 0
+    const streakAmt = high ? smooth(95, 155, speed) * 0.6 + warm * 0.35 * smooth(60, 110, speed) : 0
     this.streakMesh.visible = streakAmt > 0.02 && speed > 5
     if (this.streakMesh.visible) {
       ;(this.streakMat.uniforms.uOrigin.value as T.Vector3).copy(pos)
@@ -883,8 +887,8 @@ void main(){
   float warm = 0.0;
   if (vKind > 0.5 && vKind < 1.5) warm = uWarm;
   else if (vKind > 1.5) warm = uWarm * 0.35;
-  vec3 inner = mix(vec3(0.72, 0.97, 1.0), vec3(1.0, 0.74, 0.4), warm);
-  vec3 outer = mix(vec3(0.32, 0.70, 1.0), vec3(1.0, 0.3, 0.05), warm);
+  vec3 inner = mix(vec3(0.72, 0.97, 1.0), vec3(1.0, 0.62, 0.26), warm);
+  vec3 outer = mix(vec3(0.32, 0.70, 1.0), vec3(1.0, 0.23, 0.04), warm);
   vec3 col = vShell > 0.5 ? outer : inner;
   float dia = 1.0;
   if (uDetail > 1.5 && vShell < 0.5) {
@@ -893,9 +897,9 @@ void main(){
   }
   float gain = (vShell > 0.5 ? (uDetail < 0.5 ? 0.0 : 0.42) : 0.95) * vGain;
   float a = glow * wave * vFade * gain * p * dia;
-  col = mix(col, mix(vec3(1.0), vec3(1.0, 0.88, 0.65), warm), smoothstep(0.3, 0.0, along) * (0.55 - 0.3 * warm));
+  col = mix(col, mix(vec3(1.0), vec3(1.0, 0.8, 0.52), warm), smoothstep(0.3, 0.0, along) * (0.5 - 0.35 * warm));
   if (a < 0.004) discard;
-  gl_FragColor = vec4(col * a * 1.5, a);
+  gl_FragColor = vec4(col * a * (1.5 - 0.25 * warm), a);
 }`
 
 const GLOW_VERT = `
@@ -935,8 +939,8 @@ void main(){
   float a = pow(max(1.0 - d, 0.0), 2.4) * vA;
   if (a < 0.004) discard;
   float warm = (vKind > 0.5 && vKind < 1.5) ? uWarm : ((vKind > 1.5) ? uWarm * 0.25 : 0.0);
-  vec3 core = mix(vec3(0.82, 0.99, 1.0), vec3(1.0, 0.93, 0.78), warm);
-  vec3 rim = mix(vec3(0.30, 0.68, 1.0), vec3(1.0, 0.45, 0.15), warm);
+  vec3 core = mix(vec3(0.82, 0.99, 1.0), vec3(1.0, 0.86, 0.6), warm);
+  vec3 rim = mix(vec3(0.30, 0.68, 1.0), vec3(1.0, 0.4, 0.12), warm);
   vec3 col = mix(core, rim, smoothstep(0.0, 0.75, d));
   gl_FragColor = vec4(col * a * 1.4, a);
 }`
@@ -1039,7 +1043,7 @@ void main(){
   float shape = smoothstep(0.0, 0.3, along) * (1.0 - smoothstep(0.45, 1.0, along));
   vec3 vd = normalize(cameraPosition - vPos);
   float fres = abs(dot(normalize(vN), vd));
-  float a = shape * (0.18 + 0.4 * n) * (0.22 + 0.55 * pow(1.0 - fres, 1.5)) * uVap * 0.4;
+  float a = shape * (0.16 + 0.38 * n) * (0.16 + 0.84 * pow(fres, 1.25)) * uVap * 0.5;
   if (a < 0.006) discard;
   gl_FragColor = vec4(0.86, 0.93, 1.0, a);
 }`
@@ -1057,9 +1061,9 @@ varying vec2 vUv;
 void main(){
   vec2 p = vUv * 2.0 - 1.0;
   float r = length(p);
-  float band = smoothstep(0.62, 0.80, r) * (1.0 - smoothstep(0.82, 0.99, r));
+  float band = smoothstep(0.66, 0.81, r) * (1.0 - smoothstep(0.83, 0.98, r));
   float shimmer = 0.82 + 0.18 * sin(atan(p.y, p.x + 1e-5) * 9.0 + uTime * 24.0);
-  float haze = (1.0 - smoothstep(0.2, 0.86, r)) * 0.10;
+  float haze = (1.0 - smoothstep(0.2, 0.86, r)) * 0.07;
   float a = (band * shimmer + haze) * uOpacity;
   if (a < 0.004) discard;
   gl_FragColor = vec4(vec3(0.82, 0.94, 1.0) * a * 1.35, a);
