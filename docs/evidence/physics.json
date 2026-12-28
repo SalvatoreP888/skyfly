@@ -1,0 +1,203 @@
+{
+  "freeFlight": [
+    {
+      "plane": "Swift S4",
+      "cruise": 65.0078,
+      "turns": [
+        {
+          "bank": -68.0006,
+          "course": -33.2902,
+          "load": 2.8074
+        },
+        {
+          "bank": 68.0006,
+          "course": 33.2902,
+          "load": 2.8074
+        }
+      ],
+      "stall": {
+        "time": 7.8333,
+        "v": 25.1103,
+        "alt": 625.8007
+      },
+      "altitudeLost": 17.0343,
+      "recoverySpeed": 45.792,
+      "recoveryVy": 3.178
+    },
+    {
+      "plane": "Petrel P7",
+      "cruise": 47.9974,
+      "turns": [
+        {
+          "bank": -60.0138,
+          "course": -29.959,
+          "load": 2.1254
+        },
+        {
+          "bank": 60.0138,
+          "course": 29.959,
+          "load": 2.1254
+        }
+      ],
+      "stall": {
+        "time": 6.0167,
+        "v": 18.1996,
+        "alt": 557.1912
+      },
+      "altitudeLost": 12.7587,
+      "recoverySpeed": 38.2571,
+      "recoveryVy": 2.7782
+    }
+  ],
+  "runways": [
+    {
+      "plane": "Swift S4",
+      "airstrip": "Port Sol",
+      "takeoff": {
+        "s": 9.2833,
+        "m": 161.7017,
+        "v": 34.5541
+      },
+      "touchdown": {
+        "s": 36.75,
+        "v": 47.0276,
+        "sinkMps": 1.7131,
+        "offset": 0
+      },
+      "rolloutM": 192.5765
+    },
+    {
+      "plane": "Swift S4",
+      "airstrip": "Gull Point",
+      "takeoff": {
+        "s": 9.3167,
+        "m": 162.5655,
+        "v": 34.5999
+      },
+      "touchdown": {
+        "s": 36.7583,
+        "v": 47.0134,
+        "sinkMps": 1.7126,
+        "offset": 0
+      },
+      "rolloutM": 192.4832
+    },
+    {
+      "plane": "Swift S4",
+      "airstrip": "South Cay",
+      "takeoff": {
+        "s": 9.2667,
+        "m": 161.2699,
+        "v": 34.5311
+      },
+      "touchdown": {
+        "s": 36.75,
+        "v": 47.035,
+        "sinkMps": 1.7123,
+        "offset": 0
+      },
+      "rolloutM": 192.6256
+    },
+    {
+      "plane": "Petrel P7",
+      "airstrip": "Port Sol",
+      "takeoff": {
+        "s": 6.6083,
+        "m": 82.5063,
+        "v": 25.366
+      },
+      "touchdown": {
+        "s": 49.25,
+        "v": 34.7736,
+        "sinkMps": 1.2048,
+        "offset": 0
+      },
+      "rolloutM": 103.7292
+    },
+    {
+      "plane": "Petrel P7",
+      "airstrip": "Gull Point",
+      "takeoff": {
+        "s": 6.625,
+        "m": 82.7781,
+        "v": 25.3828
+      },
+      "touchdown": {
+        "s": 49.2583,
+        "v": 34.7712,
+        "sinkMps": 1.2047,
+        "offset": 0
+      },
+      "rolloutM": 103.7287
+    },
+    {
+      "plane": "Petrel P7",
+      "airstrip": "South Cay",
+      "takeoff": {
+        "s": 6.6,
+        "m": 82.3703,
+        "v": 25.3575
+      },
+      "touchdown": {
+        "s": 49.2417,
+        "v": 34.7751,
+        "sinkMps": 1.2052,
+        "offset": 0
+      },
+      "rolloutM": 103.7306
+    }
+  ],
+  "timeStep": {
+    "identicalAtHz": [
+      12,
+      24,
+      30,
+      50,
+      60,
+      75,
+      90,
+      120,
+      144,
+      165,
+      240
+    ],
+    "baseline": {
+      "ticks": 3600,
+      "pos": [
+        1646.8405122688869,
+        490.31228960896584,
+        44.71009552030753
+      ],
+      "vel": [
+        17.279821659208675,
+        0.0014383717654442242,
+        -62.15673966420894
+      ],
+      "orientation": [
+        0.0070851392354270865,
+        -0.1351599930537649,
+        0.0009665213155193968,
+        0.9907979828987681
+      ]
+    },
+    "longPauseTicks": 12
+  },
+  "gateCenterClearances": [
+    298,
+    300,
+    265,
+    218,
+    193,
+    189,
+    202,
+    216,
+    265,
+    338,
+    386,
+    395,
+    371,
+    330
+  ],
+  "ticksChecked": 298380,
+  "maxQuaternionNormError": 2.220446049250313e-16
+}

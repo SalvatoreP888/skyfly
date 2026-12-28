@@ -1,0 +1,15 @@
+{
+  "browser": "158.0.8127.0",
+  "rightBankDeg": 55.25176445600982,
+  "rightTrackDeg": 18.065778807994626,
+  "levelBankDeg": -0.0004765054600540774,
+  "leftBankDeg": -59.46043260761264,
+  "leftClimbMps": 5.137929800916912,
+  "wheelPowerDelta": 0.050000000000000044,
+  "releaseBankDeg": 0.000017784405212837403,
+  "lookRad": 1.4566062464716671,
+  "dragBankDeg": 67.99655342011353,
+  "recenteredAfterMap": true,
+  "switchedToKeyboard": true,
+  "errors": []
+}

@@ -1,0 +1,469 @@
+{
+  "browser": "158.0.8127.0",
+  "response": {
+    "right": {
+      "state": "flying",
+      "craft": 0,
+      "issued": 1,
+      "paintedAt": 6691.79999999702,
+      "detail": 0,
+      "mode": "free",
+      "selection": "free",
+      "field": 0,
+      "time": 1.63333333333333,
+      "x": 1152.7820048235944,
+      "y": 488.6178944913564,
+      "z": 1786.0229582320057,
+      "v": 63.98408987258012,
+      "vy": 8.263554262102668,
+      "course": 0.32512371783900434,
+      "bank": 0.8245368267655818,
+      "alpha": 0.08763486665264084,
+      "heading": 0.38954412889789897,
+      "ground": false,
+      "landed": false,
+      "landing": 0,
+      "agl": 487.3878944913564,
+      "crash": "",
+      "stall": false,
+      "stalls": 0,
+      "power": 1,
+      "steering": false,
+      "look": -1.3246208088025495,
+      "cockpit": false,
+      "quality": 0,
+      "frame": {
+        "fps": 0,
+        "ms": 0,
+        "calls": 0,
+        "triangles": 0,
+        "scale": 1
+      },
+      "gate": 0,
+      "target": [
+        810,
+        298,
+        1620
+      ],
+      "elapsed": 0,
+      "complete": false,
+      "available": true,
+      "touch": false,
+      "blocked": false,
+      "quat": 1,
+      "calls": 54,
+      "triangles": 40344,
+      "scale": 0.535218024111047
+    },
+    "neutral": {
+      "state": "flying",
+      "craft": 0,
+      "issued": 1,
+      "paintedAt": 6691.79999999702,
+      "detail": 0,
+      "mode": "free",
+      "selection": "free",
+      "field": 0,
+      "time": 3.633333333333323,
+      "x": 1200.1309253719114,
+      "y": 503.62284311545545,
+      "z": 1669.223623859362,
+      "v": 63.366387909394106,
+      "vy": 5.26794757805227,
+      "course": 0.39055808242873835,
+      "bank": -0.000007109759420942131,
+      "alpha": 0.009505859225612867,
+      "heading": 0.39055801484233044,
+      "ground": false,
+      "landed": false,
+      "landing": 0,
+      "agl": 502.39284311545543,
+      "crash": "",
+      "stall": false,
+      "stalls": 0,
+      "power": 1,
+      "steering": false,
+      "look": -2.7302469784208873e-9,
+      "cockpit": false,
+      "quality": 0,
+      "frame": {
+        "fps": 0,
+        "ms": 0,
+        "calls": 0,
+        "triangles": 0,
+        "scale": 1
+      },
+      "gate": 0,
+      "target": [
+        810,
+        298,
+        1620
+      ],
+      "elapsed": 0,
+      "complete": false,
+      "available": true,
+      "touch": false,
+      "blocked": false,
+      "quat": 1,
+      "calls": 63,
+      "triangles": 65508,
+      "scale": 0.535218024111047
+    }
+  },
+  "results": [
+    {
+      "final": {
+        "state": "finish",
+        "craft": 0,
+        "issued": 2,
+        "paintedAt": 6818.29999999702,
+        "detail": 0,
+        "mode": "course",
+        "selection": "course",
+        "field": 0,
+        "time": 191.79166666665657,
+        "x": 447.67757470268185,
+        "y": 330.4103634056908,
+        "z": -4396.930381745005,
+        "v": 68.29830738790045,
+        "vy": -2.9045862518301044,
+        "course": 2.6467612075276272,
+        "bank": -0.7194149184155534,
+        "alpha": 0.02508416447542689,
+        "heading": 2.6302301688573952,
+        "ground": false,
+        "landed": false,
+        "landing": 0,
+        "agl": 329.1803634056908,
+        "crash": "",
+        "stall": false,
+        "stalls": 0,
+        "power": 0.5900741846884454,
+        "steering": false,
+        "look": 0,
+        "cockpit": false,
+        "quality": 0,
+        "frame": {
+          "fps": 0,
+          "ms": 0,
+          "calls": 0,
+          "triangles": 0,
+          "scale": 1
+        },
+        "gate": 14,
+        "elapsed": 181.63333333332318,
+        "complete": true,
+        "available": true,
+        "touch": false,
+        "blocked": false,
+        "quat": 1,
+        "calls": 55,
+        "triangles": 49134,
+        "scale": 0.535218024111047
+      },
+      "log": [
+        {
+          "gates": 0,
+          "t": 2.03,
+          "x": 810,
+          "y": 297.9,
+          "z": 2147.9,
+          "nearest": null
+        },
+        {
+          "gates": 1,
+          "t": 10.23,
+          "x": 810,
+          "y": 298,
+          "z": 1615,
+          "nearest": 1.5
+        },
+        {
+          "gates": 2,
+          "t": 21.33,
+          "x": 875.8,
+          "y": 300,
+          "z": 899,
+          "nearest": 5.9
+        },
+        {
+          "gates": 3,
+          "t": 34.73,
+          "x": 1128.5,
+          "y": 265.3,
+          "z": 41.5,
+          "nearest": 4.9
+        },
+        {
+          "gates": 4,
+          "t": 48.23,
+          "x": 1403.7,
+          "y": 218.3,
+          "z": -868.1,
+          "nearest": 7.2
+        },
+        {
+          "gates": 5,
+          "t": 60.03,
+          "x": 1431.1,
+          "y": 193,
+          "z": -1713.1,
+          "nearest": 12.7
+        },
+        {
+          "gates": 6,
+          "t": 73.03,
+          "x": 1681.9,
+          "y": 188.8,
+          "z": -2567.7,
+          "nearest": 22.4
+        },
+        {
+          "gates": 7,
+          "t": 86.83,
+          "x": 1794.2,
+          "y": 201.7,
+          "z": -3454.5,
+          "nearest": 15.9
+        },
+        {
+          "gates": 8,
+          "t": 100.23,
+          "x": 1879.6,
+          "y": 215.7,
+          "z": -4294.5,
+          "nearest": 12.9
+        },
+        {
+          "gates": 9,
+          "t": 114.73,
+          "x": 2281.5,
+          "y": 264.5,
+          "z": -5072.8,
+          "nearest": 2.7
+        },
+        {
+          "gates": 10,
+          "t": 130.63,
+          "x": 2061.7,
+          "y": 337,
+          "z": -5872.1,
+          "nearest": 4.9
+        },
+        {
+          "gates": 11,
+          "t": 148.33,
+          "x": 1285.9,
+          "y": 385.6,
+          "z": -6302.7,
+          "nearest": 1.2
+        },
+        {
+          "gates": 12,
+          "t": 164.13,
+          "x": 513.4,
+          "y": 395,
+          "z": -6009.8,
+          "nearest": 2.8
+        },
+        {
+          "gates": 13,
+          "t": 178.83,
+          "x": 225,
+          "y": 371.2,
+          "z": -5208.1,
+          "nearest": 7.8
+        },
+        {
+          "gates": 14,
+          "t": 191.79,
+          "x": 447.7,
+          "y": 330.4,
+          "z": -4396.9,
+          "nearest": 12.2
+        }
+      ],
+      "minGroundClearance": 187.37922666096694
+    },
+    {
+      "final": {
+        "state": "finish",
+        "craft": 1,
+        "issued": 3,
+        "paintedAt": 8878.10000000894,
+        "detail": 0,
+        "mode": "course",
+        "selection": "course",
+        "field": 0,
+        "time": 254.6749999999327,
+        "x": 455.2481363698218,
+        "y": 330.5326386597476,
+        "z": -4398.968053538666,
+        "v": 52.757369773834704,
+        "vy": -1.7868987139179435,
+        "course": 2.6972351786428694,
+        "bank": -0.2393743541727634,
+        "alpha": -0.00885914621585686,
+        "heading": 2.6993356885948647,
+        "ground": false,
+        "landed": false,
+        "landing": 0,
+        "agl": 329.1426386597476,
+        "crash": "",
+        "stall": false,
+        "stalls": 0,
+        "power": 0.6654211227425201,
+        "steering": false,
+        "look": 0,
+        "cockpit": false,
+        "quality": 0,
+        "frame": {
+          "fps": 0,
+          "ms": 0,
+          "calls": 0,
+          "triangles": 0,
+          "scale": 1
+        },
+        "gate": 14,
+        "elapsed": 240.91666666659953,
+        "complete": true,
+        "available": true,
+        "touch": false,
+        "blocked": false,
+        "quat": 1,
+        "calls": 55,
+        "triangles": 48146,
+        "scale": 0.535218024111047
+      },
+      "log": [
+        {
+          "gates": 0,
+          "t": 2.03,
+          "x": 810,
+          "y": 298,
+          "z": 2182.4,
+          "nearest": null
+        },
+        {
+          "gates": 1,
+          "t": 13.83,
+          "x": 810,
+          "y": 298,
+          "z": 1616.2,
+          "nearest": 1
+        },
+        {
+          "gates": 2,
+          "t": 28.83,
+          "x": 879.4,
+          "y": 300,
+          "z": 902.4,
+          "nearest": 4.3
+        },
+        {
+          "gates": 3,
+          "t": 46.83,
+          "x": 1131.1,
+          "y": 265.3,
+          "z": 40.1,
+          "nearest": 0.8
+        },
+        {
+          "gates": 4,
+          "t": 64.93,
+          "x": 1401.4,
+          "y": 218.4,
+          "z": -871.6,
+          "nearest": 1.7
+        },
+        {
+          "gates": 5,
+          "t": 81.03,
+          "x": 1421.9,
+          "y": 193.2,
+          "z": -1712.7,
+          "nearest": 3.4
+        },
+        {
+          "gates": 6,
+          "t": 99.03,
+          "x": 1699.2,
+          "y": 189,
+          "z": -2562.2,
+          "nearest": 3.8
+        },
+        {
+          "gates": 7,
+          "t": 117.93,
+          "x": 1780.8,
+          "y": 201.8,
+          "z": -3452.2,
+          "nearest": 2.6
+        },
+        {
+          "gates": 8,
+          "t": 136.23,
+          "x": 1890.2,
+          "y": 215.8,
+          "z": -4293.4,
+          "nearest": 1.3
+        },
+        {
+          "gates": 9,
+          "t": 156.23,
+          "x": 2280.5,
+          "y": 264.2,
+          "z": -5071.2,
+          "nearest": 3.1
+        },
+        {
+          "gates": 10,
+          "t": 177.83,
+          "x": 2059.5,
+          "y": 336.7,
+          "z": -5871.6,
+          "nearest": 2.6
+        },
+        {
+          "gates": 11,
+          "t": 200.43,
+          "x": 1288.9,
+          "y": 385.3,
+          "z": -6300.6,
+          "nearest": 2.9
+        },
+        {
+          "gates": 12,
+          "t": 219.93,
+          "x": 516.7,
+          "y": 395,
+          "z": -6009.3,
+          "nearest": 2.2
+        },
+        {
+          "gates": 13,
+          "t": 238.13,
+          "x": 230.3,
+          "y": 371.3,
+          "z": -5208.9,
+          "nearest": 3.9
+        },
+        {
+          "gates": 14,
+          "t": 254.67,
+          "x": 455.2,
+          "y": 330.5,
+          "z": -4399,
+          "nearest": 3.9
+        }
+      ],
+      "minGroundClearance": 187.58461857408176
+    }
+  ],
+  "record": [
+    181.63333333332318,
+    240.91666666659953
+  ],
+  "disconnected": "pause",
+  "errors": []
+}

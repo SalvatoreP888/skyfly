@@ -1,0 +1,295 @@
+{
+  "results": [
+    {
+      "name": "phone-main",
+      "screen": [
+        852,
+        393
+      ],
+      "out": []
+    },
+    {
+      "name": "phone-takeoff",
+      "screen": [
+        852,
+        393
+      ],
+      "out": []
+    },
+    {
+      "name": "phone-ground",
+      "screen": [
+        852,
+        393
+      ],
+      "out": []
+    },
+    {
+      "name": "phone-flight",
+      "screen": [
+        852,
+        393
+      ],
+      "out": []
+    },
+    {
+      "name": "phone-cockpit",
+      "screen": [
+        852,
+        393
+      ],
+      "out": []
+    },
+    {
+      "name": "phone-pause",
+      "screen": [
+        852,
+        393
+      ],
+      "out": []
+    },
+    {
+      "name": "phone-guide",
+      "screen": [
+        852,
+        393
+      ],
+      "out": []
+    },
+    {
+      "name": "portrait-main",
+      "screen": [
+        390,
+        844
+      ],
+      "out": []
+    },
+    {
+      "name": "portrait-free",
+      "screen": [
+        390,
+        844
+      ],
+      "out": []
+    },
+    {
+      "name": "portrait-flight",
+      "screen": [
+        390,
+        844
+      ],
+      "out": []
+    },
+    {
+      "name": "portrait-map",
+      "screen": [
+        390,
+        844
+      ],
+      "out": []
+    },
+    {
+      "name": "tablet-main",
+      "screen": [
+        1024,
+        768
+      ],
+      "out": []
+    },
+    {
+      "name": "tablet-flight",
+      "screen": [
+        1024,
+        768
+      ],
+      "out": []
+    },
+    {
+      "name": "tablet-portrait",
+      "screen": [
+        768,
+        1024
+      ],
+      "out": []
+    },
+    {
+      "name": "small-phone",
+      "screen": [
+        667,
+        375
+      ],
+      "out": []
+    },
+    {
+      "name": "small-portrait",
+      "screen": [
+        320,
+        568
+      ],
+      "out": []
+    }
+  ],
+  "climb": {
+    "state": "flying",
+    "craft": 0,
+    "issued": 2,
+    "paintedAt": 7082.9000000059605,
+    "detail": 0,
+    "mode": "takeoff",
+    "selection": "takeoff",
+    "field": 0,
+    "time": 12.999999999999902,
+    "x": 0,
+    "y": 38.082166834257734,
+    "z": 470.8109006911143,
+    "v": 40.046912838331735,
+    "vy": 5.443386513679373,
+    "course": 0,
+    "bank": 0,
+    "alpha": 0.09141998939025912,
+    "heading": 0,
+    "ground": false,
+    "landed": false,
+    "landing": 0,
+    "agl": 14.852166834257734,
+    "crash": "",
+    "stall": false,
+    "stalls": 0,
+    "power": 1,
+    "steering": false,
+    "look": 0,
+    "cockpit": false,
+    "quality": 0,
+    "frame": {
+      "fps": 0,
+      "ms": 0,
+      "calls": 0,
+      "triangles": 0,
+      "scale": 1
+    },
+    "gate": 0,
+    "target": [
+      810,
+      298,
+      1620
+    ],
+    "elapsed": 0,
+    "complete": false,
+    "available": false,
+    "touch": true,
+    "blocked": false,
+    "quat": 1,
+    "calls": 61,
+    "triangles": 110364,
+    "scale": 0.8879446417675533
+  },
+  "bank": {
+    "state": "flying",
+    "craft": 0,
+    "issued": 2,
+    "paintedAt": 7082.9000000059605,
+    "detail": 0,
+    "mode": "takeoff",
+    "selection": "takeoff",
+    "field": 0,
+    "time": 14.599999999999811,
+    "x": 13.467306702399963,
+    "y": 46.02672714350581,
+    "z": 409.1068441298783,
+    "v": 40.46185263302026,
+    "vy": 4.186978525366752,
+    "course": 0.5682745852978165,
+    "bank": 1.1536193533362251,
+    "alpha": 0.2443149476986057,
+    "heading": 0.7923613477286635,
+    "ground": false,
+    "landed": false,
+    "landing": 0,
+    "agl": 22.79672714350581,
+    "crash": "",
+    "stall": false,
+    "stalls": 0,
+    "power": 1,
+    "steering": false,
+    "look": 0,
+    "cockpit": false,
+    "quality": 0,
+    "frame": {
+      "fps": 0,
+      "ms": 0,
+      "calls": 0,
+      "triangles": 0,
+      "scale": 1
+    },
+    "gate": 0,
+    "target": [
+      810,
+      298,
+      1620
+    ],
+    "elapsed": 0,
+    "complete": false,
+    "available": false,
+    "touch": true,
+    "blocked": false,
+    "quat": 1,
+    "calls": 64,
+    "triangles": 111756,
+    "scale": 0.8879446417675533
+  },
+  "released": {
+    "state": "flying",
+    "craft": 0,
+    "issued": 2,
+    "paintedAt": 7082.9000000059605,
+    "detail": 0,
+    "mode": "takeoff",
+    "selection": "takeoff",
+    "field": 0,
+    "time": 16.699999999999694,
+    "x": 69.61119866374729,
+    "y": 56.179271113596904,
+    "z": 344.10818266391783,
+    "v": 42.455471428217386,
+    "vy": 3.7684517734490113,
+    "course": 0.7268143284789628,
+    "bank": -0.0000031005825266375832,
+    "alpha": 0.06682601789031864,
+    "heading": 0.7268141209703959,
+    "ground": false,
+    "landed": false,
+    "landing": 0,
+    "agl": 32.94927111359691,
+    "crash": "",
+    "stall": false,
+    "stalls": 0,
+    "power": 1,
+    "steering": false,
+    "look": 0,
+    "cockpit": false,
+    "quality": 0,
+    "frame": {
+      "fps": 0,
+      "ms": 0,
+      "calls": 0,
+      "triangles": 0,
+      "scale": 1
+    },
+    "gate": 0,
+    "target": [
+      810,
+      298,
+      1620
+    ],
+    "elapsed": 0,
+    "complete": false,
+    "available": false,
+    "touch": true,
+    "blocked": false,
+    "quat": 1,
+    "calls": 62,
+    "triangles": 112382,
+    "scale": 0.8879446417675533
+  },
+  "errors": []
+}
