@@ -10,6 +10,13 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+pub mod course;
+pub mod flight;
+pub mod math;
+pub mod suit;
+pub mod terrain_render;
+pub mod world;
+
 const SHADER: &str = r#"
 struct Uniforms { resolution: vec2<f32>, time: f32, gold: f32 }
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -42,9 +49,7 @@ struct State {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    pipeline: wgpu::RenderPipeline,
-    bind_group: wgpu::BindGroup,
-    uniform_buf: wgpu::Buffer,
+    terrain: crate::terrain_render::TerrainRenderer,
     frames: u64,
     last_log_ms: f64,
 }
@@ -69,13 +74,6 @@ impl State {
             self.frames = 0;
             self.last_log_ms = time_ms;
         }
-        let mut data = [0u8; 16];
-        data[0..4].copy_from_slice(&(self.config.width as f32).to_le_bytes());
-        data[4..8].copy_from_slice(&(self.config.height as f32).to_le_bytes());
-        data[8..12].copy_from_slice(&((time_ms / 1000.0) as f32).to_le_bytes());
-        data[12..16].copy_from_slice(&0.7f32.to_le_bytes());
-        self.queue.write_buffer(&self.uniform_buf, 0, &data);
-
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost) => {
@@ -88,26 +86,23 @@ impl State {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        // Orbiting showcase camera around Port Sol (scaffold vista).
+        let t = time_ms / 1000.0;
+        let ang = t * 0.05;
+        let cx = (ang.cos() * 2600.0) as f32;
+        let cz = (ang.sin() * 2600.0) as f32;
+        let cy = (520.0 + (t * 0.11).sin() * 120.0) as f32;
+        let (tx, ty, tz) = (0.0f32, 120.0f32, 0.0f32);
+        let (dx, dy, dz) = (tx - cx, ty - cy, tz - cz);
+        let dl = (dx * dx + dy * dy + dz * dz).sqrt();
+        let cam = crate::terrain_render::Camera {
+            pos: [cx, cy, cz],
+            yaw: dx.atan2(-dz),
+            pitch: (dy / dl).asin(),
+            fov_y: 0.96,
+            aspect: self.config.width as f32 / self.config.height.max(1) as f32,
+        };
+        self.terrain.render(&mut encoder, &view, &cam, t as f32);
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
     }
@@ -163,6 +158,12 @@ pub fn start() {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+async fn run() -> Result<(), String> {
+    Err("browser entry is wasm-only (native builds run sim tests)".into())
+}
+
+#[cfg(target_arch = "wasm32")]
 async fn run() -> Result<(), String> {
     let window = web_sys::window().unwrap();
     let document = window.document().unwrap();
@@ -220,67 +221,9 @@ async fn run() -> Result<(), String> {
     };
     surface.configure(&device, &config);
 
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("sky"),
-        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-    });
-    let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("uniforms"),
-        size: 16,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("uniforms-layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    });
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("uniforms-bg"),
-        layout: &layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniform_buf.as_entire_binding(),
-        }],
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: None,
-        bind_group_layouts: &[&layout],
-        push_constant_ranges: &[],
-    });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("sky-triangle"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs"),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        cache: None,
-        multiview: None,
-    });
+    let world = crate::world::World::load_default();
+    let mut terrain = crate::terrain_render::TerrainRenderer::new(&device, &queue, format, &world);
+    terrain.resize(&device, config.width, config.height);
 
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
@@ -288,9 +231,7 @@ async fn run() -> Result<(), String> {
             queue,
             surface,
             config,
-            pipeline,
-            bind_group,
-            uniform_buf,
+            terrain,
             frames: 0,
             last_log_ms: 0.0,
         });
@@ -303,6 +244,7 @@ async fn run() -> Result<(), String> {
                 let (w, h) = canvas_size(&c);
                 STATE.with(|s| {
                     if let Some(st) = s.borrow_mut().as_mut() {
+                        st.terrain.resize(&st.device, w, h);
                         st.resize(w, h);
                     }
                 });
