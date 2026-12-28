@@ -116,6 +116,26 @@ gentle coast-down neutral stop were both tried and reverted (destabilised
 turn-release / chaos-settle tests); the intentional coast remains the glide
 band (partial sink at speed). All suites green; aircraft goldens untouched.
 
+## AI pilot harness (`test/ai-pilot.mts`, `npm run pilot`)
+
+An autopilot flies scripted missions through the public Command interface
+(hover hold, 700 m square circuit, sprint-and-stop, thrusters-off glide,
+145 m/s brake stop, precision landing) and scores jerk (p95/max), omega,
+tilt, heading lag, altitude deviation, overshoot and settle time to
+`verification/ai-pilot.json`. It is the tuning yardstick for flight-feel
+work; `npm test` remains the guardrail (aircraft goldens, suit windows).
+
+Iterations driven by it: braking-curve arrival in the pilot exposed a real
+overshoot source; sim-side fixes were a progressive brake ramp state
+(τ≈0.25 s, brake jerk 157→138 m/s³), drag-credit smoothing by brakeIn, and
+normal-flight accel slew 100→75 m/s³ (circuit jerk p95 45→41). Final pilot
+numbers: hover drift 0.0002 m; circuit settles 0.6 m from target with
+2.1 m altitude deviation and 21° peak heading lag; sprint-stop overshoot
+0.04 m; H1 idle glide L/D 3.86; brake decel band 18.4–24.8 m/s²; precision
+landing touches down gently (max sink 4.9 m/s mid-descent, governor-safe at
+contact). Remaining jerk peaks are brake-onset attitude-flip drag transients
+and pilot leg-switch snaps, both outside steady flight.
+
 ## Risks / test gates
 - `test/suit.spec.ts`: cruise 145–152, boost Mach 1.05–1.15, brake decel
   16–26, climb punch, freefall terminal (vertical, alpha-gated so wing lift

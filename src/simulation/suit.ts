@@ -476,6 +476,7 @@ export class SuitFlight implements Flyer {
   private prevDesZ = 0
   private hasDes = false // horizontal accel slew state (assist only)
   private glideBlend = 0 // partial-thrust glide band weight (0 powered .. 1 ballistic)
+  private brakeRamp = 0 // brake-engagement ramp 0..1 (progressive blast onset)
   private prevLean = 0
   private prevBank = 0
   private hasLean = false // commanded-attitude slew state
@@ -606,6 +607,7 @@ export class SuitFlight implements Flyer {
     this.fwdIn = this.strafeIn = this.liftIn = this.yawIn = this.brakeIn = 0
     this.hasDes = false
     this.glideBlend = 0
+    this.brakeRamp = 0
     this.hasLean = false
     this.stickQuiet = 0
     this.rollInput = 0
@@ -973,6 +975,7 @@ export class SuitFlight implements Flyer {
       this.glideBlend = 0
       let glide = 0
       const braking = this.brakeIn > 0.5 && !guard
+      this.brakeRamp = damp(this.brakeRamp, braking ? 1 : 0, 4, dt)
       if (this.idle) {
         // Lifters idle: attitude stabilisers only, gravity rules.
       } else if (guard) {
@@ -992,7 +995,7 @@ export class SuitFlight implements Flyer {
         // Partial-thrust glide band: sinking part-way off the lifters at speed
         // progressively unloads the thrusters into a ballistic glide the
         // pilot modulates with the sink stick (full-down remains idle).
-        glide = smooth(15, 35, hsp) * smooth(-0.4, -0.85, this.liftIn)
+        glide = smooth(15, 35, hsp) * smooth(-0.4, -0.85, this.liftIn) * (0.2 + 0.8 * smooth(5, 20, agl))
         this.glideBlend = glide
         const capF = braking && !this.boostingActive ? A_H_BRAKE : A_H + (A_H_BOOST - A_H) * this.boostVis
         // Lateral authority: full turn tracking while yawing, gentler for pure strafing.
@@ -1021,7 +1024,9 @@ export class SuitFlight implements Flyer {
             if (braking) {
               // Regulated stop: target a capped deceleration straight along −v̂;
               // the thrust demand below supplies whatever the airbrake drag does not.
-              const decel = Math.min(hsp * K_BRAKE, A_H_BRAKE)
+              // Ramp the regulated decel in with brakeIn so brake onset is a
+              // progressive blast, not a step (settled value unchanged).
+              const decel = Math.min(hsp * K_BRAKE, A_H_BRAKE) * this.brakeRamp
               aFh = (-vFh / hsp) * decel
               aRh = (-vRh / hsp) * decel
             } else {
@@ -1099,7 +1104,7 @@ export class SuitFlight implements Flyer {
         this.hasDes = true
       } else {
         if (this.hasDes) {
-          const jerk = this.brakeIn > 0.5 || this.boostingActive ? 105 : 100
+          const jerk = this.brakeIn > 0.5 || this.boostingActive ? 105 : 75
           const maxD = jerk * dt
           const dx = aDes.x - this.prevDesX
           const dz = aDes.z - this.prevDesZ
@@ -1122,7 +1127,7 @@ export class SuitFlight implements Flyer {
       if (!this.idle) {
         // While braking at speed, credit only 80% of aero drag so the retro
         // thrusters visibly fire the missing deceleration (the "blast").
-        const dragCredit = this.brakeIn > 0.5 ? 1 - 0.12 * smooth(35, 95, hsp) : 1
+        const dragCredit = 1 - 0.12 * smooth(0.3, 0.9, this.brakeIn) * smooth(35, 95, hsp)
         vF.set(
           aDes.x * MASS - vDrag.x * dragCredit,
           (aDes.y + G) * MASS - vDrag.y,
