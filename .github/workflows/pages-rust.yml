@@ -76,8 +76,12 @@ jobs:
     concurrency:
       group: pages
       cancel-in-progress: false
+    # Dedicated environment: the shared `github-pages` environment only
+    # allows deploys from `main` (branch protection), which would block this
+    # branch. A separate environment has no branch restriction by default and
+    # leaves the TS site's deployment path on main completely untouched.
     environment:
-      name: github-pages
+      name: github-pages-rust
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment

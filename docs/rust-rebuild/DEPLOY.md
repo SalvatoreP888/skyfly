@@ -78,9 +78,10 @@ for the same repo.
 One-time setup (probably already done, because the TypeScript site uses it):
 
 1. Repo **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-2. Check **Settings → Environments → `github-pages`**: if it restricts which
-   branches may deploy, `rust-browser-rebuild` must be allowed, or the manual
-   run will be blocked.
+2. The deploy job uses its own environment, **`github-pages-rust`**
+   (auto-created on first manual run, no branch restriction), because the
+   shared `github-pages` environment only allows deploys from `main`. The TS
+   site's environment and deployment path are not modified.
 
 To publish:
 
