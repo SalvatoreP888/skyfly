@@ -65,19 +65,20 @@ export class EngineAudio {
     if (!this.ctx || !this.enabled) return
     const t = this.ctx.currentTime,
       p = f.engine,
-      v = clamp(f.speed / 99)
+      v = clamp(f.speed / 99),
+      b = f.burner
     this.tone!.frequency.setTargetAtTime(
-      (23 + p * 39 + v * 13 + Math.sin(t * 7) * 0.28) * (f.craft ? 0.84 : 1),
+      (23 + p * 39 + v * 13 + Math.sin(t * 7) * 0.28) * f.plane.sound,
       t,
       0.088,
     )
     this.engine!.gain.setTargetAtTime((0.039 + 0.131 * p) * (cockpit ? 0.72 : 1), t, 0.15)
     this.wind!.gain.setTargetAtTime(
-      (0.033 + v * v * 0.31 + f.brake * 0.09 * v) * (cockpit ? 0.56 : 1),
+      (0.033 + v * v * 0.31 + f.brake * 0.09 * v + b * (0.12 + 0.22 * v)) * (cockpit ? 0.56 : 1),
       t,
       0.12,
     )
-    this.filter!.frequency.setTargetAtTime(386 + v * 886, t, 0.18)
+    this.filter!.frequency.setTargetAtTime(386 + v * 886 + b * 900, t, 0.18)
   }
   ping() {
     if (!this.ctx || !this.enabled) return

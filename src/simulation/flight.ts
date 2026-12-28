@@ -29,6 +29,7 @@ export const FLEET = [
     tip: 0.02,
     dial: 200,
     camera: { menu: 5.32, chase: 5.05 },
+    sound: 1,
   },
   {
     name: 'Petrel P7',
@@ -54,6 +55,7 @@ export const FLEET = [
     tip: 0.89,
     dial: 200,
     camera: { menu: 5.8, chase: 5.7 },
+    sound: 0.84,
   },
   {
     name: 'Kestrel J2',
@@ -79,6 +81,7 @@ export const FLEET = [
     tip: 0.04,
     dial: 400,
     camera: { menu: 6.3, chase: 6.4 },
+    sound: 3.2,
   },
 ] as const
 export type Plane = (typeof FLEET)[number]
