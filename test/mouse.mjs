@@ -49,6 +49,24 @@ try {
   await p.mouse.up()
   const dragEnd = await step(2)
   assert.ok(!dragEnd.steering && Math.abs(dragEnd.bank) < 0.01)
+  await p.keyboard.press('r')
+  await p.keyboard.press('t')
+  await p.mouse.move(890, 360)
+  assert.ok((await step(1.4)).bank > 0.6)
+  await p.keyboard.press('m')
+  assert.equal((await step(0)).state, 'map')
+  await p.keyboard.press('Escape')
+  const resumed = await step(1.8)
+  assert.ok(resumed.steering && Math.abs(resumed.bank) < 0.01)
+  await p.keyboard.press('r')
+  assert.ok((await step(0.1)).steering)
+  await p.keyboard.down('ArrowLeft')
+  const keyboard = await step(1.5)
+  await p.keyboard.up('ArrowLeft')
+  assert.ok(!keyboard.steering && keyboard.bank < -0.8)
+  await step(2)
+  assert.equal(await p.locator('#mouse').isVisible(), false)
+  assert.ok(!(await p.locator('#hint').innerText()).includes('Wheel for power'))
   assert.deepEqual(errors, [])
   const report = {
     browser: browser.version(),
@@ -61,6 +79,8 @@ try {
     releaseBankDeg: (release.bank * 180) / Math.PI,
     lookRad: look.look,
     dragBankDeg: (drag.bank * 180) / Math.PI,
+    recenteredAfterMap: resumed.steering && Math.abs(resumed.bank) < 0.01,
+    switchedToKeyboard: !keyboard.steering && keyboard.bank < -0.8,
     errors,
   }
   console.log(report)

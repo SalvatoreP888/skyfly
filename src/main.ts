@@ -76,7 +76,8 @@ async function boot() {
     slot = 0,
     field = 0,
     craft = 0,
-    cockpit = false
+    cockpit = false,
+    mousePreferred = false
   let hiddenHud = false,
     blocked = false,
     tab = input.touch ? 2 : 0
@@ -257,7 +258,10 @@ async function boot() {
     $('touch').hidden = modal
     input.active = state === 'flying'
     input.clear()
-    hud.steering = false
+    // Keep the selected control method across a pause, map or restart.
+    // Release all button states and recenter the virtual stick on return.
+    if (home) mousePreferred = false
+    if (input.active && mousePreferred) input.setSteering(true)
     sound.volume(input.active)
     ;(document.activeElement as HTMLElement)?.blur?.()
     if (modal) panel()
@@ -363,7 +367,7 @@ async function boot() {
     }
     if (id === 'steer' && flying) {
       input.setSteering(!input.steering)
-      hud.steering = input.steering
+      mousePreferred = input.steering
       hud.inform(
         flight,
         input.steering ? 'Mouse steering · Center to level · Click to release' : 'Mouse steering off',
@@ -464,7 +468,7 @@ async function boot() {
     const menu = !$('home').hidden
     const blend = state === 'flying' ? clamp(clock.accumulator / DT) : 1
     view.render(flight, blend, dt, menu ? scenic : flight.time, menu, cockpit, craft)
-    if (!menu) hud.update(flight, course, view.camera, input.touch, !!input.pad, cockpit)
+    if (!menu) hud.update(flight, course, view.camera, input.touch, !!input.pad, cockpit, input.steering)
     needsPaint = false
   }
   function frame(now: number) {

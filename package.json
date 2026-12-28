@@ -11,7 +11,7 @@
     "test": "node --import tsx test/flight.spec.ts",
     "check": "npm test && npm run build",
     "test:browser": "node test/browser.mjs",
-    "test:mouse": "node test/mouse.mjs",
+    "test:mouse": "node test/mouse.mjs && node test/mouse-route.mjs",
     "test:touch": "node test/mobile.mjs",
     "test:gamepad": "node test/gamepad.mjs",
     "test:live": "node test/live.mjs",

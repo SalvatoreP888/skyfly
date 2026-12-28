@@ -43,7 +43,6 @@ export class HUD {
   chart: Chart
   tape = $<HTMLCanvasElement>('tape').getContext('2d')!
   metric = false
-  steering = false
   notice = ''
   until = 0
   nextMap = 0
@@ -124,7 +123,15 @@ export class HUD {
     const label = el.querySelector('span')!
     label.textContent = dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'
   }
-  update(f: Flight, c: Course, cam: Camera, touch: boolean, pad: boolean, cockpit: boolean) {
+  update(
+    f: Flight,
+    c: Course,
+    cam: Camera,
+    touch: boolean,
+    pad: boolean,
+    cockpit: boolean,
+    steering: boolean,
+  ) {
     const t = f.time,
       metric = this.metric
     if (t >= this.nextStats) {
@@ -183,7 +190,9 @@ export class HUD {
             ? 'Parked · ' +
               (metric ? f.landingRate.toFixed(1) + ' m/s' : Math.round(f.landingRate * 196.85) + ' fpm') +
               ' touchdown'
-            : 'Touchdown · Hold ' + (touch || pad ? 'brake' : 'Space') + ' to stop'
+            : 'Touchdown · Hold ' +
+              (touch || pad ? 'brake' : steering ? 'the wheel button' : 'Space') +
+              ' to stop'
       else if (t < this.until) message = this.notice
       else if (f.mode === 'course' && c.missed && !c.complete)
         message = touch
@@ -198,15 +207,17 @@ export class HUD {
       }
       $('notice').hidden = !message
       let hint = ''
-      if (this.steering && t >= this.until && t < this.until + 3.5)
+      if (steering && t >= this.until && t < this.until + 3.5)
         hint = 'Move left or right to turn · Wheel for power'
-      else if (this.steering && !f.ground) hint = ''
+      else if (steering && !f.ground) hint = ''
       else if (f.ground && !f.landed && f.throttle < 0.6 && f.speed < 3) {
         hint = touch
           ? 'Slide THR up for takeoff'
           : pad
             ? 'Hold RT for takeoff'
-            : 'Press ' + key('F') + ' for takeoff power'
+            : steering
+              ? 'Scroll up to full power for takeoff'
+              : 'Press ' + key('F') + ' for takeoff power'
       } else if (f.mode === 'course' && c.index === 0 && t < 8)
         hint = 'Through the first gate to start the clock'
       else if (f.mode === 'approach' && t < 8) hint = 'Hold the glide. Brake after touchdown.'

@@ -122,7 +122,7 @@ const controls = [
 export function help(tab: number) {
   return `<div class="tabs">${['Keys / mouse', 'Gamepad', 'Touch'].map((k, i) => `<button data-action="tab${i}" aria-pressed="${tab === i}">${icon(['keys', 'help', 'touch'][i])}${k}</button>`).join('')}</div>
     <div class="bindings">${controls[tab].map(([cap, label]) => `<div><b>${cap}</b><span>${label}</span></div>`).join('')}</div>
-    <p class="explain">${tab === 0 ? 'Click the sky to steer with the mouse. Move left or right to turn, up to climb and down to dive. Center to level. Click again to release. Scroll for power, or right-drag to look around.' : tab === 1 ? 'Use a standard mapped controller. Press any button to connect.' : 'Fly in landscape for a wider view. Use two thumbs to steer and set power.'}</p>
+    <p class="explain">${tab === 0 ? 'Click the sky to steer. Move left or right to turn, up to climb or down to dive. Center to level. Click again to release. Scroll for power, hold the wheel to brake and right-drag to look.' : tab === 1 ? 'Use a standard mapped controller. Press any button to connect.' : 'Fly in landscape for a wider view. Use two thumbs to steer and set power.'}</p>
     <p class="explain">Release the stick to level out. Full power gives a gentle climb. If the wing stalls, ease off the climb and add power.</p>`
 }
 export const head = (title: string, exit = 'back') =>

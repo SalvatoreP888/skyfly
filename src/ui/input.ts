@@ -26,6 +26,7 @@ export class Controls {
   lookY = 0
   throttle: number | undefined
   brake = false
+  middleBrakeId = -1
   drag?: Drag
   look?: Drag
   powerId = -1
@@ -67,7 +68,7 @@ export class Controls {
           this.steering &&
           ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD'].includes(key)
         )
-          this.setSteering(false)
+          this.action('steer')
         this.keys.add(key)
       }
       if (!e.repeat) {
@@ -102,9 +103,12 @@ export class Controls {
     world.addEventListener(
       'wheel',
       (e) => {
-        if (!this.active) return
+        if (!this.active || e.ctrlKey || e.metaKey) return
         e.preventDefault()
-        this.throttle = clamp((this.throttle ?? this.getThrottle()) - Math.sign(e.deltaY) * 0.05)
+        // One wheel detent gives five points of power. Preserve the finer
+        // increments of a touchpad instead of treating each event as a detent.
+        const units = e.deltaMode === 0 ? 100 : e.deltaMode === 1 ? 3 : 1
+        this.throttle = clamp((this.throttle ?? this.getThrottle()) - clamp(e.deltaY / units, -1, 1) * 0.05)
       },
       { passive: false },
     )
@@ -115,10 +119,15 @@ export class Controls {
       if (e.pointerType === 'touch') {
         this.touch = true
         document.body.classList.add('touch')
-        if (this.steering) this.setSteering(false)
+        if (this.steering) this.action('steer')
       } else if (e.pointerType === 'mouse' && mode === 'world') {
         this.touch = false
         document.body.classList.remove('touch')
+        if (e.button === 1) {
+          this.middleBrakeId = e.pointerId
+          el.setPointerCapture(e.pointerId)
+          return
+        }
       }
       if (mode === 'world' && e.pointerType === 'mouse' && e.button === 0 && !e.shiftKey) {
         this.clickX = e.clientX
@@ -188,6 +197,7 @@ export class Controls {
       }
     }
     const end = (e: PointerEvent) => {
+      if (this.middleBrakeId === e.pointerId) this.middleBrakeId = -1
       if (this.drag?.id === e.pointerId) this.clearStick()
       if (this.clickId === e.pointerId) {
         this.clickId = -1
@@ -252,6 +262,7 @@ export class Controls {
     this.angle = this.elevation = this.lookX = this.lookY = 0
     this.setSteering(false)
     this.brake = false
+    this.middleBrakeId = -1
     this.throttle = undefined
     $('brake').classList.remove('on')
   }
@@ -298,7 +309,7 @@ export class Controls {
     c.power = clamp(k('KeyW') - k('KeyS') + b(7) - b(6), -1, 1)
     c.throttle = this.throttle
     this.throttle = undefined
-    c.brake = this.brake || !!k('Space') || b(0) > 0.5
+    c.brake = this.brake || this.middleBrakeId >= 0 || !!k('Space') || b(0) > 0.5
     this.angle = this.lookX * 2.31 - a(2) * 2.26
     this.elevation = this.lookY * 0.89 - a(3) * 0.83
     return c
