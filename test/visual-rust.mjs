@@ -5,6 +5,23 @@
 //   node test/visual-rust.mjs [--base http://127.0.0.1:8901/] [--only id,id]
 // The harness only READS the server at --base; it never starts one.
 // Exit codes: 0 pass, 1 canary/pageerror/scene failure, 2 usage/config error.
+//
+// A scene may declare `steps` (run after any legacy `actions`):
+//   {type:'click',selector|action,settleMs?}  Playwright click (+settle wait)
+//   {type:'setInput',state:{...}}             merge into __skyflyInputState
+//                                             (null allowed); re-applied
+//                                             before every advance chunk
+//   {type:'pushEvent',name}                   __skyflyInput.pushEvent(name)
+//   {type:'advance',seconds,hz?=120,paint?}   __skyfly.advance in <=2s chunks
+//   {type:'wait',ms} / {type:'waitReady',selector?,timeoutMs?,ms?}
+//   {type:'assert',path,min?,max?,equals?,notEmpty?}
+//                                             dot-read of __skyfly.read();
+//                                             failure fails the scene
+//   {type:'screenshot',name}                  saved under --out
+//   {type:'evaluate',fn}                      page.evaluate(fnString)
+//   {type:'key',key}                          keyboard press
+// Steps fail loudly (missing hook/input, fallback hook, failed assert,
+// unknown type) instead of being tolerated like legacy actions.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -96,6 +113,7 @@ function resolveExecutable() {
 }
 
 function buildUrl(base, scene) {
+  if (scene.url) return new URL(scene.url, base.endsWith('/') ? base : base + '/').href
   const u = new URL(scene.path ?? '/', base.endsWith('/') ? base : base + '/')
   const parts = []
   for (const [k, v] of Object.entries(scene.params ?? {})) {
@@ -175,11 +193,230 @@ async function probeHook(page) {
   try {
     return await page.evaluate(() => {
       const hook = window.__skyfly || window.sunward
-      return hook ? { present: true, read: typeof hook.read === 'function', advance: typeof hook.advance === 'function' } : { present: false }
+      return hook
+        ? { present: true, fallback: window.__skyflyFallback === true, read: typeof hook.read === 'function', advance: typeof hook.advance === 'function' }
+        : { present: false }
     })
   } catch {
     return { present: false }
   }
+}
+
+function fmtVal(v) {
+  if (typeof v === 'number') return String(Math.round(v * 1000) / 1000)
+  const s = typeof v === 'string' ? JSON.stringify(v) : (JSON.stringify(v) ?? String(v))
+  return s.length > 60 ? s.slice(0, 57) + '...' : s
+}
+
+function compactRead(read) {
+  if (!read || typeof read !== 'object') return '(no read)'
+  const keys = ['state', 'craft', 'kind', 'v', 'x', 'y', 'z', 'vy', 'throttle', 'power', 'time', 'crash']
+  return keys.filter((k) => k in read).map((k) => `${k}=${fmtVal(read[k])}`).join(' ')
+}
+
+function makeCtx(sceneId, outDir) {
+  return { sceneId, outDir, lastInput: null, lastRead: null, asserts: [], screenshots: [] }
+}
+
+// One atomic set-input + advance chunk: merging the patch and advancing in a
+// single evaluate keeps glue's rAF compute() from zeroing the input between
+// the two (it recomputes roll/pitch/power from held keys every frame).
+async function advanceChunk(page, { patch, seconds, hz, paint }) {
+  return page.evaluate(
+    ({ patch, seconds, hz, paint }) => {
+      const safe = (v) => {
+        if (v == null || typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') return v
+        try {
+          return JSON.parse(JSON.stringify(v))
+        } catch {
+          return String(v)
+        }
+      }
+      const sanitize = (r) =>
+        r && typeof r === 'object' ? Object.fromEntries(Object.entries(r).map(([k, v]) => [k, safe(v)])) : (r ?? null)
+      if (patch) {
+        const S = window.__skyflyInputState
+        if (!S) return { present: false, reason: 'no window.__skyflyInputState' }
+        Object.assign(S, patch)
+      }
+      const hook = window.__skyfly || window.sunward
+      if (!hook || typeof hook.advance !== 'function') return { present: false, reason: 'no window.__skyfly.advance' }
+      hook.advance(seconds, hz, paint)
+      let read = null
+      try {
+        read = typeof hook.read === 'function' ? hook.read() : null
+      } catch {
+        read = null
+      }
+      return { present: true, fallback: window.__skyflyFallback === true, read: sanitize(read) }
+    },
+    { patch: patch ?? null, seconds, hz, paint },
+  )
+}
+
+async function applyInput(page, patch) {
+  return page.evaluate(
+    (p) => {
+      const S = window.__skyflyInputState
+      if (!S) return { present: false }
+      Object.assign(S, p)
+      return { present: true }
+    },
+    patch,
+  )
+}
+
+async function readPath(page, path) {
+  return page.evaluate(
+    (p) => {
+      const safe = (v) => {
+        if (v == null || typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') return v
+        try {
+          return JSON.parse(JSON.stringify(v))
+        } catch {
+          return String(v)
+        }
+      }
+      const hook = window.__skyfly || window.sunward
+      if (!hook || typeof hook.read !== 'function') return { found: false, reason: 'no window.__skyfly.read' }
+      let cur
+      try {
+        cur = hook.read()
+      } catch (e) {
+        return { found: false, reason: String(e) }
+      }
+      for (const seg of p.split('.')) {
+        if (cur == null || (typeof cur !== 'object' && typeof cur !== 'function') || !(seg in cur)) return { found: false }
+        cur = cur[seg]
+      }
+      return { found: true, fallback: window.__skyflyFallback === true, value: safe(cur) }
+    },
+    path,
+  )
+}
+
+async function runStep(page, step, ctx, seen) {
+  const id = ctx.sceneId
+  const type = step.type
+  if (type === 'click') {
+    const selector = step.selector ?? (step.action ? `[data-action="${step.action}"]` : null)
+    if (!selector) throw new Error(`scene ${id}: click step needs selector or action`)
+    await page.locator(selector).first().click({ timeout: step.timeoutMs ?? 15000 })
+    console.log(`[visual-rust] step ${id} click ${selector}`)
+    await page.waitForTimeout(step.settleMs ?? 250)
+  } else if (type === 'setInput') {
+    const patch = step.state ?? step.patch ?? {}
+    ctx.lastInput = { ...(ctx.lastInput ?? {}), ...patch }
+    const res = await applyInput(page, patch)
+    if (!res.present) throw new Error(`scene ${id}: setInput failed: no window.__skyflyInputState`)
+    console.log(`[visual-rust] step ${id} setInput ${JSON.stringify(patch)}`)
+  } else if (type === 'pushEvent') {
+    const name = step.name ?? step.event
+    if (!name) throw new Error(`scene ${id}: pushEvent step needs name`)
+    const ok = await page.evaluate(
+      (n) => {
+        const api = window.__skyflyInput
+        if (!api || typeof api.pushEvent !== 'function') return false
+        api.pushEvent(n)
+        return true
+      },
+      name,
+    )
+    if (!ok) throw new Error(`scene ${id}: pushEvent failed: no window.__skyflyInput.pushEvent`)
+    console.log(`[visual-rust] step ${id} pushEvent ${name}`)
+    await page.waitForTimeout(step.settleMs ?? 150)
+  } else if (type === 'advance') {
+    let remaining = Number(step.seconds ?? 0)
+    const hz = step.hz ?? 120
+    let total = 0
+    while (remaining > 1e-9) {
+      const chunk = Math.min(2, remaining)
+      const res = await advanceChunk(page, { patch: ctx.lastInput, seconds: chunk, hz, paint: step.paint ?? true })
+      if (!res.present) throw new Error(`scene ${id}: advance failed: ${res.reason ?? 'no __skyfly hook'}`)
+      if (res.fallback) throw new Error(`scene ${id}: advance hit the synthetic fallback __skyfly (Rust hook not installed)`)
+      total += chunk
+      remaining -= chunk
+      ctx.lastRead = res.read
+      console.log(`[visual-rust] step ${id} advance +${chunk}s (t=${fmtVal(total)}): ${compactRead(res.read)}`)
+    }
+    if (total === 0) console.log(`[visual-rust] step ${id} advance 0s (no-op)`)
+  } else if (type === 'wait') {
+    await page.waitForTimeout(step.ms ?? 1000)
+  } else if (type === 'waitReady') {
+    const selector = step.selector ?? 'body[data-ready="true"]'
+    await page.waitForSelector(selector, { timeout: step.timeoutMs ?? 30000, state: step.state ?? 'attached' })
+    console.log(`[visual-rust] step ${id} waitReady ${selector}`)
+    if (step.ms) await page.waitForTimeout(step.ms)
+  } else if (type === 'assert') {
+    const path = step.path
+    if (!path) throw new Error(`scene ${id}: assert step needs path`)
+    const hasMin = 'min' in step
+    const hasMax = 'max' in step
+    const hasEq = 'equals' in step
+    const hasNe = 'notEmpty' in step
+    if (!hasMin && !hasMax && !hasEq && !hasNe) throw new Error(`scene ${id}: assert ${path} needs one of min/max/equals/notEmpty`)
+    const res = await readPath(page, path)
+    const value = res.found ? res.value : undefined
+    let pass = res.found
+    const detail = []
+    if (hasMin) {
+      const ok = typeof value === 'number' && value >= step.min
+      pass = pass && ok
+      detail.push(`min=${fmtVal(step.min)} ${ok ? 'ok' : 'FAIL'}`)
+    }
+    if (hasMax) {
+      const ok = typeof value === 'number' && value <= step.max
+      pass = pass && ok
+      detail.push(`max=${fmtVal(step.max)} ${ok ? 'ok' : 'FAIL'}`)
+    }
+    if (hasEq) {
+      const ok = Object.is(value, step.equals) || JSON.stringify(value) === JSON.stringify(step.equals)
+      pass = pass && ok
+      detail.push(`equals=${fmtVal(step.equals)} ${ok ? 'ok' : 'FAIL'}`)
+    }
+    if (hasNe) {
+      const nonEmpty =
+        value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0) &&
+        !(value && typeof value === 'object' && Object.keys(value).length === 0)
+      const ok = step.notEmpty ? nonEmpty : !nonEmpty
+      pass = pass && ok
+      detail.push(`notEmpty=${step.notEmpty} ${ok ? 'ok' : 'FAIL'}`)
+    }
+    ctx.asserts.push({
+      path,
+      value: value ?? null,
+      pass,
+      ...(hasMin ? { min: step.min } : {}),
+      ...(hasMax ? { max: step.max } : {}),
+      ...(hasEq ? { equals: step.equals } : {}),
+      ...(hasNe ? { notEmpty: step.notEmpty } : {}),
+    })
+    console.log(
+      `[visual-rust] assert ${id} ${path}=${fmtVal(value)} ${pass ? 'OK' : 'FAIL'}` +
+        `${detail.length ? ` (${detail.join(', ')})` : ''}${res.found ? '' : ` [${res.reason ?? 'path not found'}]`}`,
+    )
+    if (!pass) throw new Error(`assert failed: scene ${id} ${path}=${fmtVal(value)} (${detail.join(', ') || res.reason || 'not found'})`)
+  } else if (type === 'screenshot') {
+    const name = basename(step.name ?? `${id}.png`)
+    const shot = join(ctx.outDir, name)
+    const buf = await page.screenshot({ path: shot })
+    ctx.screenshots.push({ path: shot, bytes: buf.length })
+    console.log(`[visual-rust] step ${id} screenshot ${shot} (${buf.length} bytes)`)
+    if (buf.length <= MIN_SCREENSHOT_BYTES) console.log(`[visual-rust] WARN ${id} screenshot small (${buf.length} bytes)`)
+  } else if (type === 'evaluate') {
+    if (!step.fn) throw new Error(`scene ${id}: evaluate step needs fn`)
+    const result = await page.evaluate(step.fn)
+    console.log(`[visual-rust] step ${id} evaluate -> ${fmtVal(result)}`)
+  } else if (type === 'key') {
+    await page.keyboard.press(step.key)
+    console.log(`[visual-rust] step ${id} key ${step.key}`)
+  } else {
+    throw new Error(`scene ${id}: unknown step type "${type}"`)
+  }
+}
+
+async function runSteps(page, steps, ctx, seen) {
+  for (const step of steps ?? []) await runStep(page, step, ctx, seen)
 }
 
 async function runAction(page, action, seen) {
@@ -215,7 +452,7 @@ async function runAction(page, action, seen) {
   }
 }
 
-async function loadScene(page, base, scene, defaults, seen) {
+async function loadScene(page, base, scene, defaults, seen, ctx) {
   const waitFor = { ...(defaults.waitFor ?? {}), ...(scene.waitFor ?? {}) }
   const url = buildUrl(base, scene)
   console.log(`[visual-rust] goto ${url}`)
@@ -226,8 +463,11 @@ async function loadScene(page, base, scene, defaults, seen) {
   }
   await page.waitForTimeout(scene.settleMs ?? defaults.settleMs ?? 2000)
   const hook = await probeHook(page)
-  console.log(`[visual-rust] __skyfly hook: ${hook.present ? 'present' : 'absent (tolerated)'}`)
+  console.log(
+    `[visual-rust] __skyfly hook: ${hook.present ? (hook.fallback ? 'present (synthetic fallback)' : 'present') : 'absent (tolerated)'}`,
+  )
   for (const action of scene.actions ?? []) await runAction(page, action, seen)
+  if (scene.steps?.length) await runSteps(page, scene.steps, ctx ?? makeCtx(scene.id, 'verification-rust'), seen)
   return hook
 }
 
@@ -236,7 +476,7 @@ async function canary(browser, base, firstScene, defaults, outDir, report) {
   const page = await browser.newPage({ viewport: firstScene.viewport ?? defaults.viewport ?? { width: 1280, height: 720 } })
   const seen = monitor(page)
   try {
-    await loadScene(page, base, firstScene, defaults, seen)
+    await loadScene(page, base, firstScene, defaults, seen, makeCtx(firstScene.id, outDir))
     const shot = join(outDir, 'canary.png')
     const buf = await page.screenshot({ path: shot })
     const sample = await sampleCanvas(page)
@@ -315,27 +555,42 @@ async function main() {
         const started = Date.now()
         const page = await browser.newPage({ viewport: scene.viewport ?? defaults.viewport ?? { width: 1280, height: 720 } })
         const seen = monitor(page)
+        const ctx = makeCtx(scene.id, opts.out)
         const entry = { id: scene.id, status: 'pass' }
         try {
-          await loadScene(page, opts.base, scene, defaults, seen)
-          const shot = join(opts.out, basename(scene.screenshot ?? scene.id + '.png'))
-          const buf = await page.screenshot({ path: shot })
+          await loadScene(page, opts.base, scene, defaults, seen, ctx)
+          let shot
+          let shotBytes
+          if (ctx.screenshots.length) {
+            const last = ctx.screenshots[ctx.screenshots.length - 1]
+            shot = last.path
+            shotBytes = last.bytes
+            entry.screenshots = ctx.screenshots
+          } else {
+            shot = join(opts.out, basename(scene.screenshot ?? scene.id + '.png'))
+            const buf = await page.screenshot({ path: shot })
+            shotBytes = buf.length
+          }
           entry.screenshot = shot
-          entry.bytes = buf.length
+          entry.bytes = shotBytes
+          entry.asserts = ctx.asserts
+          entry.lastRead = ctx.lastRead
           entry.fpsLast = seen.fps.at(-1) ?? null
           entry.pageerrors = seen.pageerrors
           if (seen.skippedAdvance) entry.note = 'advance skipped: no __skyfly hook'
-          if (buf.length <= MIN_SCREENSHOT_BYTES) console.log(`[visual-rust] WARN ${scene.id} screenshot small (${buf.length} bytes)`)
+          if (shotBytes <= MIN_SCREENSHOT_BYTES) console.log(`[visual-rust] WARN ${scene.id} screenshot small (${shotBytes} bytes)`)
           if (seen.pageerrors.length) {
             entry.status = 'fail'
             failed = true
           }
           console.log(
-            `[visual-rust] scene ${scene.id}: ${entry.status.toUpperCase()} ${shot} (${buf.length} bytes, fps=${entry.fpsLast ?? 'n/a'}, ${Date.now() - started}ms)`,
+            `[visual-rust] scene ${scene.id}: ${entry.status.toUpperCase()} ${shot} (${shotBytes} bytes, fps=${entry.fpsLast ?? 'n/a'}, ${Date.now() - started}ms)`,
           )
         } catch (e) {
           entry.status = 'fail'
           entry.error = String(e).slice(0, 500)
+          entry.asserts = ctx.asserts
+          entry.lastRead = ctx.lastRead
           entry.pageerrors = seen.pageerrors
           failed = true
           console.log(`[visual-rust] scene ${scene.id}: FAIL ${entry.error}`)
