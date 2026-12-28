@@ -439,6 +439,277 @@ mod tests {
         );
     }
 
+    // --- Kestrel J2 course autopilot ---------------------------------------
+    // Same pursuit pattern as course_autopilot_cmd (inverted gamma mix, bank
+    // from heading error with fly()'s max_bank formula read from the jet's own
+    // spec), retuned for the jet: full throttle with stunt held (afterburner
+    // regime, speed ~135-140 m/s vs the Swift's ~80). Observed tuning: the
+    // Swift gains (bank 0.85, gain 4.0) orbit gate 9 (closest approach 273 m);
+    // gentler gains (bank 1.0, gain 2.0) overshoot into a wing strike. Bank
+    // 1.3 / gain 6.0 centres every gate but still orbits gate 11 (closest
+    // approach 120.9 m vs r=117), so the aim point anticipates the gate's
+    // bisector normal inside 500 m (see kestrel_autopilot_cmd). cmd.pitch
+    // stays well below the 0.8 cobra-entry threshold (desired_gamma clamped;
+    // observed max pilot ~0.11), so holding stunt never engages high-alpha.
+
+    const KESTREL_BANK_LIMIT: f64 = 1.3; // rad (~74 deg)
+    const KESTREL_HEADING_GAIN: f64 = 6.0; // rad bank per rad heading error
+    const KESTREL_GAMMA_LIMIT: f64 = 0.35; // rad (~20 deg)
+
+    fn kestrel_autopilot_cmd(f: &Flight, course: &Course) -> Command {
+        let mut cmd = Command::neutral();
+        cmd.throttle = Some(1.0);
+        cmd.stunt = true; // burner regime held for the whole run
+        cmd.brake = false;
+        let Some(gate) = course.target() else {
+            return cmd;
+        };
+        let dx = wrap(gate.pos.x - f.pos.x);
+        let dz = wrap(gate.pos.z - f.pos.z);
+        let dy = gate.pos.y - f.pos.y;
+        let horiz = (dx * dx + dz * dz).sqrt();
+        // Aim-point anticipation: pure pursuit of the gate centre orbits the
+        // gate at jet speeds when the turn radius exceeds the remaining
+        // distance (observed at gates 9 and 11). Within 500 m, shift the aim
+        // point beyond the gate along its bisector normal (up to 400 m) so
+        // the jet turns onto the next leg instead of circling the centre.
+        // Far from the gate (lead = 0) this is exactly the Swift pursuit.
+        let lead = (500.0 - horiz).clamp(0.0, 400.0);
+        let aim_dx = dx + gate.normal.x * lead;
+        let aim_dz = dz + gate.normal.z * lead;
+        let desired_course = aim_dx.atan2(-aim_dz);
+        let heading_err = wrap_angle(desired_course - f.course);
+        let p = f.plane();
+        let ratio = f.speed / f.stall_limit();
+        let max_bank = p.bank * (0.45 + 0.55 * smooth(0.83, 1.33, ratio));
+        let desired_bank = clamp(
+            heading_err * KESTREL_HEADING_GAIN,
+            -KESTREL_BANK_LIMIT,
+            KESTREL_BANK_LIMIT,
+        );
+        cmd.roll = clamp(desired_bank / max_bank, -1.0, 1.0);
+
+        let desired_gamma = clamp(
+            dy.atan2(horiz.max(1.0)),
+            -KESTREL_GAMMA_LIMIT,
+            KESTREL_GAMMA_LIMIT,
+        );
+        let base = 0.069 * smooth(0.78, 1.0, f.engine);
+        let pilot = if desired_gamma >= base {
+            (desired_gamma - base) / (0.52 - base)
+        } else {
+            -(base - desired_gamma) / (base + 0.94)
+        };
+        cmd.pitch = clamp(pilot, -1.0, 1.0);
+        cmd
+    }
+
+    struct KestrelRun {
+        complete: bool,
+        finish: f64,
+        elapsed: f64,
+        splits: Vec<f64>,
+        gate_order: Vec<usize>,
+        index: usize,
+        crash: &'static str,
+        time: f64,
+        pos: Vec3,
+        speed: f64,
+        start: f64,
+        crossing_dists: Vec<f64>,
+        worst_margin: f64,
+        min_dist_to_target: f64,
+        ever_high_alpha: bool,
+        max_pitch_input: f64,
+    }
+
+    fn fly_course_kestrel_once(world: &World) -> KestrelRun {
+        let mut f = Flight::new(world);
+        f.reset(Mode::Course, 2, 0);
+        let mut course = Course::new();
+        let mut splits = Vec::new();
+        let mut gate_order = Vec::new();
+        let mut crossing_dists = Vec::new();
+        let mut worst_margin = f64::INFINITY;
+        let mut min_dist_to_target = f64::INFINITY;
+        let mut ever_high_alpha = false;
+        let mut max_pitch_input = 0.0f64;
+        let max_ticks = (240.0 / DT).round() as usize; // 28800
+        for _ in 0..max_ticks {
+            if course.complete() || !f.crash.is_empty() {
+                break;
+            }
+            let cmd = kestrel_autopilot_cmd(&f, &course);
+            max_pitch_input = max_pitch_input.max(cmd.pitch);
+            f.step(&cmd);
+            ever_high_alpha = ever_high_alpha || f.high_alpha;
+            if course.tick(&f) {
+                splits.push(f.time);
+                gate_order.push(course.index);
+                // Recompute the swept crossing point (same segment math as
+                // Course::tick) to report how far inside the gate opening
+                // the crossing was. f.previous() still holds the pre-step pos.
+                let gi = course.index - 1;
+                let gp = GATES[gi].pos;
+                let previous = f.previous();
+                let pos = f.pos();
+                let a = previous.sub(gp).dot(GATES[gi].normal);
+                let b = pos.sub(gp).dot(GATES[gi].normal);
+                let crossing_len = if (a - b).abs() > 1e-12 {
+                    previous.lerp(pos, a / (a - b)).sub(gp).length()
+                } else {
+                    f64::INFINITY
+                };
+                crossing_dists.push(crossing_len);
+                worst_margin = worst_margin.min(GATES[gi].r - crossing_len);
+                eprintln!(
+                    "kestrel gate {:2} t={:7.3} pos=({:7.1},{:6.1},{:7.1}) v={:5.1} bank={:6.1}deg gamma={:6.3} crossing={:6.1}/{:.0} margin={:6.1} burner={:.2} high_alpha={}",
+                    gi,
+                    f.time,
+                    f.pos.x,
+                    f.pos.y,
+                    f.pos.z,
+                    f.speed,
+                    f.bank.to_degrees(),
+                    f.gamma,
+                    crossing_len,
+                    GATES[gi].r,
+                    GATES[gi].r - crossing_len,
+                    f.burner,
+                    f.high_alpha
+                );
+                min_dist_to_target = f64::INFINITY;
+            } else if let Some(g) = course.target() {
+                let dx = wrap(f.pos.x - g.pos.x);
+                let dy = f.pos.y - g.pos.y;
+                let dz = wrap(f.pos.z - g.pos.z);
+                let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                min_dist_to_target = min_dist_to_target.min(d);
+            }
+        }
+        let elapsed = course.elapsed(&f);
+        KestrelRun {
+            complete: course.complete(),
+            finish: course.finish,
+            elapsed,
+            splits,
+            gate_order,
+            index: course.index,
+            crash: f.crash,
+            time: f.time,
+            pos: f.pos,
+            speed: f.speed,
+            start: course.start,
+            crossing_dists,
+            worst_margin,
+            min_dist_to_target,
+            ever_high_alpha,
+            max_pitch_input,
+        }
+    }
+
+    #[test]
+    fn course_completion_kestrel() {
+        let world = World::load_default();
+        let run1 = fly_course_kestrel_once(&world);
+        eprintln!(
+            "course_completion_kestrel: index={} crash={:?} time={:.3} finish={:.6} elapsed={:.6} start={:.6} pos={:?} speed={:.1} splits={:?} worst_margin={:.1} min_dist_to_target={:.1} ever_high_alpha={} max_pitch_input={:.3} crossing_dists={:?}",
+            run1.index,
+            run1.crash,
+            run1.time,
+            run1.finish,
+            run1.elapsed,
+            run1.start,
+            run1.pos,
+            run1.speed,
+            run1.splits,
+            run1.worst_margin,
+            run1.min_dist_to_target,
+            run1.ever_high_alpha,
+            run1.max_pitch_input,
+            run1.crossing_dists
+        );
+        assert!(
+            run1.crash.is_empty(),
+            "Kestrel crashed {:?} at t={} index={} pos={:?} splits={:?} min_dist_to_target={} target={:?}",
+            run1.crash,
+            run1.time,
+            run1.index,
+            run1.pos,
+            run1.splits,
+            run1.min_dist_to_target,
+            GATES.get(run1.index)
+        );
+        assert!(
+            !run1.ever_high_alpha,
+            "cobra engaged during course run (max_pitch_input={})",
+            run1.max_pitch_input
+        );
+        assert!(
+            run1.index == GATES.len(),
+            "timeout/incomplete: index={} time={} pos={:?} speed={} min_dist_to_target={:.1} target={:?} splits={:?} crossing_dists={:?}",
+            run1.index,
+            run1.time,
+            run1.pos,
+            run1.speed,
+            run1.min_dist_to_target,
+            GATES.get(run1.index),
+            run1.splits,
+            run1.crossing_dists
+        );
+        assert!(run1.complete, "course.complete() is false");
+        assert!(
+            run1.finish > 60.0 && run1.finish < 240.0,
+            "finish {} outside (60, 240)",
+            run1.finish
+        );
+        assert_eq!(
+            run1.elapsed.to_bits(),
+            run1.finish.to_bits(),
+            "elapsed {} finish {}",
+            run1.elapsed,
+            run1.finish
+        );
+        assert_eq!(
+            run1.gate_order,
+            (1..=GATES.len()).collect::<Vec<_>>(),
+            "gate order {:?}",
+            run1.gate_order
+        );
+        assert_eq!(run1.splits.len(), GATES.len());
+        for w in run1.splits.windows(2) {
+            assert!(
+                w[1] > w[0],
+                "splits not strictly increasing: {:?}",
+                run1.splits
+            );
+        }
+
+        // Determinism: identical controller from scratch -> bitwise finish.
+        let run2 = fly_course_kestrel_once(&world);
+        assert!(
+            run2.crash.is_empty() && run2.complete,
+            "rerun incomplete: index={} crash={:?} pos={:?}",
+            run2.index,
+            run2.crash,
+            run2.pos
+        );
+        assert_eq!(
+            run1.finish.to_bits(),
+            run2.finish.to_bits(),
+            "finish not deterministic {} vs {}",
+            run1.finish,
+            run2.finish
+        );
+        assert_eq!(run1.splits, run2.splits, "splits not deterministic");
+        eprintln!(
+            "course_completion_kestrel finish={:.6} stamp={} worst_margin={:.1}",
+            run1.finish,
+            stamp(run1.finish),
+            run1.worst_margin
+        );
+    }
+
     #[test]
     fn first_gate_crossing_and_retry() {
         let world = World::load_default();

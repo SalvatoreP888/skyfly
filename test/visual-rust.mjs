@@ -6,8 +6,13 @@
 // The harness only READS the server at --base; it never starts one.
 // Exit codes: 0 pass, 1 canary/pageerror/scene failure, 2 usage/config error.
 //
+// A scene may declare `touch:true` and/or `mobile:true` to run in a touch
+// browser context (browser.newContext with hasTouch/isMobile + its own
+// viewport); scenes without either flag keep the plain desktop newPage.
+//
 // A scene may declare `steps` (run after any legacy `actions`):
-//   {type:'click',selector|action,settleMs?}  Playwright click (+settle wait)
+//   {type:'click',selector|action,settleMs?,tap?} Playwright click (or tap
+//                                             when tap is true) (+settle wait)
 //   {type:'setInput',state:{...}}             merge into __skyflyInputState
 //                                             (null allowed); re-applied
 //                                             before every advance chunk
@@ -110,6 +115,24 @@ function resolveExecutable() {
     }
   }
   return undefined
+}
+
+// Touch/mobile scenes get their own browser context (Playwright mobile
+// emulation reports a coarse pointer, which the glue uses to show touch UI);
+// every other scene keeps the original plain desktop page.
+async function openPage(browser, scene, defaults) {
+  const viewport = scene.viewport ?? defaults.viewport ?? { width: 1280, height: 720 }
+  if (scene.touch === true || scene.mobile === true) {
+    const context = await browser.newContext({
+      viewport,
+      hasTouch: scene.touch === true,
+      isMobile: scene.mobile === true,
+    })
+    const page = await context.newPage()
+    return { page, context }
+  }
+  const page = await browser.newPage({ viewport })
+  return { page, context: null }
 }
 
 function buildUrl(base, scene) {
@@ -301,8 +324,9 @@ async function runStep(page, step, ctx, seen) {
   if (type === 'click') {
     const selector = step.selector ?? (step.action ? `[data-action="${step.action}"]` : null)
     if (!selector) throw new Error(`scene ${id}: click step needs selector or action`)
-    await page.locator(selector).first().click({ timeout: step.timeoutMs ?? 15000 })
-    console.log(`[visual-rust] step ${id} click ${selector}`)
+    if (step.tap === true) await page.locator(selector).first().tap({ timeout: step.timeoutMs ?? 15000 })
+    else await page.locator(selector).first().click({ timeout: step.timeoutMs ?? 15000 })
+    console.log(`[visual-rust] step ${id} ${step.tap === true ? 'tap' : 'click'} ${selector}`)
     await page.waitForTimeout(step.settleMs ?? 250)
   } else if (type === 'setInput') {
     const patch = step.state ?? step.patch ?? {}
@@ -473,7 +497,7 @@ async function loadScene(page, base, scene, defaults, seen, ctx) {
 
 async function canary(browser, base, firstScene, defaults, outDir, report) {
   console.log('[visual-rust] CANARY: loading first enabled scene, checking the canvas really renders')
-  const page = await browser.newPage({ viewport: firstScene.viewport ?? defaults.viewport ?? { width: 1280, height: 720 } })
+  const { page, context } = await openPage(browser, firstScene, defaults)
   const seen = monitor(page)
   try {
     await loadScene(page, base, firstScene, defaults, seen, makeCtx(firstScene.id, outDir))
@@ -497,6 +521,7 @@ async function canary(browser, base, firstScene, defaults, outDir, report) {
     return false
   } finally {
     await page.close().catch(() => {})
+    if (context) await context.close().catch(() => {})
   }
 }
 
@@ -553,7 +578,7 @@ async function main() {
           continue
         }
         const started = Date.now()
-        const page = await browser.newPage({ viewport: scene.viewport ?? defaults.viewport ?? { width: 1280, height: 720 } })
+        const { page, context } = await openPage(browser, scene, defaults)
         const seen = monitor(page)
         const ctx = makeCtx(scene.id, opts.out)
         const entry = { id: scene.id, status: 'pass' }
@@ -597,6 +622,7 @@ async function main() {
         } finally {
           report.scenes.push(entry)
           await page.close().catch(() => {})
+          if (context) await context.close().catch(() => {})
         }
       }
     }

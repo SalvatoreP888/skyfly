@@ -18,6 +18,16 @@
 //! standalone aircraft pass. Camera-relative modelling: instance position
 //! is `flight.pos - cam.pos` with the world period wrapped into
 //! [-PERIOD/2, PERIOD/2), matching terrain_render's convention.
+//!
+//! Fake ground shadow (TS `makeShadow` + `scenery.ts` placement): an
+//! ellipse disc sized span×length is drawn flat at terrain height under
+//! the aircraft, sun-azimuth offset, fading/sloping/widening with AGL and
+//! faded hard over water. It needs terrain heights: call
+//! [`AircraftRenderer::set_world`] once (or
+//! [`AircraftRenderer::new_with_world`]) to build a cloned heightfield
+//! sampler, or [`AircraftRenderer::set_ground_shadow`] each frame with a
+//! height sampled by the caller (manual override wins over the sampler).
+//! With neither, the shadow is disabled.
 
 use wgpu::util::DeviceExt;
 
@@ -38,7 +48,8 @@ const SLOT_DISC: u32 = 2;
 const SLOT_BURNER: u32 = 3;
 const SLOT_NAV: u32 = 4;
 const SLOT_BEACON: u32 = 5;
-const NUM_SLOTS: u32 = 6;
+const SLOT_SHADOW: u32 = 6;
+const NUM_SLOTS: u32 = 7;
 const TAU32: f32 = std::f32::consts::TAU;
 const PI32: f32 = std::f32::consts::PI;
 
@@ -145,6 +156,22 @@ fn burner_fs(v: BurnerOut) -> @location(0) vec4<f32> {
     col = mix(col, vec3<f32>(0.45, 0.68, 1.0), (1.0 - smoothstep(0.0, 0.3, along)) * 0.55);
     let a = glow * wave * u.params.y;
     return vec4<f32>(col * a * 1.55, a);
+}
+struct ShadowFragIn {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+@fragment
+fn shadow_fs(v: ShadowFragIn) -> @location(0) vec4<f32> {
+    // Radial falloff from the centred disc uv; params.z softens the edge
+    // with height (inner radius shrinks, so the blob feathers out).
+    let r = length(v.uv - vec2<f32>(0.5, 0.5)) * 2.0;
+    let inner = mix(0.72, 0.22, clamp(u.params.z, 0.0, 1.0));
+    let fall = 1.0 - smoothstep(inner, 1.0, r);
+    // Slightly darker fuselage spine along the length axis (uv.x = 0.5).
+    let spine = exp(-pow((v.uv.x - 0.5) * 6.0, 2.0));
+    let a = u.params.y * fall * (0.72 + 0.28 * spine);
+    return vec4<f32>(0.0, 0.0, 0.0, a);
 }
 "#;
 
@@ -749,6 +776,59 @@ fn burner_geometry() -> (Vec<f32>, Vec<u32>) {
     (verts, indices)
 }
 
+/// Unit ground-shadow disc in the XZ plane (pos3 + uv2 per vertex,
+/// uv centred 0.5, radius 1 at the rim). Rings at r=0.55 keep the
+/// perspective-correct uv falloff smooth; the model matrix stretches
+/// this circle into the span×length ellipse.
+fn shadow_geometry() -> (Vec<f32>, Vec<u32>) {
+    let segs = 40usize;
+    let mut verts: Vec<f32> = vec![0.0, 0.0, 0.0, 0.5, 0.5];
+    for rad in [0.55f32, 1.0] {
+        for j in 0..segs {
+            let a = j as f32 / segs as f32 * TAU32;
+            let (s, c) = a.sin_cos();
+            let (x, z) = (rad * c, rad * s);
+            verts.extend_from_slice(&[x, 0.0, z, x * 0.5 + 0.5, z * 0.5 + 0.5]);
+        }
+    }
+    let mut indices = Vec::new();
+    for j in 0..segs {
+        let a = 1 + j as u32;
+        let b = 1 + ((j + 1) % segs) as u32;
+        indices.extend_from_slice(&[0, b, a]);
+        let a2 = 1 + segs as u32 + j as u32;
+        let b2 = 1 + segs as u32 + ((j + 1) % segs) as u32;
+        indices.extend_from_slice(&[a, b2, a2, a, b, b2]);
+    }
+    (verts, indices)
+}
+
+/// Cloned heightfield sampler for the ground shadow (same diagonal
+/// interpolation as `World::height`, built from a clone of its heights
+/// like `TerrainRenderer` does).
+struct ShadowSampler {
+    heights: Vec<f32>,
+}
+impl ShadowSampler {
+    fn height(&self, x: f64, z: f64) -> f32 {
+        let fx = (x + crate::world::HALF) / crate::world::CELL;
+        let fz = (z + crate::world::HALF) / crate::world::CELL;
+        let i = fx.floor() as i64;
+        let j = fz.floor() as i64;
+        let u = fx - i as f64;
+        let v = fz - j as f64;
+        let h = &self.heights;
+        let gi = crate::world::grid_index;
+        let b = h[gi(i + 1, j)] as f64;
+        let c = h[gi(i, j + 1)] as f64;
+        (if u + v <= 1.0 {
+            (1.0 - u - v) * h[gi(i, j)] as f64 + u * b + v * c
+        } else {
+            (u + v - 1.0) * h[gi(i + 1, j + 1)] as f64 + (1.0 - u) * c + (1.0 - v) * b
+        }) as f32
+    }
+}
+
 /// Procedural prop-blur texture (CPU RGBA): radial blade wedges with
 /// trailing sweep and rim fade, modelled on TS `spinnerMap`.
 fn prop_disc_texture(device: &wgpu::Device, queue: &wgpu::Queue, blades: usize, label: &'static str) -> (wgpu::Texture, wgpu::TextureView) {
@@ -1237,6 +1317,11 @@ pub struct AircraftRenderer {
     disc_nd_pipe: wgpu::RenderPipeline,
     burner_pipe: wgpu::RenderPipeline,
     burner_nd_pipe: wgpu::RenderPipeline,
+    shadow_pipe: wgpu::RenderPipeline,
+    shadow_nd_pipe: wgpu::RenderPipeline,
+    shadow_mesh: GpuMesh,
+    shadow_sampler: Option<ShadowSampler>,
+    shadow_manual: Option<(f32, [f32; 3], f32)>,
     nav_pipe: wgpu::RenderPipeline,
     nav_nd_pipe: wgpu::RenderPipeline,
     crafts: Vec<CraftMeshes>,
@@ -1496,7 +1581,10 @@ impl AircraftRenderer {
         let disc_pipe = mk("prop-disc-pipe", "disc_vs", "disc_fs", &disc_shader, &disc_pipeline_layout, &[uv_layout.clone()], Some(alpha_blend), false, true);
         let disc_nd_pipe = mk("prop-disc-pipe-nd", "disc_vs", "disc_fs", &disc_shader, &disc_pipeline_layout, &[uv_layout.clone()], Some(alpha_blend), false, false);
         let burner_pipe = mk("afterburner", "burner_vs", "burner_fs", &shader, &pipeline_layout, &[uv_layout.clone()], Some(additive_blend), false, true);
+        let shadow_pipe = mk("ground-shadow", "disc_vs", "shadow_fs", &shader, &pipeline_layout, &[uv_layout.clone()], Some(alpha_blend), false, true);
+        let shadow_nd_pipe = mk("ground-shadow-nd", "disc_vs", "shadow_fs", &shader, &pipeline_layout, &[uv_layout.clone()], Some(alpha_blend), false, false);
         let burner_nd_pipe = mk("afterburner-nd", "burner_vs", "burner_fs", &shader, &pipeline_layout, &[uv_layout], Some(additive_blend), false, false);
+        let (shadow_v, shadow_i) = shadow_geometry();
 
         Self {
             queue: queue.clone(),
@@ -1510,6 +1598,11 @@ impl AircraftRenderer {
             disc_nd_pipe,
             burner_pipe,
             burner_nd_pipe,
+            shadow_pipe,
+            shadow_nd_pipe,
+            shadow_mesh: upload_uv_mesh(device, "ground-shadow", &shadow_v, &shadow_i),
+            shadow_sampler: None,
+            shadow_manual: None,
             nav_pipe,
             nav_nd_pipe,
             crafts,
@@ -1517,6 +1610,132 @@ impl AircraftRenderer {
             depth_view: None,
             depth_size: (0, 0),
         }
+    }
+
+    /// [`Self::new`] plus a built shadow sampler from `world` (clones its
+    /// heightfield once, like `TerrainRenderer::new`).
+    pub fn new_with_world(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        world: &crate::world::World,
+    ) -> Self {
+        let mut r = Self::new(device, queue, format);
+        r.set_world(world);
+        r
+    }
+
+    /// Build (or rebuild) the ground-shadow heightfield sampler from a
+    /// world, for renderers created with [`Self::new`]. Call once at
+    /// startup; the shadow stays disabled until this (or
+    /// [`Self::set_ground_shadow`]) has been called.
+    #[allow(dead_code)]
+    pub fn set_world(&mut self, world: &crate::world::World) {
+        self.shadow_sampler = if world.heights.len() == crate::world::N * crate::world::N {
+            Some(ShadowSampler { heights: world.heights.clone() })
+        } else {
+            None
+        };
+    }
+
+    /// Manual ground-shadow override: the caller samples terrain height
+    /// (and slope/water state is inferred from its sign) each frame and
+    /// hands over `height` under the aircraft, the direction *toward*
+    /// the sun, and a 0..=1 strength multiplier. Wins over the
+    /// [`Self::set_world`] sampler while set; call every frame, or
+    /// [`Self::clear_ground_shadow`] to fall back to the sampler.
+    #[allow(dead_code)]
+    pub fn set_ground_shadow(&mut self, height: f32, sun_dir: [f32; 3], strength: f32) {
+        self.shadow_manual = Some((height, sun_dir, strength.clamp(0.0, 1.0)));
+    }
+
+    #[allow(dead_code)]
+    pub fn clear_ground_shadow(&mut self) {
+        self.shadow_manual = None;
+    }
+
+    /// Fake-shadow placement for this frame: (model, alpha, softness),
+    /// or None when disabled / faded out. Mirrors TS `scenery.ts`:
+    /// sun-azimuth offset at 0.45×AGL, flat on max(h,0)+0.3, opacity
+    /// 0.42·(1−smooth(1,115,AGL)), widen 1+AGL·0.004, bank-squeezed span;
+    /// plus a soft slope gate (TS hard gate samples ±3 m, <2 m) and a
+    /// strong fade over water (height ≤ 0).
+    fn ground_shadow(
+        &self,
+        flight: &crate::flight::Flight,
+        craft: usize,
+        cam: &Camera,
+    ) -> Option<(Mat4, f32, f32)> {
+        let gear = FLEET[craft].gear as f32;
+        let (sx, sz, hc_raw, sun, strength, agl, slope_factor) =
+            if let Some((h, sun, strength)) = self.shadow_manual {
+                let agl = (flight.pos.y as f32 - h.max(0.0) - gear).max(0.0);
+                let sl = vlen(sun).max(1e-6);
+                let sun = [sun[0] / sl, sun[1] / sl, sun[2] / sl];
+                let sx = flight.pos.x - sun[0] as f64 * agl as f64 * 0.45;
+                let sz = flight.pos.z - sun[2] as f64 * agl as f64 * 0.45;
+                (sx, sz, h, sun, strength, agl, 1.0f32)
+            } else if let Some(s) = &self.shadow_sampler {
+                let agl = (flight.agl.max(0.0)) as f32;
+                if agl >= 115.0 {
+                    return None;
+                }
+                let sl = vlen(SUN_DIR).max(1e-6);
+                let sun = [SUN_DIR[0] / sl, SUN_DIR[1] / sl, SUN_DIR[2] / sl];
+                let sx = flight.pos.x - sun[0] as f64 * agl as f64 * 0.45;
+                let sz = flight.pos.z - sun[2] as f64 * agl as f64 * 0.45;
+                let hc_raw = s.height(sx, sz);
+                let hc = hc_raw.max(0.0);
+                // TS slope gate samples at +3x, +3z, (−3,−3); softened
+                // here: full below ~0.65 gradient, gone by ~1.05.
+                let h_at = |x: f64, z: f64| s.height(x, z).max(0.0);
+                let grad = ((h_at(sx + 3.0, sz) - hc).abs()
+                    .max((h_at(sx, sz + 3.0) - hc).abs())
+                    .max((h_at(sx - 3.0, sz - 3.0) - hc).abs())
+                    / 3.0) as f32;
+                let slope_factor = 1.0 - smoothstepf(0.65, 1.05, grad);
+                (sx, sz, hc_raw, sun, 1.0f32, agl, slope_factor)
+            } else {
+                return None;
+            };
+        let mut alpha = 0.42 * (1.0 - smoothstepf(1.0, 115.0, agl)) * strength * slope_factor;
+        // Over water the flat decal would sit on the sea plane: keep
+        // only a faint trace, easing in across the shoreline.
+        if hc_raw <= 0.0 {
+            alpha *= 0.12;
+        } else {
+            alpha *= 0.12 + 0.88 * smoothstepf(0.0, 4.0, hc_raw);
+        }
+        if alpha <= 0.003 {
+            return None;
+        }
+        let soft = clamp01(agl / 115.0);
+        let widen = 1.0 + agl * 0.004;
+        let bank_x = (flight.bank.cos() as f32).clamp(0.3, 1.0);
+        let span = FLEET[craft].span as f32;
+        let length = if craft == 2 { 9.6 } else { 8.6 };
+        // Low sun stretches the blob along its length axis as it fades.
+        let elong = 1.0 + soft * 0.35 * (1.0 - sun[1].clamp(0.0, 1.0));
+        let period = crate::world::PERIOD;
+        let mut rel = [
+            sx - cam.pos[0] as f64,
+            (hc_raw.max(0.0) + 0.3) as f64 - cam.pos[1] as f64,
+            sz - cam.pos[2] as f64,
+        ];
+        rel[0] -= period * (rel[0] / period).round();
+        rel[2] -= period * (rel[2] / period).round();
+        let model = mat_mul(
+            &mat_translation([rel[0] as f32, rel[1] as f32, rel[2] as f32]),
+            &mat_mul(
+                &mat_rot_y(-flight.course as f32),
+                &mat_scale([
+                    span * 0.5 * bank_x * widen,
+                    1.0,
+                    length * 0.5 * widen * elong,
+                ]),
+            ),
+        );
+        Some((model, alpha, soft))
     }
 
     /// Create/resize the internal depth target. Call with the colour
@@ -1588,6 +1807,8 @@ impl AircraftRenderer {
             ),
         );
 
+        let shadow = self.ground_shadow(flight, craft, cam);
+
         let sun = [SUN_DIR[0], SUN_DIR[1], SUN_DIR[2], GOLD];
         let write_slot = |slot: u32, model: &Mat4, params: [f32; 4]| {
             let mut data = [0u8; UNIFORM_BYTES];
@@ -1603,6 +1824,9 @@ impl AircraftRenderer {
         write_slot(SLOT_BURNER, &model_burner, [time, burner, engine, 1.0]);
         write_slot(SLOT_NAV, &base, [time, 0.0, engine, 1.0]);
         write_slot(SLOT_BEACON, &base, [time, 0.0, engine, 1.6]);
+        if let Some((model, alpha, soft)) = &shadow {
+            write_slot(SLOT_SHADOW, model, [time, *alpha, *soft, 0.0]);
+        }
 
         let has_depth = self.depth_view.is_some();
         let (body_pipe, nav_pipe, disc_pipe, burner_pipe) = if has_depth {
@@ -1615,6 +1839,7 @@ impl AircraftRenderer {
         let nav_pipe = nav_pipe.clone();
         let disc_pipe = disc_pipe.clone();
         let burner_pipe = burner_pipe.clone();
+        let shadow_pipe = if has_depth { self.shadow_pipe.clone() } else { self.shadow_nd_pipe.clone() };
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("aircraft"),
@@ -1635,6 +1860,12 @@ impl AircraftRenderer {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
+
+        // Ground shadow first (depth-write off): the body then draws
+        // over it in this pass's own depth buffer.
+        if shadow.is_some() {
+            draw_mesh(&mut pass, &shadow_pipe, &self.bind_group, SLOT_SHADOW, &self.shadow_mesh);
+        }
 
         let meshes = &self.crafts[craft];
         draw_mesh(&mut pass, &body_pipe, &self.bind_group, SLOT_BODY, &meshes.body);

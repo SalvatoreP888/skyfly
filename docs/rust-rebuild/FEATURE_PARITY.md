@@ -3,12 +3,14 @@
 Acceptance checklist: every row must be implemented and verified before the Rust build replaces
 `main`. Status: ☐ todo · ◐ in progress · ☑ verified (test ref).
 
-Last updated: 2026-12-28 · branch `rust-browser-rebuild` · HEAD `5bb7630` (M4 full game
-integration). Recent commits: `5bb7630` M4 integration · `096bd16` QA flight scenes ·
-`3824ea6` Rust CI Pages workflow · `fb9cb77` M4a playable integration · `0ca0b88` M2 renderers
-+ shell · `a4af1cf` M1 sim core · `592089a` M0 scaffold. Evidence checked against code on this
-date (`cargo test --lib` = 50 pass on clean HEAD `5bb7630`; parallel working-tree edits landed
-during the update — see Channel Run row); ◐ = shipped but substituted/approximated/untested.
+Last updated: 2026-12-28 · branch `rust-browser-rebuild` · HEAD `f527456` (M5: terrain
+near-patch+clouds+gold, cockpit/visor interiors, WebGL2 fallback, course completion test
+147.97s, 12 QA scenes). Recent commits: `f527456` M5 hardening · `5bb7630` M4 integration ·
+`096bd16` QA flight scenes · `3824ea6` Rust CI Pages workflow · `fb9cb77` M4a playable
+integration · `0ca0b88` M2 renderers + shell · `a4af1cf` M1 sim core · `592089a` M0 scaffold.
+Evidence re-checked against code on this date (`cargo test --lib` = 51 pass on clean HEAD
+`f527456`; tree clean, no uncommitted wave-5 edits at check time); ◐ = shipped but
+substituted/approximated/untested.
 
 ## Craft & flight
 
@@ -19,7 +21,7 @@ during the update — see Channel Run row); ◐ = shipped but substituted/approx
 | Kestrel J2 jet + afterburner | burner smoothstep, cobra PSM | cruise 103.0, cobra pitch ≥75° bounds | ◐ cruise ☑ same test (103.0±0.9); burner/cobra code ported (`flight.rs` burner, cobra drag plateau) but no dedicated cobra golden test |
 | Halcyon H1 suit | 6DOF, allocator, stabilizer/manual, glide band, brake regulation | flagship milestone M3; bands in BENCHMARKS/goldens | ☑ `suit` tests: hover drift ≤0.5 m, cruise 145–152 (ripple <0.5), brake blocks 16–26 m/s², boost Mach 1.05–1.15, climb punch, glide L/D, allocator properties |
 | Modes: free / takeoff / approach / course | reset() spawns | identical spawns incl. course start vel 65 | ☑ `flight::Mode` + reset spawns exercised by rollout/stall/course tests |
-| Channel Run 14 gates + retry +5 s + best times | course.ts | gate crossing swept-segment logic verbatim | ◐ `course.rs` 1:1 port; gates/normals, stamp, first-gate + retry +5 s tested on clean HEAD — full-run completion test (`course_completion_swift`) landed in the working tree in parallel, green re-run pending (suite mid-edit, does not compile at last check) |
+| Channel Run 14 gates + retry +5 s + best times | course.ts | gate crossing swept-segment logic verbatim | ☑ `course::course_completion_swift` passes: full 14-gate Swift run, finish 147.966667 s (stamp 2:27.97), deterministic bitwise rerun; gates/normals, stamp, first-gate + retry +5 s also tested |
 | Stall + recovery, high-alpha protection | flight.ts | hysteresis tables per aero research | ☑ `flight::stall_recovery` (all craft, incl. coefficients sanity test) |
 | Ground effect, ceiling 4900–5400, world wrap ±16384 | suit/flight | wrap-shifted previous state | ◐ wrap ☑ `world::wrap_and_grid`/`loads_and_periodic`; ceiling (4900–5400 fade) + ground-effect code present in `flight.rs`/`suit.rs`, no dedicated test yet |
 
@@ -28,20 +30,21 @@ during the update — see Channel Run row); ◐ = shipped but substituted/approx
 | Feature | TS source | Rust target | Status |
 |---|---|---|---|
 | 32.768 km torus heightfield 2048² @16 m | isles.bin decode (predictor+zigzag, f32 heights) | identical decode; f64 interpolation | ☑ identical decode (`world.rs`); `loads_and_periodic` (N² heights, periodic <1e-9) passes |
-| Terrain tiles LOD0–3 + fine tiles, skirts, hysteresis | terrain.ts | CDLOD evolution (ARCHITECTURE) | ◐ single static 257² mesh @128 m (`terrain_render.rs`); no LOD tiles/skirts/hysteresis and no near patch (grep `patch` finds only a forest-colour variable) |
+| Terrain tiles LOD0–3 + fine tiles, skirts, hysteresis | terrain.ts | CDLOD evolution (ARCHITECTURE) | ☑ far static 257² mesh @128 m + dynamic near patch @16 m (`terrain_render.rs`: 129×129 verts, 2048 m across, snapped to grid, rebuilt on ≥8 m centre move, +0.25 m lift, 8 m edge skirt) — hybrid far-mesh + near-patch, not TS CDLOD tiles |
 | Relief day/dusk maps + grounds RG stamps | day.webp/dusk.webp, grounds.ts | same assets, flipY row order preserved | ☐ not ported — vertex colours instead (deviation accepted for M2) |
 | Sea: skyline reflections, foam, glare; LOW_SEA tier | terrain.ts SEA | LEAN+FFT phases | ◐ procedural WGSL sea shader (`terrain_render.rs` `sea_fs`: waves, sky reflection, sun glare); no FFT, no LOW_SEA tier yet |
-| Sky dome + LITE, sun/cirrus, gold mode | sky.ts | analytic tier-0 first | ◐ analytic gradient + sun disc/glow (`sky_fs`); gold currently a fixed `GOLD=0.7` constant in renderers, not yet driven by prefs; no LITE/cirrus yet |
-| Clouds 91 billboards (40/64/91 by tier) | sky.ts | Tier-0 sprites first | ☐ no cloud code in `src/*.rs` (grep `cloud` = 0 hits) |
+| Sky dome + LITE, sun/cirrus, gold mode | sky.ts | analytic tier-0 first | ☑ analytic gradient + sun disc/glow (`sky_fs`); gold pref wired (`lib.rs` → `terrain_render::set_gold`, 0.7 on / 0.0 off) — LITE/cirrus tiers still absent, scenery tint still uses a fixed `GOLD` constant |
+| Clouds 91 billboards (40/64/91 by tier) | sky.ts | Tier-0 sprites first | ☑ 91 camera-facing billboards (`terrain_render.rs` `CLOUD_COUNT = 91`, `cloud_geometry`/`cloud_puff_texture` procedural puff, toroidally wrapped in-shader, y 700–1100 m) — procedural puff texture, not the TS atlas; tier counts 40/64 not split |
 | Scenery: bridge, lighthouses, villages, boats, turbines, rings | scenery.ts | batch port; obstacles order preserved | ☑ `scenery_render.rs` (bridge/villages/lighthouses/boats/turbines/course rings) registers obstacles into `world` |
 | Woodland billboard trees + wind + thinning | woodland.ts | instancing hybrid phases | ☑ trees ported in `scenery_render.rs` (detail-tier ranges wired) |
 | Airfields ×3 (runway paint, hangars, parked planes) | airfields.ts | canvas painters → baked textures or Rust 2D | ◐ vertex-colour runway slabs + markings + hangars (`scenery_render.rs` airfield section); canvas paint not ported |
-| Fake ground shadow (aircraft) + suit FX ground glow | scenery/suitFx | slope-gated decal logic | ◐ suit ground blob present (`suit_render.rs` `vs_blob`/`fs_blob`); aircraft fake shadow not found (grep `aircraft_render.rs` = 0 hits) |
+| Fake ground shadow (aircraft) + suit FX ground glow | scenery/suitFx | slope-gated decal logic | ☑ aircraft ellipse shadow (`aircraft_render.rs`, `set_world` wired in `lib.rs`, sun-offset + slope/water fade, verified live on approach) + suit ground blob (`suit_render.rs`) |
 | Craft models + liveries (canvas-painted) | aircraft.ts | bake to textures; Phong-core WGSL | ◐ vertex-colour Lambert models (`aircraft_render.rs`: "no liveries yet"); procedural prop-disc texture |
-| Cockpit scene (panel 24 Hz repaint, wing clones) | cockpit.ts | second pass clearDepth + draw | ◐ cockpit camera mode ported (`camera.rs` Cockpit eye/FOV + test); no `cockpit_render.rs`, panel scene or wing clones yet |
+| Cockpit scene (panel 24 Hz repaint, wing clones) | cockpit.ts | second pass clearDepth + draw | ☑ `cockpit_render.rs` panel + suit visor geometry (dials as per-frame meshes per the file header, replacing the TS 24 Hz canvas repaint; attitude disc CPU-clipped; panel rolls with `-bank`, visor with `-0.35·bank`; extra RPM dial with no TS counterpart), drawn via `lib.rs` `render_aircraft`/`render_suit_visor`; QA scenes `view-cockpit-swift`/`view-visor-suit` pass |
 | Suit model/atlas/pose/FX (10 FX systems) | suit*.ts | M3 flagship | ☑ `suit_render.rs`: 19-joint model, pose-table animator, plume/glow/particles/contrails/collar/ring/aura FX — deviation: canvas atlas → vertex colours baked per piece, FX simplified |
 | Quality tiers 0/1/2 (materials, radius, shadows, FX) | main.ts/view.ts | pipeline variants pre-created | ◐ scenery detail ranges + suit detail wired from prefs (`lib.rs` `apply_quality`); terrain/sea tier variants not yet split |
-| Adaptive resolution → detail downgrade | main.ts adapt() | same policy | ☐ no adaptive-resolution policy in `src/*.rs` |
+| Adaptive resolution → detail downgrade | main.ts adapt() | same policy | ☑ `res_scale` policy in `lib.rs` (`stepped_res_scale` fps-stepped, `apply_res_scale` reconfigure, `?res=` param via `res_param`) — landed in the working tree during this doc check (uncommitted at check) |
+| WebGL2 fallback (reduced tier) | — (Rust robustness) | wgpu GL backend, no compute/storage assumptions | ☑ `?backend=webgl\|webgpu\|auto` param (`lib.rs` `backend_param`/`acquire_gpu`, `Backends::GL` fallback after WebGPU); suit joints converted SSBO → uniform (`suit_render.rs` `var<uniform> joints_u`); verified live headless on ANGLE SwiftShader |
 
 ## Interface & systems
 

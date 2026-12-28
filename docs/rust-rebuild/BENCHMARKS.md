@@ -35,13 +35,18 @@ no craft/mode/cockpit/burner/gold segments, final-frame-only stats, zero asserti
   CPU sim+encode ≲2–3 ms, GPU ≲6 ms at 120 Hz budget; wasm gzip size tracked per build in CI.
 - Correctness gates: cargo goldens vs TS bands in FEATURE_PARITY.md before any perf claim.
 
-## Rust rebuild (measured 2026-12-28, branch `rust-browser-rebuild` @ `5bb7630`)
+## Rust rebuild (measured 2026-12-28, branch `rust-browser-rebuild` @ `f527456`)
 
-Build size: `pkg/skyfly_rust_bg.wasm` = **1,978,694 B raw** (gzip-9 = 1,518,858 B), measured
-from the local `pkg/` output. Native tests: **`cargo test --lib` = 50 passed, 0 failed** on
-clean HEAD `5bb7630` (14 `src/*.rs` modules; run with `C:\Users\sal\.unsloth\node` prepended to
-PATH on this box). Note: parallel working-tree edits (`course.rs`/`lib.rs`) landed afterwards
-and left the test build broken (E0063/E0599) at last re-check — re-run before quoting a new count.
+Build size: `pkg/skyfly_rust_bg.wasm` = **4,415,755 B raw** (M5 measurement was 4,404,299 B /
+gzip-9 2,333,410 B), measured from the local `pkg/` output (built 2026-12-28). Native tests:
+**`cargo test --lib` = 57 passed, 0 failed** (51 at `f527456` + wave-5: Kestrel cobra, jet
+ceiling, Kestrel course completion, 3 adaptive-resolution unit tests) — run with
+`C:\Users\sal\.unsloth\node` prepended to PATH on this box. WebGL2: `?backend=webgl` selects
+the wgpu GL backend (`Backends::GL`, suit joints/sockets as uniform buffers instead of SSBO);
+verified live headless on ANGLE SwiftShader (ready + flight). **GPU fps (real hardware):**
+`test/gpu-probe.mjs` (headful system Chrome, no SwiftShader flags) measured **~60 fps locked**
+on AMD RDNA-3 (`navigator.gpu` adapterInfo vendor=amd/architecture=rdna-3) at 1280x720 — vs
+TS baseline 59.87 fps capped on the same class of hardware.
 
 Rust-vs-TS golden bands (all PASS in `cargo test --lib`; bands asserted, exact cruise decimals
 are not printed by the harness):
@@ -58,15 +63,20 @@ are not printed by the harness):
 | Stall recovery (all craft) | `flight::stall_recovery` | stall entered once, recovered climbing | PASS |
 | Determinism 12/60/240 Hz | `fixed_clock_determinism_across_rates` | deep-equal end state | PASS |
 | Course first gate + retry | `course::first_gate_crossing_and_retry` | crossing + 5 s penalty | PASS |
+| Course completion (Swift, 14 gates) | `course::course_completion_swift` | finish < 240 s, gate order 1..14, splits increasing, bitwise-deterministic rerun | PASS (finish 147.966667 s, stamp 2:27.97) |
+| Course completion (Kestrel, burner) | `course::course_completion_kestrel` | finish < 240 s, bitwise rerun | PASS (finish 82.558 s, stamp 1:22.56) |
+| Kestrel cobra | `flight::kestrel_cobra_bounds` | alpha cap 1.62 rad, pitch >= 75 deg, speed decays, recovery < 5 s | PASS (max alpha 92.8 deg, recovery 0.24 s) |
+| Jet ceiling | `flight::jet_ceiling_band` | max alt in [4500, 5600) m | PASS (5028 m) |
 
 Browser verification: Chrome 159.0.8154.113 via `test/visual-rust.mjs`
-(`verification-rust/report.json`): 6 scenes pass (scaffold canary + Swift/Petrel/Kestrel cruise +
-Halcyon cruise/hover) with zero page errors. **Caveat:** the harness forces WebGPU on SwiftShader
+(`verification-rust/report.json`): **14 scenes pass** (scaffold canary + Swift/Petrel/Kestrel cruise +
+Halcyon cruise/hover + cockpit/visor views + crash/course-start/settings/pause + touch portrait
+menu/flight at 390x844) with zero page errors. **Caveat:** the harness forces WebGPU on SwiftShader
 (`--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu`, per
-`docs/rust-rebuild/QA_HARNESS.md`) — a CPU software rasterizer. Its `fpsLast` values (8.2–21.6,
-canary 21.6) are **not representative** of GPU performance. The machine's GPU per the TS baseline
-above is an AMD Radeon 8060S; **Rust GPU fps is unmeasured** (the adapter name/backend is logged
-to the console by `lib.rs` at startup but is not recorded in any repo log yet).
+`docs/rust-rebuild/QA_HARNESS.md`) — a CPU software rasterizer. Its `fpsLast` values (8–28)
+are **not representative** of GPU performance; real-hardware fps is the ~60 fps RDNA-3 headful
+measurement above (`test/gpu-probe.mjs`). The WebGL2 (`?backend=webgl`) path was verified live
+headless on ANGLE SwiftShader separately from this report.
 
 Build commands (verified locally / in `.github/workflows/pages-rust.yml`):
 

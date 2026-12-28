@@ -80,7 +80,7 @@ const PATCH_VERT_COUNT: usize = PATCH_MAIN_VERTS + PATCH_RING_VERTS;
 /// Billboard cloud count (TS tier count is 91; 91 here too).
 const CLOUD_COUNT: usize = 91;
 /// Cloud puff texture edge length (CPU-generated RGBA8).
-const CLOUD_TEX_SIZE: u32 = 128;
+const CLOUD_TEX_SIZE: u32 = 256;
 
 const SHADER: &str = r#"
 struct Uniforms {
@@ -1214,10 +1214,16 @@ fn cloud_geometry() -> (Vec<f32>, Vec<u32>) {
     (verts, indices)
 }
 
-/// CPU-generated soft puff texture: sum of horizontal elliptical
-/// gaussians with an elliptical edge falloff (alpha is 0 at the borders).
-/// RGB carries luminance (bright cores, brighter toward uv.y = 1 which is
-/// the top of the billboard); A carries coverage. Deterministic blobs.
+/// CPU-generated soft puff texture. 21 overlapping elliptical gaussians
+/// (weak flat base, a spine of larger blobs low in the frame, turrets
+/// rising in a dome profile, small edge wisps and crown bumps) are summed
+/// into a density field, then multiplicatively eroded by value noise so
+/// the silhouette fringes irregularly instead of closing into an ellipse.
+/// Alpha peaks at 0.85 in the core with a power-curve falloff and is 0 at
+/// the borders. R=G=B carries luminance (sRGB-encoded linear, matching the
+/// `Rgba8UnormSrgb` sampled by `cloud_fs`, which reads only `tex.r`):
+/// bright sun-facing tops, darker bellies. Deterministic (seeded LCG and
+/// integer-hash noise). Texture v=1 is the billboard top.
 fn cloud_puff_texture() -> (Vec<u8>, u32, u32) {
     let size = CLOUD_TEX_SIZE as usize;
     struct Blob {
@@ -1227,20 +1233,79 @@ fn cloud_puff_texture() -> (Vec<u8>, u32, u32) {
         sy: f32,
         w: f32,
     }
-    let mut rng = Lcg(0xB10B_5EED);
-    let mut blobs: Vec<Blob> = Vec::with_capacity(16);
-    for _ in 0..16 {
-        let sx = rng.range(0.10, 0.24);
-        blobs.push(Blob {
-            cx: rng.range(0.24, 0.76),
-            cy: rng.range(0.36, 0.64),
-            sx,
-            sy: sx * rng.range(0.45, 0.65),
-            w: rng.range(0.5, 1.0),
-        });
+    fn hash2(ix: u32, iy: u32, seed: u32) -> f32 {
+        let mut h = ix.wrapping_mul(0x8DA6_B343)
+            ^ iy.wrapping_mul(0xD816_3841)
+            ^ seed.wrapping_mul(0xCB1A_B31F);
+        h = (h ^ (h >> 13)).wrapping_mul(0x85EB_CA6B);
+        h ^= h >> 16;
+        h as f32 / 4294967296.0
     }
-    // One strong central mass so every cloud reads as a single puff.
-    blobs.push(Blob { cx: 0.5, cy: 0.5, sx: 0.26, sy: 0.15, w: 1.0 });
+    fn vnoise(u: f32, v: f32, freq: f32, seed: u32) -> f32 {
+        let x = u * freq;
+        let y = v * freq;
+        let ix = x.floor() as u32;
+        let iy = y.floor() as u32;
+        let mut fx = x - ix as f32;
+        let mut fy = y - iy as f32;
+        fx = fx * fx * (3.0 - 2.0 * fx);
+        fy = fy * fy * (3.0 - 2.0 * fy);
+        let a = hash2(ix, iy, seed);
+        let b = hash2(ix + 1, iy, seed);
+        let c = hash2(ix, iy + 1, seed);
+        let d = hash2(ix + 1, iy + 1, seed);
+        a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
+    }
+
+    let mut rng = Lcg(777);
+    let mut blobs: Vec<Blob> = Vec::with_capacity(21);
+    // Weak flat base mass: fills the underside without flattening saddles.
+    blobs.push(Blob { cx: 0.50, cy: 0.42, sx: 0.30, sy: 0.12, w: 0.22 });
+    // Spine: denser/larger centre-bottom.
+    for i in 0..7 {
+        let u = 0.22 + 0.56 * i as f32 / 6.0 + rng.range(-0.025, 0.025);
+        let cu = (1.0 - (u - 0.5).abs() * 1.4).max(0.0);
+        let sx = rng.range(0.09, 0.14) * (0.9 + 0.25 * cu);
+        let cy = 0.41 + rng.range(-0.06, 0.06);
+        let sy = sx * rng.range(0.8, 1.15);
+        let w = rng.range(0.5, 0.9);
+        blobs.push(Blob { cx: u, cy, sx, sy, w });
+    }
+    // Turrets: smaller lobes rising off the spine, taller near the centre.
+    for i in 0..7 {
+        let u = 0.26 + 0.48 * i as f32 / 6.0 + rng.range(-0.02, 0.02);
+        let peak = (1.0 - (u - 0.5).abs() * 1.7).max(0.15);
+        let sx = rng.range(0.06, 0.10);
+        let cy = 0.52 + rng.range(0.02, 0.20) * peak;
+        let sy = sx * rng.range(0.95, 1.30);
+        let w = rng.range(0.42, 0.72);
+        blobs.push(Blob { cx: u, cy, sx, sy, w });
+    }
+    // Edge wisps: faint lobes extending the silhouette at both ends.
+    for side in 0..2 {
+        for _ in 0..2 {
+            let u = if side == 0 { rng.range(0.10, 0.20) } else { rng.range(0.80, 0.90) };
+            let sx = rng.range(0.07, 0.12);
+            let cy = rng.range(0.36, 0.54);
+            let sy = sx * rng.range(0.6, 0.9);
+            let w = rng.range(0.18, 0.35);
+            blobs.push(Blob { cx: u, cy, sx, sy, w });
+        }
+    }
+    // Crown bumps.
+    for _ in 0..2 {
+        let sx = rng.range(0.06, 0.09);
+        let cx = rng.range(0.38, 0.62);
+        let cy = rng.range(0.60, 0.71);
+        let sy = sx * rng.range(0.9, 1.2);
+        let w = rng.range(0.30, 0.48);
+        blobs.push(Blob { cx, cy, sx, sy, w });
+    }
+
+    // Sun direction in texture space (u right, v up): from the top-right
+    // and toward the viewer, so sun-facing slopes of each lobe light up.
+    let sl = (0.50f32 * 0.50 + 0.62 * 0.62 + 0.60 * 0.60).sqrt();
+    let sun = [0.50 / sl, 0.62 / sl, 0.60 / sl];
 
     let mut out = vec![0u8; size * size * 4];
     for py in 0..size {
@@ -1248,27 +1313,59 @@ fn cloud_puff_texture() -> (Vec<u8>, u32, u32) {
         for px in 0..size {
             let u = (px as f32 + 0.5) / size as f32;
             let mut sum = 0.0f32;
+            let mut gu = 0.0f32;
+            let mut gv = 0.0f32;
+            let mut lit_num = 0.0f32;
             for b in &blobs {
                 let du = (u - b.cx) / b.sx;
                 let dv = (v - b.cy) / b.sy;
-                sum += b.w * (-(du * du + dv * dv)).exp();
+                let d2 = du * du + dv * dv;
+                if d2 > 12.0 {
+                    continue;
+                }
+                let t = b.w * (-d2).exp();
+                sum += t;
+                gu += t * (-2.0 * du / b.sx);
+                gv += t * (-2.0 * dv / b.sy);
+                // Per-lobe ellipsoid normal (centre faces viewer).
+                let (nnx, nny, nnz) = (du * 0.85, dv * 0.85, 1.0);
+                let nl2 = (nnx * nnx + nny * nny + nnz * nnz).sqrt();
+                lit_num += t * ((nnx / nl2) * sun[0] + (nny / nl2) * sun[1] + (nnz / nl2) * sun[2]).max(0.0);
             }
-            // Elliptical edge falloff: guarantees a clean transparent border.
-            let eu = (u - 0.5) / 0.48;
-            let ev = (v - 0.5) / 0.38;
-            let edge_d = (eu * eu + ev * ev).sqrt();
-            let edge_t = ((edge_d - 0.72) / 0.28).clamp(0.0, 1.0);
-            let edge_fade = 1.0 - edge_t * edge_t * (3.0 - 2.0 * edge_t);
-            let lum = (sum * 0.72).clamp(0.0, 1.0);
-            // Brighter toward the top of the billboard (uv.y -> 1).
-            let shade = (lum * (0.78 + 0.38 * v)).clamp(0.0, 1.0);
-            let alpha = (lum * 1.15).clamp(0.0, 1.0) * edge_fade;
+            // Multiplicative noise erosion (zero where there is no puff).
+            let n = 0.60 * vnoise(u, v, 9.0, 11) + 0.40 * vnoise(u, v, 19.0, 27);
+            let eff = sum * (0.68 + 0.64 * n);
+            // Transparent border only (no elliptical silhouette imposed).
+            let bd = u.min(1.0 - u).min(v).min(1.0 - v);
+            let bt = (bd / 0.07).clamp(0.0, 1.0);
+            let border = bt * bt * (3.0 - 2.0 * bt);
+            let core = 1.0 - (-eff * 2.6).exp();
+            let alpha = 0.85 * core.powf(1.05) * border;
+            // Luminance: density + top gradient + sun slope, fine mottling.
+            let dens = 1.0 - (-eff * 0.9).exp();
+            let (nx, ny, nz) = (-gu * 0.42, -gv * 0.42, 1.0);
+            let nl = (nx * nx + ny * ny + nz * nz).sqrt();
+            let lit_g = ((nx / nl) * sun[0] + (ny / nl) * sun[1] + (nz / nl) * sun[2]).clamp(0.0, 1.0);
+            let lit_a = if sum > 1e-6 { lit_num / sum } else { 0.6 };
+            let lit = 0.5 * lit_g + 0.5 * lit_a;
+            let top_t = ((v - 0.32) / 0.38).clamp(0.0, 1.0);
+            let nf = 0.65 * vnoise(u, v, 23.0, 53) + 0.35 * vnoise(u, v, 11.0, 71);
+            let lum = ((0.34 + 0.62 * dens)
+                * (0.66 + 0.44 * top_t)
+                * (0.62 + 0.62 * lit)
+                * (0.90 + 0.20 * nf))
+            .clamp(0.0, 1.0);
+            let enc = if lum <= 0.0031308 {
+                12.92 * lum
+            } else {
+                1.055 * lum.powf(1.0 / 2.4) - 0.055
+            };
             let at = (py * size + px) * 4;
-            let g = (shade * 255.0).round() as u8;
+            let g = (enc * 255.0).round().clamp(0.0, 255.0) as u8;
             out[at] = g;
             out[at + 1] = g;
             out[at + 2] = g;
-            out[at + 3] = (alpha * 255.0).round() as u8;
+            out[at + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
     (out, CLOUD_TEX_SIZE, CLOUD_TEX_SIZE)

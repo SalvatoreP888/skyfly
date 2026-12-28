@@ -1091,4 +1091,202 @@ mod tests {
         assert!((rho_at(0.0) - 1.225).abs() < 1e-12);
         assert!(rho_at(4500.0) < rho_at(0.0) * 0.66);
     }
+
+    #[test]
+    fn kestrel_cobra_bounds() {
+        // Kestrel J2 (craft 2, vectored jet): accelerate level at full throttle
+        // (afterburner lights), then hold the cobra (stunt + full nose-up pitch).
+        // TS flight.spec.ts goldens: peak pitch >= 75deg, peak alpha well past
+        // stall, speed bleeds below 0.8 * cruise while held, clean recovery.
+        let world = World::load_default();
+        let mut f = Flight::new(&world);
+        f.reset(Mode::Free, 2, 0);
+        assert_eq!(FLEET[2].vector, 1.0, "craft 2 must be the vectored jet");
+
+        // Phase A: 10 s level full-throttle acceleration so the afterburner is
+        // lit and the jet is well above the cobra entry speed ratio (>1.2 * stall).
+        let mut accel = Command::neutral();
+        accel.throttle = Some(1.0);
+        while f.time < 10.0 && f.crash.is_empty() {
+            step_checked(&mut f, &accel);
+        }
+        assert!(f.crash.is_empty(), "acceleration crash {}", f.crash);
+        assert!(
+            f.burner > 0.5,
+            "burner not lit after 10s full throttle: burner={} engine={} speed={}",
+            f.burner,
+            f.engine,
+            f.speed
+        );
+        let pre_cobra_speed = f.speed;
+
+        // Phase B: hold stunt + full pitch until 3 s of cobra (high-alpha)
+        // time has accumulated, capped at 10 s of hoist sim time.
+        let mut hoist = Command::neutral();
+        hoist.throttle = Some(1.0);
+        hoist.pitch = 1.0;
+        hoist.stunt = true;
+        let hoist_start = f.time;
+        let mut engaged = false;
+        let mut entry_speed = 0.0f64;
+        let mut entry_time = 0.0f64;
+        let mut cobra_duration = 0.0f64;
+        let mut was_high = false;
+        let mut max_alpha = f.alpha;
+        let mut max_pitch_deg = f.pitch().to_degrees();
+        let mut min_speed_while_cobra = f64::INFINITY;
+        let mut min_speed_phase = f.speed;
+        while cobra_duration < 3.0 && f.time < hoist_start + 10.0 && f.crash.is_empty() {
+            step_checked(&mut f, &hoist);
+            max_alpha = max_alpha.max(f.alpha);
+            max_pitch_deg = max_pitch_deg.max(f.pitch().to_degrees());
+            min_speed_phase = min_speed_phase.min(f.speed);
+            if f.high_alpha {
+                if !was_high && !engaged {
+                    engaged = true;
+                    entry_speed = f.speed;
+                    entry_time = f.time;
+                }
+                cobra_duration += DT;
+                min_speed_while_cobra = min_speed_while_cobra.min(f.speed);
+            }
+            was_high = f.high_alpha;
+        }
+        assert!(f.crash.is_empty(), "cobra crash {}", f.crash);
+        eprintln!(
+            "kestrel_cobra_bounds: pre_cobra_speed={:.1} entry_speed={:.1} entry_t={:.3} \
+             cobra_duration={:.3} max_alpha={:.4}rad ({:.1}deg) max_pitch={:.1}deg \
+             min_speed_while_cobra={:.1} min_speed_phase={:.1} end_speed={:.1} end_alt={:.1} \
+             high_alpha_end={} stall={}",
+            pre_cobra_speed,
+            entry_speed,
+            entry_time,
+            cobra_duration,
+            max_alpha,
+            max_alpha.to_degrees(),
+            max_pitch_deg,
+            min_speed_while_cobra,
+            min_speed_phase,
+            f.speed,
+            f.pos.y,
+            f.high_alpha,
+            f.stall
+        );
+        assert!(
+            engaged,
+            "cobra never engaged: pre_speed={pre_cobra_speed} burner={} pitch_input={} stall={} speed={}",
+            f.burner,
+            f.pitch_input,
+            f.stall,
+            f.speed
+        );
+        assert!(
+            cobra_duration >= 3.0,
+            "cobra held only {cobra_duration}s before release window ended"
+        );
+        assert!(
+            max_alpha >= 75.0 * DEG,
+            "max alpha {max_alpha} rad ({:.1}deg) < 75deg",
+            max_alpha.to_degrees()
+        );
+        assert!(
+            max_pitch_deg >= 75.0,
+            "max pitch {max_pitch_deg}deg < 75deg (TS golden)"
+        );
+        assert!(
+            min_speed_while_cobra < entry_speed,
+            "no speed decay in cobra: entry {entry_speed} min {min_speed_while_cobra}"
+        );
+        assert!(
+            min_speed_while_cobra < FLEET[2].cruise * 0.8,
+            "cobra did not bleed speed below 0.8*cruise: min {} entry {} cruise {}",
+            min_speed_while_cobra,
+            entry_speed,
+            FLEET[2].cruise
+        );
+
+        // Phase C: release stunt + pitch (keep full throttle); within 5 s the
+        // jet must be back to alpha < 0.3 rad at speed > 40 m/s, no crash.
+        let mut release = Command::neutral();
+        release.throttle = Some(1.0);
+        let release_start = f.time;
+        let mut recovered_at: Option<f64> = None;
+        while f.time < release_start + 5.0 && f.crash.is_empty() {
+            step_checked(&mut f, &release);
+            if recovered_at.is_none() && f.alpha < 0.3 && f.speed > 40.0 {
+                recovered_at = Some(f.time - release_start);
+            }
+        }
+        eprintln!(
+            "kestrel_cobra_bounds recovery: recovered_at={:?} alpha={:.4} speed={:.1} \
+             high_alpha={} stall={} alt={:.1} crash={:?}",
+            recovered_at.map(|t| format!("{t:.3}s")),
+            f.alpha,
+            f.speed,
+            f.high_alpha,
+            f.stall,
+            f.pos.y,
+            f.crash
+        );
+        assert!(f.crash.is_empty(), "recovery crash {}", f.crash);
+        assert!(
+            recovered_at.is_some(),
+            "no recovery within 5s: alpha={} speed={} high_alpha={} stall={}",
+            f.alpha,
+            f.speed,
+            f.high_alpha,
+            f.stall
+        );
+        assert!(
+            f.alpha < 0.3 && f.speed > 40.0,
+            "end of recovery window: alpha={} speed={}",
+            f.alpha,
+            f.speed
+        );
+    }
+
+    #[test]
+    fn jet_ceiling_band() {
+        // Kestrel J2 sustained climb at full throttle, pitch 0.35: the pitch
+        // input mixes the path angle toward +0.52 rad, so the jet holds a
+        // steady climb until the 4900-5400 m ceiling band caps the path.
+        // TS bounds: ceiling ~4900-5400; assert max altitude in [4500, 5600).
+        let world = World::load_default();
+        let mut f = Flight::new(&world);
+        f.reset(Mode::Free, 2, 0);
+        let mut cmd = Command::neutral();
+        cmd.throttle = Some(1.0);
+        cmd.pitch = 0.35;
+        let mut max_alt = f.pos.y;
+        let mut alt60: Option<f64> = None;
+        let mut alt120: Option<f64> = None;
+        while f.time < 180.0 && f.crash.is_empty() {
+            step_checked(&mut f, &cmd);
+            max_alt = max_alt.max(f.pos.y);
+            if alt60.is_none() && f.time >= 60.0 {
+                alt60 = Some(f.pos.y);
+            }
+            if alt120.is_none() && f.time >= 120.0 {
+                alt120 = Some(f.pos.y);
+            }
+        }
+        assert!(f.crash.is_empty(), "ceiling climb crash {}", f.crash);
+        eprintln!(
+            "jet_ceiling_band: pitch=0.35 alt60={:?} alt120={:?} alt180={:.1} max_alt={:.1} \
+             speed={:.1} gamma={:.3} burner={:.3} stall={}",
+            alt60.map(|a| format!("{a:.1}")),
+            alt120.map(|a| format!("{a:.1}")),
+            f.pos.y,
+            max_alt,
+            f.speed,
+            f.gamma,
+            f.burner,
+            f.stall
+        );
+        assert!(
+            max_alt >= 4500.0 && max_alt < 5600.0,
+            "max altitude {max_alt} outside [4500, 5600): alt60={alt60:?} alt120={alt120:?} alt180={}",
+            f.pos.y
+        );
+    }
 }

@@ -98,6 +98,12 @@ struct State {
     last_ms: f64,
     frames: u64,
     last_log_ms: f64,
+    // Adaptive resolution: backing-store scale relative to client*dpr
+    // (1.0 = full). `res_locked` is the `?res=` QA override (no adaptation).
+    // The 1s fps-log window (`frames`/`last_log_ms` in `frame()`) doubles as
+    // the adaptation window, so there are no separate res_* counters.
+    res_scale: f32,
+    res_locked: bool,
     ready_sent: bool,
     hud_sent_mode: bool,
 }
@@ -117,6 +123,47 @@ impl State {
         self.terrain.resize(&self.device, w, h);
         self.scenery.resize(&self.device, w, h);
         self.aircraft.resize(&self.device, w, h);
+    }
+
+    /// Recompute the backing size from the live CSS client size at the
+    /// current `res_scale`, then reconfigure surface + renderers. This is
+    /// the single path used both by OS-window resize and by adaptation, so
+    /// the two never fight: a window resize always re-applies `res_scale`.
+    fn apply_res_scale(&mut self) {
+        let window = web_sys::window().unwrap();
+        let doc = match window.document() {
+            Some(d) => d,
+            None => return,
+        };
+        let canvas = match doc.get_element_by_id("world") {
+            Some(el) => match el.dyn_into::<web_sys::HtmlCanvasElement>() {
+                Ok(c) => c,
+                Err(_) => return,
+            },
+            None => return,
+        };
+        let (w, h) = canvas_size(&canvas, self.res_scale);
+        self.resize(w, h);
+    }
+
+    /// One adaptation step for a completed 1s fps window. Policy (simplified
+    /// from TS `adapt()` in main.ts, which smooths frame time over ~2.35s,
+    /// downgrades x0.88/x0.75 below ~44fps and upgrades +0.11 above ~58fps,
+    /// Auto quality only): here, per 1s window, fps<45 -> -0.10 (floor
+    /// 0.55), fps>57 -> +0.05 (cautious upgrade, cap 1.0). Adaptation is off
+    /// when `?res=` locked the scale, and off at High quality
+    /// (`prefs.quality == 2`); note TS gates adapt() to Auto (0) only, so
+    /// Economy also adapts here — a deliberate deviation per task spec.
+    fn adapt_resolution(&mut self, fps_now: f64) {
+        let new = stepped_res_scale(self.res_scale, fps_now, self.prefs.quality, self.res_locked);
+        if (new - self.res_scale).abs() < f32::EPSILON {
+            return;
+        }
+        self.res_scale = new;
+        web_sys::console::log_1(
+            &format!("skyfly-rust res_scale={new:.2} (fps={fps_now:.1})").into(),
+        );
+        self.apply_res_scale();
     }
 
     fn reset_active(&mut self) {
@@ -403,6 +450,8 @@ impl State {
             web_sys::console::log_1(&format!("skyfly-rust fps={fps_now:.1}").into());
             self.frames = 0;
             self.last_log_ms = time_ms;
+            // Adapt on the same completed 1s window as the fps log.
+            self.adapt_resolution(fps_now);
         }
         let dt = ((time_ms - self.last_ms) / 1000.0).clamp(0.0, 0.1);
         self.last_ms = time_ms;
@@ -807,15 +856,65 @@ fn request_next_frame() {
     }
 }
 
-fn canvas_size(canvas: &web_sys::HtmlCanvasElement) -> (u32, u32) {
+/// Backing size for a CSS client size at `dpr` and resolution `scale`:
+/// `client * dpr * scale`, rounded, floored at 320x180, with the historical
+/// 1280x720 fallback when the client size is still 0. Pure (testable native).
+fn backing_size_for(client_w: f64, client_h: f64, dpr: f64, scale: f32) -> (u32, u32) {
+    let scale = (scale as f64).clamp(0.4, 1.0);
+    let base_w = client_w * dpr;
+    let base_h = client_h * dpr;
+    let w = if base_w <= 0.0 { 1280.0 } else { base_w * scale };
+    let h = if base_h <= 0.0 { 720.0 } else { base_h * scale };
+    (
+        (w.round() as u32).max(320),
+        (h.round() as u32).max(180),
+    )
+}
+
+/// Backing size of `canvas` at `scale`; also writes it back to the canvas.
+/// Used by both the initial surface setup and `State::apply_res_scale`.
+fn backing_size(canvas: &web_sys::HtmlCanvasElement, scale: f32) -> (u32, u32) {
     let dpr = web_sys::window().unwrap().device_pixel_ratio();
-    let w = (canvas.client_width() as f64 * dpr) as u32;
-    let h = (canvas.client_height() as f64 * dpr) as u32;
-    let w = if w == 0 { 1280 } else { w };
-    let h = if h == 0 { 720 } else { h };
+    let (w, h) = backing_size_for(
+        canvas.client_width() as f64,
+        canvas.client_height() as f64,
+        dpr,
+        scale,
+    );
     canvas.set_width(w);
     canvas.set_height(h);
     (w, h)
+}
+
+fn canvas_size(canvas: &web_sys::HtmlCanvasElement, scale: f32) -> (u32, u32) {
+    backing_size(canvas, scale)
+}
+
+/// Pure adaptation step: see `State::adapt_resolution` for the policy.
+/// Locked (`?res=`) or High quality (2) never changes the scale.
+fn stepped_res_scale(current: f32, fps: f64, quality: u8, locked: bool) -> f32 {
+    if locked || quality == 2 {
+        return current;
+    }
+    let round2 = |v: f32| (v * 100.0).round() / 100.0;
+    if fps < 45.0 && current > 0.55 {
+        round2((current - 0.10).max(0.55))
+    } else if fps > 57.0 && current < 1.0 {
+        round2((current + 0.05).min(1.0))
+    } else {
+        current
+    }
+}
+
+/// Parse `?res=<0.4..=1.0>` (clamped) from a query string; `None` when absent
+/// or unparseable. Pure so it is testable on native.
+fn parse_res_search(search: &str) -> Option<f32> {
+    for pair in search.trim_start_matches('?').split('&') {
+        if let Some(v) = pair.strip_prefix("res=") {
+            return v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(0.4, 1.0));
+        }
+    }
+    None
 }
 
 fn js_get(obj: &JsValue, key: &str) -> JsValue {
@@ -1094,6 +1193,19 @@ fn backend_param() -> String {
     "auto".to_string()
 }
 
+/// Parse the `?res=` QA override once from `location.search`.
+/// Returns `(scale, locked)`: `(1.0, false)` when absent/invalid.
+#[cfg(target_arch = "wasm32")]
+fn res_param() -> (f32, bool) {
+    let window = web_sys::window().unwrap();
+    let loc = js_get(window.as_ref(), "location");
+    let search = js_get(&loc, "search").as_string().unwrap_or_default();
+    match parse_res_search(&search) {
+        Some(s) => (s, true),
+        None => (1.0, false),
+    }
+}
+
 /// Try one backend: fresh instance + surface (both are tied to the instance),
 /// adapter compatible with that surface, device, and a surface config.
 #[cfg(target_arch = "wasm32")]
@@ -1101,6 +1213,7 @@ async fn try_backend(
     canvas: &web_sys::HtmlCanvasElement,
     desc: &wgpu::InstanceDescriptor,
     label: &str,
+    res_scale: f32,
 ) -> Result<
     (
         wgpu::Surface<'static>,
@@ -1151,7 +1264,7 @@ async fn try_backend(
         .copied()
         .find(|f| f.is_srgb())
         .unwrap_or(caps.formats[0]);
-    let (w, h) = canvas_size(canvas);
+    let (w, h) = canvas_size(canvas, res_scale);
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
@@ -1175,6 +1288,7 @@ async fn try_backend(
 #[cfg(target_arch = "wasm32")]
 async fn acquire_gpu(
     canvas: &web_sys::HtmlCanvasElement,
+    res_scale: f32,
 ) -> Result<
     (
         wgpu::Surface<'static>,
@@ -1200,7 +1314,7 @@ async fn acquire_gpu(
     };
     let mut last_err = String::new();
     for (label, desc) in &candidates {
-        match try_backend(canvas, desc, label).await {
+        match try_backend(canvas, desc, label, res_scale).await {
             Ok(gpu) => {
                 web_sys::console::log_1(&format!("gpu backend ready: {label}").into());
                 return Ok(gpu);
@@ -1226,7 +1340,9 @@ async fn run() -> Result<(), String> {
         .dyn_into::<web_sys::HtmlCanvasElement>()
         .map_err(|_| "canvas cast failed")?;
 
-    let (surface, device, queue, config, format) = acquire_gpu(&canvas).await?;
+    // `?res=` QA override, parsed once; initial surface honours it too.
+    let (res_scale, res_locked) = res_param();
+    let (surface, device, queue, config, format) = acquire_gpu(&canvas, res_scale).await?;
 
     let mut world = crate::world::World::load_default();
     let mut scenery =
@@ -1236,7 +1352,8 @@ async fn run() -> Result<(), String> {
         crate::terrain_render::TerrainRenderer::new(&device, &queue, format, world_ref);
     terrain.resize(&device, config.width, config.height);
     scenery.resize(&device, config.width, config.height);
-    let aircraft = crate::aircraft_render::AircraftRenderer::new(&device, &queue, format);
+    let mut aircraft = crate::aircraft_render::AircraftRenderer::new(&device, &queue, format);
+    aircraft.set_world(world_ref);
     let suit_r = crate::suit_render::SuitRenderer::new(&device, &queue, format, world_ref);
     let cockpit_r = crate::cockpit_render::CockpitRenderer::new(&device, &queue, format);
     let mut flight = crate::flight::Flight::new(world_ref);
@@ -1281,6 +1398,8 @@ async fn run() -> Result<(), String> {
             last_ms: 0.0,
             frames: 0,
             last_log_ms: 0.0,
+            res_scale,
+            res_locked,
             ready_sent: false,
             hud_sent_mode: false,
         });
@@ -1295,18 +1414,15 @@ async fn run() -> Result<(), String> {
         }
     });
 
+    // OS resize: recompute backing size at the *current* res_scale (via
+    // apply_res_scale -> canvas_size(canvas, res_scale)) so adaptation and
+    // window resizing never fight over the full-resolution size.
     let on_resize = Closure::wrap(Box::new(move || {
-        let doc = web_sys::window().unwrap().document().unwrap();
-        if let Some(el) = doc.get_element_by_id("world") {
-            if let Ok(c) = el.dyn_into::<web_sys::HtmlCanvasElement>() {
-                let (w, h) = canvas_size(&c);
-                STATE.with(|s| {
-                    if let Some(st) = s.borrow_mut().as_mut() {
-                        st.resize(w, h);
-                    }
-                });
+        STATE.with(|s| {
+            if let Some(st) = s.borrow_mut().as_mut() {
+                st.apply_res_scale();
             }
-        }
+        });
     }) as Box<dyn FnMut()>);
     window
         .add_event_listener_with_callback("resize", on_resize.as_ref().unchecked_ref())
@@ -1327,4 +1443,48 @@ async fn run() -> Result<(), String> {
     std::mem::forget(cb_rc);
     web_sys::console::log_1(&"skyfly-rust running".into());
     Ok(())
+}
+
+#[cfg(test)]
+mod res_tests {
+    use super::*;
+
+    #[test]
+    fn backing_size_scales_and_floors() {
+        assert_eq!(backing_size_for(1280.0, 720.0, 1.0, 1.0), (1280, 720));
+        assert_eq!(backing_size_for(1280.0, 720.0, 1.0, 0.6), (768, 432));
+        assert_eq!(backing_size_for(1280.0, 720.0, 2.0, 0.5), (1280, 720));
+        assert_eq!(backing_size_for(0.0, 0.0, 1.0, 1.0), (1280, 720));
+        assert_eq!(backing_size_for(320.0, 180.0, 1.0, 0.4), (320, 180));
+    }
+
+    #[test]
+    fn stepped_scale_policy() {
+        // Slow: -0.10 down to the 0.55 floor.
+        assert_eq!(stepped_res_scale(1.0, 44.0, 0, false), 0.9);
+        assert_eq!(stepped_res_scale(0.6, 20.0, 0, false), 0.55);
+        assert_eq!(stepped_res_scale(0.55, 20.0, 0, false), 0.55);
+        // Fast: +0.05 up, capped at 1.0.
+        assert_eq!(stepped_res_scale(0.7, 58.0, 0, false), 0.75);
+        assert_eq!(stepped_res_scale(0.98, 58.0, 0, false), 1.0);
+        assert_eq!(stepped_res_scale(1.0, 58.0, 0, false), 1.0);
+        // Middle band: unchanged.
+        assert_eq!(stepped_res_scale(0.8, 50.0, 0, false), 0.8);
+        // Locked and High quality never adapt.
+        assert_eq!(stepped_res_scale(0.6, 10.0, 0, true), 0.6);
+        assert_eq!(stepped_res_scale(1.0, 10.0, 2, false), 1.0);
+        assert_eq!(stepped_res_scale(0.6, 60.0, 2, false), 0.6);
+        // Economy (1) does adapt under this spec's gate.
+        assert_eq!(stepped_res_scale(1.0, 44.0, 1, false), 0.9);
+    }
+
+    #[test]
+    fn parse_res_search_clamps() {
+        assert_eq!(parse_res_search("?qa&manual&res=0.6"), Some(0.6));
+        assert_eq!(parse_res_search("?res=2"), Some(1.0));
+        assert_eq!(parse_res_search("?res=0.1"), Some(0.4));
+        assert_eq!(parse_res_search("?qa&manual"), None);
+        assert_eq!(parse_res_search("?res=abc"), None);
+        assert_eq!(parse_res_search(""), None);
+    }
 }

@@ -250,6 +250,47 @@
         { "type": "assert", "path": "paused", "equals": false }
       ],
       "screenshot": "pause-dialog.png"
+    },
+    {
+      "id": "touch-fly-suit",
+      "enabled": true,
+      "description": "Touch portrait free flight (390x844, touch+mobile browser context): tap #fly, wait for the fly event to drain, setInput power=0, deterministic 3 s advance at 120 Hz, assert state=flying and no crash, screenshot (glue touch controls #touch stick/slider should auto-show on the coarse-pointer emulation).",
+      "url": "/?qa&manual",
+      "viewport": { "width": 390, "height": 844 },
+      "touch": true,
+      "mobile": true,
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "waitReady" },
+        { "type": "click", "selector": "#fly", "tap": true },
+        { "type": "wait", "ms": 1000 },
+        { "type": "setInput", "state": { "power": 0 } },
+        { "type": "advance", "seconds": 3 },
+        { "type": "assert", "path": "state", "equals": "flying" },
+        { "type": "assert", "path": "crash", "equals": "" },
+        { "type": "screenshot", "name": "touch-fly-suit.png" }
+      ],
+      "screenshot": "touch-fly-suit.png"
+    },
+    {
+      "id": "touch-menu-portrait",
+      "enabled": true,
+      "description": "Touch portrait menu layout (390x844, touch+mobile browser context, no fly): waitReady, screenshot of the home menu at phone width, assert state=home.",
+      "url": "/?qa&manual",
+      "viewport": { "width": 390, "height": 844 },
+      "touch": true,
+      "mobile": true,
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "waitReady" },
+        { "type": "screenshot", "name": "touch-menu-portrait.png" },
+        { "type": "assert", "path": "state", "equals": "home" }
+      ],
+      "screenshot": "touch-menu-portrait.png"
     }
   ]
 }

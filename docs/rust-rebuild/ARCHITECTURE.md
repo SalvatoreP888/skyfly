@@ -83,11 +83,11 @@ tests/                cargo tests (goldens/replay/property), Playwright visual s
 6. **M5 Hardening**: WebGL2 fallback tier, visual regression baselines, perf budgets, Pages deploy
    of the Rust build on this branch's preview (main stays TS until parity is proven).
 
-## Milestone status (2026-12-28, branch `rust-browser-rebuild` @ `5bb7630`)
+## Milestone status (2026-12-28, branch `rust-browser-rebuild` @ `f527456`)
 
-- **M0 Scaffold ☑** — wgpu/wasm-pack pipeline live (commits `592089a`…`5bb7630`).
+- **M0 Scaffold ☑** — wgpu/wasm-pack pipeline live (commits `592089a`…`f527456`).
 - **M1 Sim core ☑** — `math`/`world`/`flight`/`course`/`suit` in Rust with golden tests
-  (`cargo test --lib`: 50 pass).
+  (`cargo test --lib`: 51 pass, incl. `course_completion_swift` finish 147.97 s).
 - **M2 Renderers + shell ☑** — `terrain_render` (sky/sea/static terrain), `scenery_render`,
   `aircraft_render`, `suit_render`, `web/glue.js` input, visual-QA harness
   (`test/scenes.json`: 12 scenes enabled).
@@ -96,12 +96,27 @@ tests/                cargo tests (goldens/replay/property), Playwright visual s
 - **M4 Integration ☑** — HUD (`hud.rs`), audio synth (`audio.rs`), camera (`camera.rs`),
   prefs (`prefs.rs`, exact `sunward.aster.v1` schema), course gates, crash/pause/finish/
   settings/map dialogs, QA `read()/advance()` bridge — verified live in browser scenes.
-- **M5 Hardening ◐ (in progress)** — remains:
-  - Terrain LOD near patch ☐ — single static 257² @128 m mesh today; no tiles/patch mesh.
-  - Clouds ☐ — no cloud code in `src/*.rs` yet.
-  - Cockpit interiors ◐ — cockpit camera mode ported (`camera.rs`); panel scene/wing clones not yet.
-  - WebGL2 fallback ☐ — single wgpu adapter path (`force_fallback_adapter: false`); no reduced GL tier.
-  - Gold toggle wiring ◐ — prefs toggle + settings label exist (`prefs.rs`/`lib.rs`), but terrain/
-    scenery renderers still use a fixed `GOLD = 0.7` constant instead of the pref.
+- **M5 Hardening ◐ (mostly landed at `f527456`)**:
+  - Terrain LOD near patch ☑ — far static 257² @128 m mesh + dynamic 129×129 @16 m near patch
+    (2048 m across, rebuilt on ≥8 m centre move, +0.25 m lift, 8 m skirt) in `terrain_render.rs`;
+    hybrid, not TS CDLOD tiles.
+  - Clouds ☑ — 91 billboards (`CLOUD_COUNT = 91`) with procedural puff texture in `terrain_render.rs`.
+  - Cockpit interiors ☑ — `cockpit_render.rs` panel + suit visor geometry wired in `lib.rs`
+    (`render_aircraft`/`render_suit_visor`); TS differences noted in the file header.
+  - WebGL2 fallback ☑ — `?backend=webgl|webgpu|auto` (`Backends::GL` after WebGPU in `lib.rs`),
+    suit joints SSBO → uniform (`var<uniform> joints_u`); verified live headless on ANGLE SwiftShader.
+  - Gold toggle wiring ☑ — pref → `terrain_render::set_gold` (0.7/0.0) from `lib.rs`; scenery tint
+    still uses a fixed `GOLD` constant.
+  - Adaptive resolution ☑ — `res_scale` policy landed in the working tree during this check
+    (`stepped_res_scale`/`apply_res_scale`/`res_param` in `lib.rs`, uncommitted at check).
+  - Aircraft fake ground shadow ◐ — renderer landed in the working tree (`shadow_fs`/
+    `set_ground_shadow` in `aircraft_render.rs`, uncommitted) but not yet driven per-frame from `lib.rs`.
   - Pages deploy ◐ — `.github/workflows/pages-rust.yml` builds an artifact on push; publishing is
     manual `workflow_dispatch` only (`main` stays TS).
+- **M6 remaining** (verified absent from code at check — grep: relief only a comment, no FFT,
+  "no liveries yet", no single-file artifact; GPU probe script landed but no numbers recorded):
+  - Relief day/dusk textures + grounds RG stamps ☐
+  - Sea FFT phases (+ LOW_SEA tier) ☐
+  - Canvas-painted liveries ☐
+  - Offline single-file artifact ☐
+  - Publish real-GPU fps numbers (`test/gpu-probe.mjs` exists; recorded log still pending) ☐
