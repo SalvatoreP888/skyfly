@@ -361,6 +361,138 @@ function economyCoat(src: T.MeshPhongMaterial, sky: Sky) {
       }`,
   })
 }
+function canopyGlass(sky: Sky) {
+  return new T.ShaderMaterial({
+    uniforms: sky.uniforms,
+    side: T.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `varying vec3 wp,wn;void main(){
+      wp=(modelMatrix*vec4(position,1.)).xyz;wn=mat3(modelMatrix)*normal;
+      gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
+    }`,
+    fragmentShader: `varying vec3 wp,wn;uniform vec3 uSun;uniform float uGold;
+    void main(){
+      vec3 N=normalize(wn),D=normalize(wp-cameraPosition),R=reflect(D,N);
+      float fres=pow(1.-abs(dot(N,D)),3.);
+      vec3 color=mix(vec3(.033,.098,.154),vec3(.123,.434,.591),smoothstep(-.15,.75,R.y));
+      color+=vec3(.45,.54,.6)*smoothstep(.94,1.,1.-abs(R.y-.07));
+      color+=vec3(1.,.916,.71)*pow(max(0.,dot(R,uSun)),96.);
+      color=mix(color,vec3(.97,.64,.323),uGold*.32*max(0.,R.y));
+      gl_FragColor=vec4(color*.89+.22*fres,.66+.29*fres);
+    }`,
+  })
+}
+// Kestrel J2 livery: crimson hull, cream cheat band, navy belly and gold pinlines.
+function jetBodyMap(paint: string) {
+  return canvasMap(1536, 768, (g) => {
+    g.fillStyle = paint
+    g.fillRect(0, 0, 1536, 768)
+    const wash = g.createLinearGradient(0, 0, 0, 768)
+    wash.addColorStop(0, '#fff3')
+    wash.addColorStop(0.5, '#0003')
+    wash.addColorStop(1, '#fffa')
+    g.fillStyle = wash
+    g.fillRect(0, 0, 1536, 768)
+    const navy = '#14253a',
+      cream = '#f3ead4',
+      gold = '#e9a13b'
+    for (const side of [0, 1]) {
+      g.save()
+      if (side) {
+        g.translate(1536, 0)
+        g.scale(-1, 1)
+      }
+      poly(g, navy, 520, 0, 768, 0, 768, 768, 520, 768)
+      poly(g, gold, 452, 0, 466, 0, 466, 768, 452, 768)
+      poly(g, cream, 466, 0, 512, 0, 512, 768, 466, 768)
+      g.strokeStyle = 'rgba(22,32,46,.42)'
+      g.lineWidth = 1.6
+      for (const y of [120, 300, 470, 640]) {
+        g.beginPath()
+        g.moveTo(120, y)
+        g.lineTo(768, y)
+        g.stroke()
+        for (let x = 140; x < 760; x += 22) g.fillRect(x, y + 4, 2.2, 2.2)
+      }
+      g.fillStyle = 'rgba(22,32,46,.3)'
+      for (const y of [214, 392, 560]) g.fillRect(300, y, 130, 80)
+      g.restore()
+    }
+    for (const side of [0, 1]) {
+      g.save()
+      g.translate(side ? 1216 : 320, 430)
+      g.rotate(side ? Math.PI / 2 : -Math.PI / 2)
+      g.fillStyle = cream
+      g.font = 'italic 900 46px Barlow, sans-serif'
+      g.textAlign = 'center'
+      g.fillText('KESTREL', 0, 0, 330)
+      g.fillStyle = navy
+      g.font = '650 28px Outfit, sans-serif'
+      g.fillText('N2KJ', 0, 38, 140)
+      g.restore()
+    }
+  })
+}
+function jetWingMap(paint: string, tail = false) {
+  return canvasMap(2048, 384, (g) => {
+    const navy = '#14253a',
+      cream = '#f3ead4',
+      gold = '#e9a13b'
+    const base = g.createLinearGradient(0, 0, 0, 384)
+    base.addColorStop(0, '#d7dde0')
+    base.addColorStop(0.12, paint)
+    base.addColorStop(0.75, paint)
+    base.addColorStop(1, '#7c1f1c')
+    g.fillStyle = base
+    g.fillRect(0, 0, 2048, 384)
+    for (const side of [0, 1]) {
+      g.save()
+      if (side) {
+        g.translate(2048, 0)
+        g.scale(-1, 1)
+      }
+      poly(g, navy, 0, 0, 240, 0, 215, 46, 0, 52)
+      poly(g, cream, 0, 60, 176, 60, 138, 384, 0, 384)
+      poly(g, navy, 176, 60, 196, 60, 158, 384, 138, 384)
+      poly(g, cream, 912, 0, 950, 0, 950, 384, 912, 384)
+      poly(g, gold, 898, 0, 912, 0, 912, 384, 898, 384)
+      g.fillStyle = 'rgba(18,28,42,.32)'
+      for (let x = 250; x < 880; x += 130) g.fillRect(x, 16, 2, 344)
+      for (let y = 70; y < 360; y += 62) g.fillRect(210, y, 700, 1.4)
+      if (!tail) {
+        g.fillStyle = 'rgba(18,28,42,.5)'
+        g.fillRect(560, 250, 70, 110)
+        g.fillStyle = gold
+        g.fillRect(560, 250, 70, 6)
+      }
+      g.restore()
+    }
+  })
+}
+function jetFinMap(paint: string, mirror: boolean) {
+  return canvasMap(512, 512, (g) => {
+    const navy = '#14253a',
+      cream = '#f3ead4',
+      gold = '#e9a13b'
+    g.fillStyle = navy
+    g.fillRect(0, 0, 512, 512)
+    poly(g, paint, 0, 130, 512, 170, 512, 512, 0, 512)
+    poly(g, cream, 0, 290, 512, 320, 512, 348, 0, 318)
+    poly(g, gold, 0, 318, 512, 348, 512, 362, 0, 332)
+    g.save()
+    g.translate(226, 206)
+    if (mirror) g.scale(-1, 1)
+    logo(g, 0, 0, 66, '#f3ead4')
+    g.fillStyle = cream
+    g.font = '600 34px Outfit, sans-serif'
+    g.textAlign = 'center'
+    g.fillText('J2', 0, 82)
+    g.restore()
+    g.fillStyle = '#07101bbd'
+    g.fillRect(430, 20, 4, 480)
+  })
+}
 export class Aircraft {
   swaps: { mesh: T.Mesh; high: T.Material; low: T.Material }[] = []
   economy = false
@@ -369,9 +501,12 @@ export class Aircraft {
   wings: T.Mesh[] = []
   prop = new T.Group()
   blades = new T.Group()
-  disk: T.Mesh
+  disk: T.Mesh | null = null
   nav = new T.Group()
   controls: T.Mesh[] = []
+  wingClip = 2 * 32 * 6
+  jetFlame?: T.Mesh
+  jetFlameMat?: T.ShaderMaterial
   constructor(
     readonly id: number,
     sky: Sky,
@@ -380,6 +515,11 @@ export class Aircraft {
     const spec = FLEET[id],
       paint = spec.paint,
       primary = parseInt(paint.slice(1), 16)
+    if (spec.vector > 0) {
+      this.buildJet(sky, primary)
+      this.swapMaterials(sky)
+      return
+    }
     const bits = new Batch()
     // z, half-width, half-height, centre. Engine cowling to tail cone.
     const profile = id
@@ -565,6 +705,9 @@ export class Aircraft {
     this.prop.add(this.blades, this.disk)
     this.root.add(this.prop)
     this.cabin(sky, primary)
+    this.swapMaterials(sky)
+  }
+  private swapMaterials(sky: Sky) {
     this.root.traverse((o) => {
       if (o instanceof T.Mesh && !o.material.transparent && o.material.isMeshPhongMaterial) {
         o.castShadow = o.receiveShadow = true
@@ -604,27 +747,7 @@ export class Aircraft {
         0,
       ]
     })
-    const glass = new T.ShaderMaterial({
-      uniforms: sky.uniforms,
-      side: T.DoubleSide,
-      transparent: true,
-      depthWrite: false,
-      vertexShader: `varying vec3 wp,wn;void main(){
-        wp=(modelMatrix*vec4(position,1.)).xyz;wn=mat3(modelMatrix)*normal;
-        gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
-      }`,
-      fragmentShader: `varying vec3 wp,wn;uniform vec3 uSun;uniform float uGold;
-      void main(){
-        vec3 N=normalize(wn),D=normalize(wp-cameraPosition),R=reflect(D,N);
-        float fres=pow(1.-abs(dot(N,D)),3.);
-        vec3 color=mix(vec3(.033,.098,.154),vec3(.123,.434,.591),smoothstep(-.15,.75,R.y));
-        color+=vec3(.45,.54,.6)*smoothstep(.94,1.,1.-abs(R.y-.07));
-        color+=vec3(1.,.916,.71)*pow(max(0.,dot(R,uSun)),96.);
-        color=mix(color,vec3(.97,.64,.323),uGold*.32*max(0.,R.y));
-        gl_FragColor=vec4(color*.89+.22*fres,.66+.29*fres);
-      }`,
-    })
-    this.outside.add(new T.Mesh(cabin, glass))
+    this.outside.add(new T.Mesh(cabin, canopyGlass(sky)))
     for (const [z, x, h] of this.id ? [ring[1], ring[2]] : [ring[2], ring[6]]) {
       band(b, NAVY, z, 0.2, x + 0.009, h + 0.023, 0.028)
     }
@@ -645,15 +768,245 @@ export class Aircraft {
     for (const s of [-1, 1]) b.ball(NAVY, s * 0.14, 0.765, -0.101, 0.045, 0.082, 0.06)
     this.outside.add(new T.Mesh(b.finish(), solid()))
   }
-  update(t: number, power: number, roll: number, economy: boolean) {
+  private buildJet(sky: Sky, primary: number) {
+    const spec = FLEET[this.id],
+      paint = spec.paint,
+      skin = (map: T.Texture) => finishCoat(map, sky),
+      r = spec.span / 2
+    // Fuselage stations: z, half-width, half-height, centre height. Nose to nozzle.
+    const profile: [number, number, number, number][] = [
+      [-4.45, 0.015, 0.015, 0.02],
+      [-4.2, 0.09, 0.08, 0.02],
+      [-3.7, 0.2, 0.17, 0.01],
+      [-3.1, 0.31, 0.27, 0],
+      [-2.45, 0.4, 0.36, 0],
+      [-1.75, 0.46, 0.43, 0.01],
+      [-0.95, 0.5, 0.48, 0.02],
+      [-0.1, 0.53, 0.5, 0.02],
+      [0.9, 0.54, 0.48, 0.02],
+      [1.9, 0.5, 0.42, 0.03],
+      [2.9, 0.4, 0.34, 0.05],
+      [3.7, 0.3, 0.27, 0.07],
+      [4.25, 0.235, 0.23, 0.08],
+      [4.36, 0.19, 0.19, 0.08],
+    ]
+    const body = patch(
+      profile.length - 1,
+      40,
+      (i, j) => {
+        const [z, rx, ry, y] = profile[i],
+          t = (j * TAU) / 40
+        return [rx * Math.sin(t), y + ry * Math.cos(t), z, 1 - j / 40, (z + 4.45) / 8.81]
+      },
+      true,
+    )
+    this.root.add(new T.Mesh(body, skin(jetBodyMap(paint))))
+    const wingMat = skin(jetWingMap(paint)),
+      stabMat = skin(jetWingMap(paint, true)),
+      wingSections = [0, 0.08, 0.2, 0.45, 0.7, 0.88, 0.95, 0.985, 1],
+      tailSections = [0, 0.2, 0.5, 0.8, 0.95, 1],
+      wingCols = 24
+    this.wingClip = 2 * wingCols * 6
+    for (const side of [-1, 1]) {
+      const wing = patch(
+        wingSections.length - 1,
+        wingCols,
+        (i, j) => {
+          const u = wingSections[i],
+            t = (TAU * j) / wingCols,
+            chord = (1 - Math.cos(t)) * 0.5,
+            edge = Math.sqrt(1 - clamp((u - 0.93) / 0.07) ** 2),
+            c = mix(3.5, 1.05, u) * edge
+          return [
+            u * side * r,
+            -0.02 +
+              u * 0.1 +
+              (0.56 - chord * 0.24) * Math.sin(t) * c * 0.1 +
+              c * 0.01 * Math.sin(chord * Math.PI),
+            mix(1.05, 2.35, u) + (chord - 0.5) * c,
+            0.5 + (u * side) / 2,
+            1 - chord,
+          ]
+        },
+        side < 0,
+      )
+      const w = new T.Mesh(wing, wingMat)
+      this.root.add(w)
+      this.wings.push(w)
+      const stab = patch(
+        tailSections.length - 1,
+        wingCols,
+        (i, j) => {
+          const u = tailSections[i],
+            t = (TAU * j) / wingCols,
+            chord = (1 - Math.cos(t)) * 0.5,
+            edge = Math.sqrt(1 - clamp((u - 0.9) / 0.1) ** 2),
+            c = mix(1.7, 0.6, u) * edge
+          return [
+            u * side * 2.15,
+            0.1 + u * 0.08 + (0.56 - chord * 0.24) * Math.sin(t) * c * 0.09,
+            mix(3.3, 3.95, u) + (chord - 0.5) * c,
+            0.5 + (u * side) / 2,
+            1 - chord,
+          ]
+        },
+        side < 0,
+      )
+      this.root.add(new T.Mesh(stab, stabMat))
+      const fin = patch(
+        5,
+        16,
+        (i, j) => {
+          const u = [0, 0.11, 0.22, 0.88, 0.976, 1][i],
+            c = j / 16,
+            leading = 2.35 + 1.15 * Math.sqrt(u) + 0.32 * u,
+            trailing = 4.25 + 0.12 * u - 0.05 * u ** 7
+          return [
+            side * (0.004 + Math.sin(c * Math.PI) ** 0.64 * (0.085 - 0.06 * u)),
+            0.3 + u * 1.55 - (u === 1 ? 0.065 * (1 - c) ** 4 : 0),
+            mix(leading, trailing, c),
+            c,
+            u,
+          ]
+        },
+        side > 0,
+      )
+      this.root.add(new T.Mesh(fin, skin(jetFinMap(paint, side > 0))))
+      // Elevons on the wing trailing edges.
+      const elevon = new T.Mesh(
+        new T.BoxGeometry(1.35, 0.035, 0.2),
+        new T.MeshPhongMaterial({ color: primary }),
+      )
+      elevon.position.set(side * 2.6, 0.09, 2.62)
+      this.root.add(elevon)
+      this.controls.push(elevon)
+    }
+    const bits = new Batch()
+    // Side intakes with dark mouths and alloy lips.
+    for (const side of [-1, 1]) {
+      bits.box(NAVY, side * 0.565, 0.02, 0.35, 0.16, 0.36, 1.55)
+      bits.box(0x0b1016, side * 0.575, 0.02, -0.42, 0.125, 0.29, 0.06)
+      bits.rod(ALLOY, [side * 0.5, 0.2, -0.44], [side * 0.63, 0.2, -0.44], 0.02)
+      bits.rod(ALLOY, [side * 0.63, 0.2, -0.44], [side * 0.63, -0.16, -0.44], 0.02)
+    }
+    // Jet pipe with alloy lip and dark throat.
+    bits.rod(0x2a3238, [0, 0.08, 3.9], [0, 0.08, 4.44], 0.3, 0.25, 24)
+    bits.rod(ALLOY, [0, 0.08, 4.34], [0, 0.08, 4.45], 0.275, 0.26, 24)
+    bits.rod(0x0a0e13, [0, 0.08, 4.3], [0, 0.08, 4.34], 0.225, 0.225, 20)
+    // Tricycle landing gear.
+    bits.rod(ALLOY, [0, -0.3, -2.9], [0, -spec.gear + 0.16, -3.04], 0.05, 0.038)
+    bits.rod(RUBBER, [-0.065, -spec.gear + 0.16, -3.04], [0.065, -spec.gear + 0.16, -3.04], 0.16, 0.16, 16)
+    bits.rod(0xc9d2d6, [-0.07, -spec.gear + 0.16, -3.04], [0.07, -spec.gear + 0.16, -3.04], 0.085, 0.085, 14)
+    for (const side of [-1, 1]) {
+      const X = side * 0.98,
+        Y = -spec.gear + 0.2,
+        Z = 0.95
+      bits.rod(ALLOY, [side * 0.38, -0.3, 0.8], [X, Y, Z], 0.06, 0.045)
+      bits.rod(RUBBER, [X - 0.09, Y, Z], [X + 0.09, Y, Z], 0.2, 0.2, 18)
+      bits.rod(0xc9d2d6, [X - 0.095, Y, Z], [X + 0.095, Y, Z], 0.1, 0.1, 14)
+    }
+    // Pitot boom and a ventral antenna.
+    bits.rod(ALLOY, [0, 0.02, -4.3], [0, 0.02, -4.78], 0.014, 0.005)
+    bits.box(NAVY, 0, -0.46, 1.2, 0.03, 0.16, 0.5)
+    // Canopy bubble and sill rails.
+    const ring: [number, number, number][] = [
+      [-2.1, 0.18, 0.1],
+      [-1.85, 0.29, 0.34],
+      [-1.45, 0.35, 0.46],
+      [-0.95, 0.36, 0.5],
+      [-0.5, 0.33, 0.45],
+      [-0.12, 0.26, 0.31],
+      [0.12, 0.18, 0.15],
+    ]
+    const canopy = patch(ring.length - 1, 24, (i, j) => {
+      const [z, x, h] = ring[i],
+        t = (j * Math.PI) / 24
+      return [
+        x * Math.sign(Math.cos(t)) * Math.abs(Math.cos(t)) ** 0.6,
+        0.2 + h * Math.max(0, Math.sin(t)) ** 0.6,
+        z,
+        0,
+        0,
+      ]
+    })
+    this.outside.add(new T.Mesh(canopy, canopyGlass(sky)))
+    for (const [z, x, h] of [ring[1], ring[5]]) band(bits, NAVY, z, 0.2, x + 0.011, h + 0.025, 0.027)
+    for (const side of [-1, 1]) {
+      for (let j = 1; j < ring.length; j++) {
+        const [z, x] = ring[j],
+          [z0, x0] = ring[j - 1]
+        bits.rod(primary, [side * x0, 0.206, z0], [side * x, 0.206, z], 0.028)
+      }
+    }
+    bits.ball(0x1a2634, 0, 0.4, -0.72, 0.15, 0.16, 0.15, 10)
+    bits.ball(primary, 0, 0.3, 0.32, 0.22, 0.2, 0.5)
+    this.root.add(new T.Mesh(bits.finish(), solid()), this.outside, this.nav)
+    // Wingtip navigation lights and tail beacon.
+    for (const side of [-1, 1]) {
+      const light = new T.Mesh(
+        new T.SphereGeometry(0.045, 7, 5),
+        new T.MeshBasicMaterial({ color: side < 0 ? 0xff3834 : 0x45ff82 }),
+      )
+      light.position.set(side * (r - 0.09), 0.085, 2.32)
+      this.root.add(light)
+    }
+    const beacon = new T.Mesh(new T.SphereGeometry(0.06, 8, 5), new T.MeshBasicMaterial({ color: 0xfffee6 }))
+    beacon.position.set(0, 1.9, 4.05)
+    this.nav.add(beacon)
+    // Afterburner plume: additive cone pointing aft from the jet pipe.
+    const flameGeo = new T.ConeGeometry(0.255, 2.3, 16, 1, true)
+    flameGeo.translate(0, 1.15, 0)
+    flameGeo.rotateX(Math.PI / 2)
+    const flameMat = new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      side: T.DoubleSide,
+      uniforms: { uTime: { value: 0 }, uBurner: { value: 0 } },
+      vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader: `uniform float uTime,uBurner;varying vec2 vUv;
+      void main(){
+        float along=1.-vUv.y;
+        float glow=pow(1.-along,1.5);
+        float wave=.8+.2*sin(uTime*53.+along*13.+vUv.x*6.2832);
+        vec3 col=mix(vec3(1.,.24,.04),vec3(1.,.72,.3),glow);
+        col=mix(col,vec3(1.,.95,.74),smoothstep(.72,1.,glow)*.8);
+        col=mix(col,vec3(.45,.68,1.),smoothstep(.3,0.,along)*.55);
+        float edge=.55+.45*sin(vUv.x*3.14159);
+        float a=glow*wave*edge*uBurner;
+        gl_FragColor=vec4(col*a*1.55,a);
+      }`,
+    })
+    const flame = new T.Mesh(flameGeo, flameMat)
+    flame.position.set(0, 0.08, 4.33)
+    flame.visible = false
+    flame.frustumCulled = false
+    this.jetFlame = flame
+    this.jetFlameMat = flameMat
+    this.root.add(flame)
+  }
+  update(t: number, power: number, roll: number, economy: boolean, burner = 0) {
     if (economy !== this.economy) {
       this.economy = economy
       for (const part of this.swaps) part.mesh.material = economy ? part.low : part.high
     }
-    this.prop.rotation.z = t * (power > 0.08 ? 17 : 4.6) + power * 1.5
-    this.disk.visible = power > 0.08
-    this.blades.visible = !this.disk.visible
+    if (this.jetFlame && this.jetFlameMat) {
+      const lit = burner > 0.02
+      this.jetFlame.visible = lit
+      if (lit) {
+        const pulse = 0.9 + 0.1 * Math.sin(t * 41) + 0.05 * Math.sin(t * 97)
+        const width = 0.96 + burner * 0.3
+        this.jetFlame.scale.set(width, width, (0.75 + burner * 1.45) * pulse)
+        this.jetFlameMat.uniforms.uTime.value = t
+        this.jetFlameMat.uniforms.uBurner.value = burner
+      }
+    } else {
+      this.prop.rotation.z = t * (power > 0.08 ? 17 : 4.6) + power * 1.5
+      this.disk!.visible = power > 0.08
+      this.blades.visible = !this.disk!.visible
+    }
     this.nav.visible = t % 1.47 < 0.06 || (t + 0.14) % 1.47 < 0.042
-    for (let i = 0; i < 2; i++) this.controls[i].rotation.x = roll * (i ? 0.32 : -0.32)
+    for (let i = 0; i < Math.min(2, this.controls.length); i++)
+      this.controls[i].rotation.x = roll * (i ? 0.32 : -0.32)
   }
 }

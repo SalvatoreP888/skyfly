@@ -7,7 +7,7 @@ import { Sky } from './sky'
 import { Terrain } from './terrain'
 import { Aircraft } from './aircraft'
 import { World } from '../simulation/world'
-import { Flight } from '../simulation/flight'
+import { Flight, FLEET } from '../simulation/flight'
 import { damp, DEG, wrapAngle, clamp } from '../simulation/math'
 
 const trailing = new T.Euler(),
@@ -65,9 +65,10 @@ export class View {
     const rim = new T.DirectionalLight(0xffedcd, 0.55)
     rim.position.set(-21, 0.9, 30)
     this.scene.add(rim)
-    this.fleet = [new Aircraft(0, this.sky), new Aircraft(1, this.sky)]
+    this.fleet = FLEET.map((_, id) => new Aircraft(id, this.sky))
     this.scene.add(...this.fleet.map((a) => a.root))
-    for (const model of this.fleet) this.cockpit.attachWings(model.wings, model.id === 1)
+    for (const model of this.fleet)
+      this.cockpit.attachWings(model.wings, model.id === 1, model.wingClip)
   }
   resize(w = innerWidth, h = innerHeight) {
     this.width = w
@@ -100,7 +101,13 @@ export class View {
     this.sky.setDetail(this.detail)
     for (const a of this.fleet) a.root.visible = a === plane
     body.visible = menu || !cockpit
-    plane.update(time, menu ? 0.65 : f.engine, f.rollInput, this.detail === 0)
+    plane.update(
+      time,
+      menu ? 0.65 : f.engine,
+      f.rollInput,
+      this.detail === 0,
+      menu ? 0 : f.burner,
+    )
     if (menu) {
       const portrait = aspect < 0.93
       cam.fov = portrait ? 61 : 49
@@ -111,7 +118,10 @@ export class View {
       )
       cam.rotation.set(-0.101, -0.36, 0, 'YXZ')
       const halfHeight = Math.tan((cam.fov * DEG) / 2)
-      const distance = Math.max(9.7, (craft ? 5.8 : 5.32) / (halfHeight * aspect * (portrait ? 0.83 : 0.53)))
+      const distance = Math.max(
+        9.7,
+        FLEET[craft].camera.menu / (halfHeight * aspect * (portrait ? 0.83 : 0.53)),
+      )
       const x = portrait ? -0.008 : 0.16
       const y = portrait ? 0.337 : 0.494
       body.position.set(
@@ -145,7 +155,7 @@ export class View {
         cam.fov = 52.5 + stretch * 6
         const length = Math.max(
           12.3,
-          (craft ? 5.7 : 5.05) /
+          FLEET[craft].camera.chase /
             (Math.tan((cam.fov * DEG) / 2) *
               aspect *
               clamp(0.362 / Math.pow(aspect / 1.55, 0.53), 0.306, 0.646)),

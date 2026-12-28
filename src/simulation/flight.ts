@@ -27,6 +27,8 @@ export const FLEET = [
     vector: 0,
     alphaMax: 0,
     tip: 0.02,
+    dial: 200,
+    camera: { menu: 5.32, chase: 5.05 },
   },
   {
     name: 'Petrel P7',
@@ -50,6 +52,8 @@ export const FLEET = [
     vector: 0,
     alphaMax: 0,
     tip: 0.89,
+    dial: 200,
+    camera: { menu: 5.8, chase: 5.7 },
   },
   {
     name: 'Kestrel J2',
@@ -73,6 +77,8 @@ export const FLEET = [
     vector: 1,
     alphaMax: 1.62,
     tip: 0.04,
+    dial: 400,
+    camera: { menu: 6.3, chase: 6.4 },
   },
 ] as const
 export type Plane = (typeof FLEET)[number]

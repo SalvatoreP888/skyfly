@@ -94,9 +94,10 @@ function instruments(g: Ctx, f: Flight) {
   g.beginPath()
   g.arc(0, 0, 87, -2.85, -0.16)
   g.stroke()
-  ticks(g, 40, 4, -2.54, 2.54, 5)
+  const maxKt = f.plane.dial
+  ticks(g, 40, 4, -2.54, 2.54, maxKt / 40)
   text(g, 'KNOTS', 0, 34, 12, orange)
-  hand(g, -2.54 + 5.08 * clamp((f.speed * 1.94384) / 200), 79)
+  hand(g, -2.54 + 5.08 * clamp((f.speed * 1.94384) / maxKt), 79)
   g.restore()
   dial(g, 357, 133, 101)
   g.save()
@@ -180,6 +181,7 @@ function instruments(g: Ctx, f: Flight) {
     g.fillStyle = f.throttle * 10 > i ? orange : '#526371'
     g.fillRect(924 + 27 * i, 308, 21, 21)
   }
+  text(g, 'AB', 1218, 324, 17, f.burner > 0.5 ? orange : '#526371')
 }
 export class Cockpit {
   scene = new T.Scene()
@@ -249,13 +251,13 @@ export class Cockpit {
     dash.rotation.x = -0.073
     this.scene.add(dash)
   }
-  attachWings(meshes: T.Mesh[], highWing: boolean) {
+  attachWings(meshes: T.Mesh[], highWing: boolean, clip = 2 * 32 * 6) {
     const group = new T.Group()
     for (const wing of meshes) {
-      // Exclude the two innermost rows, which are hidden by the cabin.
+      // Exclude the innermost rows, which are hidden by the cabin.
       // The high-wing windscreen starts ahead of the wing spar.
       const outside = wing.geometry.clone()
-      outside.setDrawRange(2 * 32 * 6, Infinity)
+      outside.setDrawRange(clip, Infinity)
       const mesh = new T.Mesh(outside, wing.material)
       mesh.position.set(0, -0.812, 0.138)
       group.add(mesh)
