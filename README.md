@@ -1,6 +1,6 @@
 # Sunward · Aster Isles
 
-A civilian flying game built with Three.js and TypeScript. Start above the harbor in the Swift S4, take a Petrel P7 off one of three runways, light the afterburner in the Kestrel J2 jet racer, or strap into the Halcyon H1 powered flight suit - hover, glide thrusters-off, brake with a palms-forward blast, land anywhere and fire a supersonic boost dash - or take the Halcyon W1 wing suit, whose deployable back wings turn a coast into a genuine glide. The 32.768 km square map wraps at the open ocean. Fly freely, practice landings, race the 14 gates of the Channel Run — or hold a high-alpha cobra in the jet.
+A civilian flying game built with Three.js and TypeScript. Start above the harbor in the Swift S4, take a Petrel P7 off one of three runways, light the afterburner in the Kestrel J2 jet racer, or strap into the Halcyon H1 powered flight suit - hover, glide thrusters-off, brake with a palms-forward blast, land anywhere and fire a supersonic boost dash. The 32.768 km square map wraps at the open ocean. Fly freely, practice landings, race the 14 gates of the Channel Run — or hold a high-alpha cobra in the jet.
 
 ![The Swift over the harbor in golden light](docs/flight.png)
 

@@ -76,10 +76,7 @@ async function boot() {
     document.fonts.load('500 16px Plex'),
   ])
   let flight: Flyer = new Flight(world)
-  const newFlyer = () =>
-    CRAFT[craft].kind === 'suit'
-      ? new SuitFlight(world, { wing: !!(CRAFT[craft] as { wing?: boolean }).wing })
-      : new Flight(world)
+  const newFlyer = () => (CRAFT[craft].kind === 'suit' ? new SuitFlight(world) : new Flight(world))
   const view = new View(canvas, world, cloudAtlas, relief),
     course = view.course,
     clock = new FixedClock()
@@ -665,7 +662,6 @@ async function boot() {
                 stabilizerRecovering: flight.suit.stabilizerRecovering,
                 braking: flight.suit.braking,
                 gliding: flight.suit.gliding,
-                wing: flight.suit.wing,
                 liftVy: flight.vel.y,
                 assist: !flight.suit.stabilizer
                   ? 'manual'

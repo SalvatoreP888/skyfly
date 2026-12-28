@@ -139,13 +139,7 @@ try {
   await snap('small-suit-flight')
   await click('pause')
   await click('home')
-  await click('craftNext') // craft 4: the Halcyon W1 wing suit also shows Boost
-  await click('fly')
-  await advance(0.2)
-  assert.ok(!(await controlBox()).hidden)
-  await click('pause')
-  await click('home')
-  await click('craftNext') // wraps back to the Swift
+  await click('craftNext') // craft 3 wraps back to the Swift
   await click('fly')
   await advance(0.2)
   assert.equal((await controlBox()).hidden, true)

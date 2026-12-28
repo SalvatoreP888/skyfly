@@ -100,8 +100,6 @@ export interface CraftBase {
   sound: number
   dial: number
   camera: { menu: number; chase: number; rig?: 'suit' }
-  // Wing-suit variant (second suit craft): deploys back wings for real glide lift.
-  wing?: boolean
 }
 // Fourth craft: the powered flight suit. Its simulation lives in suit.ts.
 export const SUIT = {
@@ -115,21 +113,7 @@ export const SUIT = {
   camera: { menu: 1.05, chase: 1.85, rig: 'suit' as const },
   blurb: 'Thruster suit · 6DOF hover + supersonic boost',
 } as const
-// Fifth craft: the wing suit — same repulsors, deployable back wings that turn
-// a thrusters-off coast into a genuine glide.
-export const SUIT2 = {
-  kind: 'suit' as const,
-  name: 'Halcyon W1',
-  type: 'Wing suit',
-  paint: '#2b6f6a',
-  gear: 0.97,
-  sound: 1.2,
-  dial: 0,
-  camera: { menu: 1.05, chase: 1.85, rig: 'suit' as const },
-  wing: true as const,
-  blurb: 'Wing suit · deployable wings · thrusters-off glide',
-} as const
-export const CRAFT = [...FLEET, SUIT, SUIT2] as const
+export const CRAFT = [...FLEET, SUIT] as const
 export type Craft = (typeof CRAFT)[number]
 export interface SuitTelemetry {
   thrust: number
@@ -153,9 +137,6 @@ export interface SuitTelemetry {
   // thrusters-off glide in progress (lifters idle at speed).
   braking: boolean
   gliding: boolean
-  // Wing deploy 0..1 (wing suit only; 0 on the H1). Drives lift/drag and the
-  // model's wing pivots.
-  wing: number
   thruster: number[]
 }
 export type Mode = 'free' | 'takeoff' | 'approach' | 'course'

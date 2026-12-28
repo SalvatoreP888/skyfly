@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three'
-import { DT, G, SUIT, SUIT2, rhoAt, type Command, type Flyer, type Mode, type SuitTelemetry } from './flight'
+import { DT, G, SUIT, rhoAt, type Command, type Flyer, type Mode, type SuitTelemetry } from './flight'
 import { World, strips, fromStrip, wrap } from './world'
 import { clamp, damp, smooth, wrapAngle } from './math'
 
@@ -27,7 +27,7 @@ const V_BOOST = 430 // boost target speed (m/s, physics-limited below this)
 const V_STRAFE = 24 // strafe target speed (m/s)
 const A_H = 12 // normal horizontal accel cap (m/s^2)
 const A_H_BOOST = 37 // boost accel cap (m/s^2); tuned so an ~8 s cruise burn peaks at Mach ~1.05–1.15
-const A_H_BRAKE = 20 // regulated brake deceleration target (m/s^2)
+const A_H_BRAKE = 18.5 // regulated brake deceleration target (m/s^2)
 const K_BRAKE = 2.4 // brake deceleration ramp (1/s) below the cap
 const A_UP = 26 // climb accel cap: rocket off the mark like repulsors (m/s², net)
 const A_DOWN = 7.5 // descent / climb-arrest / powered-sink accel cap
@@ -71,9 +71,6 @@ const DRAG_CRUISE = [0.42, 0.16, 0.22]
 const DRAG_BRAKE = [0.9, 0.18, 0.9]
 const LIFT_AREA = 0.58 // spread-pose bluff lifting area (m²)
 const LIFT_CL = 1.42 // spread-pose lift coefficient scale (cl = CL sin 2α)
-const WING_AREA = 1.9 // W1 deployable wing planform (m²)
-const WING_CL = 0.95 // wing lift coefficient scale (same sin 2α form)
-const WING_DRAG = 0.55 // cruise CdA multiplier while wings are deployed
 
 type Thruster = {
   name: string
@@ -448,7 +445,6 @@ export class SuitFlight implements Flyer {
     stabilizerRecovering: false,
     braking: false,
     gliding: false,
-    wing: 0,
     thruster: new Array<number>(NT).fill(0),
   }
   // Internal state.
@@ -476,9 +472,6 @@ export class SuitFlight implements Flyer {
   private altAnchor = 0
   private hoverAnchor = true
   private bounceUntil = -1
-  // Wing-suit variant (Halcyon W1): deployable back wings, same thrusters.
-  readonly wing: boolean
-  private wingT = 0 // smoothed wing deploy 0..1 (published as suit.wing)
   private prevDesX = 0
   private prevDesZ = 0
   private hasDes = false // horizontal accel slew state (assist only)
@@ -486,8 +479,9 @@ export class SuitFlight implements Flyer {
   private prevLean = 0
   private prevBank = 0
   private hasLean = false // commanded-attitude slew state
+  private stickQuiet = 0 // seconds since any stick demand (settle damping gate)
   get plane() {
-    return this.wing ? SUIT2 : SUIT
+    return SUIT
   }
   get heading() {
     vFwd.set(0, 0, -1).applyQuaternion(this.orientation)
@@ -497,9 +491,8 @@ export class SuitFlight implements Flyer {
     vFwd.set(0, 0, -1).applyQuaternion(this.orientation)
     return Math.asin(clamp(vFwd.y, -1, 1))
   }
-  constructor(world: World, opts?: { wing?: boolean }) {
+  constructor(world: World) {
     this.world = world
-    this.wing = !!opts?.wing
   }
 
   // ----- helpers -----------------------------------------------------------
@@ -611,10 +604,10 @@ export class SuitFlight implements Flyer {
     this.sfW.set(0, G, 0)
     this.orientation.identity()
     this.fwdIn = this.strafeIn = this.liftIn = this.yawIn = this.brakeIn = 0
-    this.wingT = 0
     this.hasDes = false
     this.glideBlend = 0
     this.hasLean = false
+    this.stickQuiet = 0
     this.rollInput = 0
     this.charge = 1
     this.boostVis = 0
@@ -725,7 +718,6 @@ export class SuitFlight implements Flyer {
     this.brake = this.brakeIn // published Flyer.brake (pose/HUD/sound cue)
     s.braking = this.brakeIn > 0.5 && !this.idle && !this.ground
     s.gliding = this.speed > 12 && !this.ground && (this.idle || this.glideBlend > 0.55)
-    s.wing = this.wingT
     s.speedOfSound = speedOfSound(this.pos.y)
     s.mach = this.speed / s.speedOfSound
     // Load factor along the body up-axis from the non-gravity specific force:
@@ -758,12 +750,10 @@ export class SuitFlight implements Flyer {
     const ab = smooth(0.12, 0.72, this.brakeIn) * (1 - smooth(45, 85, hsp))
     const tf = 1 + 0.62 * smooth(0.62, 1.05, vmag / speedOfSound(this.pos.y))
     const q = -0.5 * rho * vmag * tf
-    // Deployed W1 wings dice cruise drag (folded/vertical fall untouched).
-    const dragK = this.wing ? 1 + (WING_DRAG - 1) * this.wingT : 1
     for (let k = 0; k < 3; k++) {
       let c = DRAG_BASE[k] + (DRAG_CRUISE[k] - DRAG_BASE[k]) * sf
       c += (DRAG_BRAKE[k] - c) * ab
-      vAb.setComponent(k, q * c * dragK * vA.getComponent(k))
+      vAb.setComponent(k, q * c * vA.getComponent(k))
     }
     vA.copy(vAb).applyQuaternion(qBody)
     force.copy(vA)
@@ -784,23 +774,6 @@ export class SuitFlight implements Flyer {
           vA.copy(this.vel).multiplyScalar(1 / vmag) // vhat (world)
           // Body right axis: heading-right in the assisted cruise pose, and it
           // follows the body in manual flight where there is no heading frame.
-          vB.set(1, 0, 0).applyQuaternion(qBody)
-          vAb.crossVectors(vB, vA).normalize()
-          force.addScaledVector(vAb, lift)
-        }
-      }
-    }
-    // W1 wing lift: same sin2α form and lift direction as the bluff-body term,
-    // scaled by the smoothed deploy state. In powered flight the assist's
-    // drag feed-forward absorbs it (less thruster demand); with the lifters
-    // idle it is a true glide — lift ≈ weight at ~40 m/s, L/D ≈ 4+.
-    if (this.wing && this.wingT > 0.001 && vmag > 4) {
-      const down = -vFwd.set(0, 0, -1).applyQuaternion(qBody).y
-      if (down > 0.04) {
-        const alpha = Math.asin(clamp(down, 0, 1))
-        const lift = 0.5 * rho * vmag * vmag * WING_AREA * WING_CL * Math.sin(2 * alpha) * this.wingT
-        if (lift > 0) {
-          vA.copy(this.vel).multiplyScalar(1 / vmag)
           vB.set(1, 0, 0).applyQuaternion(qBody)
           vAb.crossVectors(vB, vA).normalize()
           force.addScaledVector(vAb, lift)
@@ -844,11 +817,18 @@ export class SuitFlight implements Flyer {
     this.sync()
     this.time += dt
     // Smoothed pilot demands.
-    this.fwdIn = damp(this.fwdIn, clamp(input.pitch ?? 0, -1, 1), 10, dt)
-    this.strafeIn = damp(this.strafeIn, clamp(input.strafe ?? 0, -1, 1), 10, dt)
-    this.liftIn = damp(this.liftIn, clamp(input.lift ?? 0, -1, 1), 10, dt)
-    this.yawIn = damp(this.yawIn, clamp(input.yaw ?? 0, -1, 1), 10, dt)
-    this.brakeIn = damp(this.brakeIn, input.brake ? 1 : 0, 12, dt)
+    this.fwdIn = damp(this.fwdIn, clamp(input.pitch ?? 0, -1, 1), 16, dt)
+    this.strafeIn = damp(this.strafeIn, clamp(input.strafe ?? 0, -1, 1), 16, dt)
+    this.liftIn = damp(this.liftIn, clamp(input.lift ?? 0, -1, 1), 16, dt)
+    this.yawIn = damp(this.yawIn, clamp(input.yaw ?? 0, -1, 1), 16, dt)
+    this.brakeIn = damp(this.brakeIn, input.brake ? 1 : 0, 18, dt)
+    if (
+      Math.max(Math.abs(this.fwdIn), Math.abs(this.strafeIn), Math.abs(this.yawIn), Math.abs(this.liftIn)) >
+        0.08 ||
+      this.brakeIn > 0.3
+    )
+      this.stickQuiet = 0
+    else this.stickQuiet += dt
     this.rollInput = this.strafeIn
     // Stabilizer guard: tripped by wild rates or a far-tipped body, released
     // once the suit has been calm and near upright for a moment.
@@ -960,19 +940,6 @@ export class SuitFlight implements Flyer {
     // throttle stick is not commanding thrust (the stable idle pose reads as
     // free fall). The guard relights the lifters to catch a wild suit.
     this.idle = assist ? this.liftIn <= -0.9 && !guard : this.liftIn <= 0.05
-    // --- wing deploy (W1): out in forward flight/coast, folded for boost,
-    // braking and slow flight — smoothed so the panels swing, never snap.
-    if (this.wing) {
-      const hspD = Math.hypot(this.vel.x, this.vel.z)
-      const wingWant =
-        !this.boostingActive &&
-        this.brakeIn < 0.5 &&
-        hspD > 15 &&
-        (this.fwdIn > 0.15 || this.idle || this.glideBlend > 0.3)
-          ? 1
-          : 0
-      this.wingT = damp(this.wingT, wingWant, 2.5, dt)
-    }
     // --- aerodynamic forces (used as feed-forward) ---
     this.aerodynamic(vDrag)
     const hsp = Math.hypot(this.vel.x, this.vel.z)
@@ -1058,8 +1025,12 @@ export class SuitFlight implements Flyer {
               aFh = (-vFh / hsp) * decel
               aRh = (-vRh / hsp) * decel
             } else {
-              aFh = clamp(-vFh * 3.4, -capF, capF)
-              aRh = clamp(-vRh * K_HOLD, -capR, capR)
+              // Isotropic stop along −v̂ (same shape as the brake path): with
+              // per-axis caps the velocity vector corkscrews as the body
+              // chases a rotating trim target for seconds after stopping.
+              const decel = Math.min(hsp * 3.4, capF)
+              aFh = (-vFh / hsp) * decel
+              aRh = (-vRh / hsp) * decel
             }
           } else {
             // Position anchor hold, wrap-aware, in the heading frame.
@@ -1128,7 +1099,7 @@ export class SuitFlight implements Flyer {
         this.hasDes = true
       } else {
         if (this.hasDes) {
-          const jerk = this.brakeIn > 0.5 || this.boostingActive ? 90 : 60
+          const jerk = this.brakeIn > 0.5 || this.boostingActive ? 105 : 100
           const maxD = jerk * dt
           const dx = aDes.x - this.prevDesX
           const dz = aDes.z - this.prevDesZ
@@ -1151,7 +1122,7 @@ export class SuitFlight implements Flyer {
       if (!this.idle) {
         // While braking at speed, credit only 80% of aero drag so the retro
         // thrusters visibly fire the missing deceleration (the "blast").
-        const dragCredit = this.brakeIn > 0.5 ? 1 - 0.2 * smooth(35, 95, hsp) : 1
+        const dragCredit = this.brakeIn > 0.5 ? 1 - 0.12 * smooth(35, 95, hsp) : 1
         vF.set(
           aDes.x * MASS - vDrag.x * dragCredit,
           (aDes.y + G) * MASS - vDrag.y,
@@ -1285,7 +1256,7 @@ export class SuitFlight implements Flyer {
       // exempt: its attitude flip must land instantly or the allocator fights
       // a misaligned body (accel slew + brake-input damping smooth it instead).
       if (this.hasLean && !braking) {
-        const maxStep = (guard ? 6 : 4.2) * dt
+        const maxStep = (guard ? 10 : 12) * dt
         lean = this.prevLean + clamp(lean - this.prevLean, -maxStep, maxStep)
         bank = this.prevBank + clamp(bank - this.prevBank, -maxStep, maxStep)
       }
@@ -1333,9 +1304,12 @@ export class SuitFlight implements Flyer {
       }
       // Rate controller, with per-axis acceleration limits sized to the available
       // torque authority (pitch nose-down is stronger than nose-up).
-      const kRx = guard ? 11 : 8.0,
-        kRy = guard ? 11 : 7.5,
-        kRz = guard ? 11 : 9.0
+      // Quiet-settle damping: only after >1.2 s of neutral sticks at low
+      // speed (never during manoeuvring) — kills residual ring at hover.
+      const settleQ = !this.idle && this.speed < 3 && this.stickQuiet > 1.2
+      const kRx = guard ? 11 : settleQ ? 10.8 : 8.0,
+        kRy = guard ? 11 : settleQ ? 10.1 : 7.5,
+        kRz = guard ? 11 : settleQ ? 11 : 9.0
       ax2 = kRx * (wx - this.omega.x)
       ay2 = kRy * (wy - this.omega.y)
       az2 = kRz * (wz - this.omega.z)

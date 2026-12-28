@@ -291,9 +291,6 @@ export class SuitAnimator {
   // Composed brake-blast and glide weights (FX palm-flare / glide dim cues).
   brakeW = 0
   glideW = 0
-  // Wing-suit variant: arms hold a wider wing shape while gliding.
-  wing = false
-
   private dCruise = 0
   private dIdle = 0
   private dFlare = 0
@@ -789,7 +786,7 @@ export class SuitAnimator {
     const gw = this.glideW
     const tw = this.turnW * (1 - 0.5 * this.brakeW) * (1 - 0.6 * gw)
     if (gw > 0.001 || Math.abs(tw) > 0.001) {
-      const armOut = gw * (0.25 * (1 - idle) - 0.15 * idle) * (this.wing ? 1.5 : 1)
+      const armOut = gw * (0.25 * (1 - idle) - 0.15 * idle)
       this.addEuler(J.UPPER_L, -0.35 * gw - 0.3 * tw, 0, -0.2 * tw - armOut)
       this.addEuler(J.UPPER_R, -0.35 * gw + 0.35 * tw, 0, -0.1 * tw + armOut)
       this.addEuler(J.FOREARM_L, 0.18 * gw - 0.15 * tw, 0, 0)

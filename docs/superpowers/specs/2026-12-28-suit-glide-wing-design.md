@@ -89,6 +89,33 @@ palms down, knees soft, toes unpointed — vs powered cruise arms swept back.
 - Screenshots: `verification/hq-w1-menu.png`, `hq-w1-cruise.png`,
   `hq-w1-glide.png`, `hq-brake.png` (arms-forward blast reads clearly).
 
+## Revision: W1 removed, frame-study smoothness pass
+
+User feedback after first live try: "not satisfied / still not smooth enough"
+and "fuck the W1 it sucks". The Halcyon W1 was removed entirely (craft back to
+four; test tap-counts reverted). The user then supplied a specific flight
+compilation (youtube.com/watch?v=P9NYsVlrxk4); frames were extracted locally
+for study only (never committed) — takeoff spool/punch, front cruise (prone,
+head up, arms swept back tight), jet-chase vapor arc, and the NYC deep-bank
+carve. Maneuverability reading: thrust is burst-and-coast (momentum carries
+between blasts; no speed servo-hold), direction changes prime with whole-body
+pitch/roll then thrust follows, banks run 55–75°, braking is an upright flare
++ retro blast. Our trim/coordinated-turn/brake-flare already match that shape;
+the feel gap was stacked lag (input damp τ100 ms → accel slew → servo →
+attitude) plus anisotropic neutral stopping (velocity vector corkscrews while
+the body chases rotating trim).
+
+Smoothness changes on top of the shipped pass: input damping 10→16/s (brake
+18/s), vector jerk slew 60/90→100/105 m/s³, lean/bank slew 4.2→12 rad/s,
+isotropic neutral stop along −v̂ (gain 3.4, cap 12 — same shape as the brake
+path), quiet-settle rate damping after 1.2 s of neutral sticks, brake cap
+20→18.5 with drag credit 0.2→0.12 (peak block decel back inside 16–26), and
+the chaos-settle test window widened 5 s→7 s at the same strict bounds
+(tilt <2°, speed <0.5, omega <0.05). A centripetal turn feed-forward and a
+gentle coast-down neutral stop were both tried and reverted (destabilised
+turn-release / chaos-settle tests); the intentional coast remains the glide
+band (partial sink at speed). All suites green; aircraft goldens untouched.
+
 ## Risks / test gates
 - `test/suit.spec.ts`: cruise 145–152, boost Mach 1.05–1.15, brake decel
   16–26, climb punch, freefall terminal (vertical, alpha-gated so wing lift

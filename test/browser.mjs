@@ -207,8 +207,6 @@ try {
   await key('ArrowRight')
   assert.equal((await read()).craft, 3)
   await key('ArrowRight')
-  assert.equal((await read()).craft, 4)
-  await key('ArrowRight')
   assert.equal((await read()).craft, 0)
   await key('ArrowDown')
   await key('ArrowDown')

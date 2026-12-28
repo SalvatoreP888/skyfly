@@ -4,7 +4,7 @@ import { canopyGlass, economyCoat } from './aircraft'
 import type { Sky } from './sky'
 import type { World } from '../simulation/world'
 import type { SuitFlight } from '../simulation/suit'
-import { clamp, damp, rng, TAU } from '../simulation/math'
+import { clamp, rng, TAU } from '../simulation/math'
 import { J, N_JOINTS, SuitAnimator, FOOT_SOLE, solveLegIK, type LegIKResult } from './suitPose'
 import { SuitFx } from './suitFx'
 
@@ -1143,11 +1143,6 @@ export class SuitModel {
   private glowMat: T.MeshBasicMaterial
   private coreMat: T.MeshBasicMaterial
   private economy = false
-  // W1 wing variant: deployable back wings on the chest joint (hidden on H1).
-  private wingVariant = false
-  private wingVis = 0
-  private wingPivotL: T.Group | null = null
-  private wingPivotR: T.Group | null = null
   private power = new Float32Array(10)
   private menuPower = new Float32Array(10)
   private lastTime = -1
@@ -1225,40 +1220,6 @@ export class SuitModel {
       mesh.renderOrder = 5
       this.joints[g.joint].add(mesh)
     }
-    // W1 deployable wings: swept panels on pivots at the backpack hardpoints,
-    // folded along the pack on the H1 (hidden) and swung out in flight on W1.
-    const tipMat = new T.MeshBasicMaterial({ color: 0x63ccd8 })
-    for (const s of [-1, 1]) {
-      const bits = new Batch()
-      bits.ball(GRAPH, s * 0.03, 0, 0, 0.1, 0.055, 0.11, 10)
-      bits.box(TEAL, s * 0.64, 0, 0.04, 1.08, 0.016, 0.36, 0, -s * 0.16, 0)
-      bits.box(TEAL, s * 1.28, 0.012, 0.16, 0.58, 0.014, 0.27, 0, -s * 0.24, 0)
-      bits.box(GOLD, s * 0.64, 0.005, -0.12, 1.08, 0.02, 0.05, 0, -s * 0.16, 0)
-      bits.box(GOLD, s * 1.52, 0.012, 0.24, 0.18, 0.018, 0.22, 0, -s * 0.24, 0)
-      bits.rod(GRAPH, [s * 0.02, 0, 0], [s * 1.2, 0.005, 0.16], 0.02, 0.014, 7)
-      const part = new Part()
-      part.addBatch(bits)
-      const geo = part.build()
-      const pivot = new T.Group()
-      pivot.position.set(s * 0.15, 0.26, 0.16)
-      pivot.visible = false
-      if (geo) {
-        const mesh = new T.Mesh(geo, bodyHigh)
-        mesh.castShadow = true
-        mesh.receiveShadow = true
-        mesh.frustumCulled = false
-        this.bodyMeshes.push(mesh)
-        pivot.add(mesh)
-      }
-      const tip = new T.Mesh(new T.BoxGeometry(0.09, 0.02, 0.09), tipMat)
-      tip.position.set(s * 1.54, 0.02, 0.25)
-      tip.rotation.y = -s * 0.24
-      tip.frustumCulled = false
-      pivot.add(tip)
-      this.joints[J.CHEST].add(pivot)
-      if (s < 0) this.wingPivotL = pivot
-      else this.wingPivotR = pivot
-    }
     // Wrap-around obsidian visor glass over a dark inner backing so the face
     // reads as a sleek black visor rather than gold showing through the tint.
     const visorBack = new T.Mesh(geos.visor, new T.MeshBasicMaterial({ color: 0x02080b }))
@@ -1285,16 +1246,6 @@ export class SuitModel {
   // Scene-level overlay group for world-space plumes, trails and cues.
   get overlay() {
     return this.fx.world
-  }
-
-  // Wing-suit variant toggle (called by the view with the selected craft).
-  setVariant(wing: boolean) {
-    if (wing === this.wingVariant) return
-    this.wingVariant = wing
-    this.anim.wing = wing
-    if (this.wingPivotL) this.wingPivotL.visible = wing
-    if (this.wingPivotR) this.wingPivotR.visible = wing
-    if (!wing) this.wingVis = 0
   }
 
   private buildRig() {
@@ -1479,16 +1430,6 @@ export class SuitModel {
     if (fade > 0.002) {
       this.applyLegIK(fade)
       this.root.updateMatrixWorld(true)
-    }
-
-    // Wing deploy: swing out with sim-reported deploy (menu hero pose = out),
-    // fold back along the backpack when slow/braking/boosting.
-    if (this.wingVariant) {
-      const want = menu ? 1 : f.suit.wing
-      this.wingVis = damp(this.wingVis, want, 5, adt)
-      const t = this.wingVis
-      if (this.wingPivotL) this.wingPivotL.rotation.set(0, 1.05 * (1 - t), -(0.1 * t - 0.5 * (1 - t)))
-      if (this.wingPivotR) this.wingPivotR.rotation.set(0, -1.05 * (1 - t), 0.1 * t - 0.5 * (1 - t))
     }
 
     // Economy material swap (opaque body meshes only; glass/glow untouched).

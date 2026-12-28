@@ -64,7 +64,6 @@ try {
   assert.equal((await press(15)).craft, 1)
   assert.equal((await press(15)).craft, 2)
   assert.equal((await press(15)).craft, 3)
-  assert.equal((await press(15)).craft, 4)
   assert.equal((await press(15)).craft, 0)
   for (const craft of [0, 1, 3]) {
     while ((await press(15)).craft !== craft) {} // D-pad right cycles to the target craft
@@ -176,14 +175,14 @@ try {
   )
   assert.deepEqual(errors, [])
   assert.equal(results.length, 3)
-  assert.equal(record.length, 5)
+  assert.equal(record.length, 4)
   for (const [i, result] of results.entries()) {
     const slot = [0, 1, 3][i]
     assert.ok(result.final.complete && result.final.gate === 14 && result.final.state === 'finish')
     assert.equal(record[slot], result.final.elapsed)
   }
   console.log(
-    'PASS controller courses for both aircraft and the suit (5 best-time slots), suit stabilizer D-pad toggle and automatic disconnect pause',
+    'PASS controller courses for both aircraft and the suit (4 best-time slots), suit stabilizer D-pad toggle and automatic disconnect pause',
   )
 } finally {
   await browser.close()
