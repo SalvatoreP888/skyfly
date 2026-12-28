@@ -6,7 +6,7 @@ A civilian flying game built with Three.js and TypeScript. Start above the harbo
 
 ## Play
 
-Open the standalone **Sunward.html** in a current desktop browser with WebGL 2. The build also sits at the top of the source archive and works offline. Click **Fly now**, then click the sky once to enable mouse steering. Move right or left to bank, move up or down to pitch, and return to the center to level out. Scroll for power and hold the wheel button to brake. Click again to release the mouse. In the Kestrel J2 jet, full throttle lights the afterburner; hold **Shift** with full power and full back stick to hold a high-alpha cobra, then release to recover.
+Open the standalone **Sunward.html** in a current desktop browser with WebGL 2. The build also sits at the top of the source archive and works offline. Click **Fly now**, then click the sky once to enable mouse steering. Move right or left to bank, move up or down to pitch, and return to the center to level out. Scroll for power and hold the wheel button to brake. Click again to release the mouse. In the Kestrel J2 jet, full throttle lights the afterburner; hold **Shift** with full power and full climb to hold a high-alpha cobra, then release to recover.
 
 [Flight controls and landing tips](PILOT.md) · [Verification notes](docs/VERIFICATION.md)
 

@@ -423,7 +423,10 @@ export class Flight {
     }
     const stiffness = p.roll + 1.65
     this.pitchRate += ((target - this.alpha) * stiffness ** 2 - 1.84 * stiffness * this.pitchRate) * dt
-    this.alpha = clamp(this.alpha + this.pitchRate * dt, -0.215, this.highAlpha ? p.alphaMax : 0.36)
+    // Let a jet unwind from high-alpha attitudes smoothly: the stall recovery
+    // target lowers alpha without the clamp snapping it back in one tick.
+    const ceiling = this.highAlpha ? p.alphaMax : Math.max(0.36, this.alpha)
+    this.alpha = clamp(this.alpha + this.pitchRate * dt, -0.215, ceiling)
     if (!this.highAlpha) {
       if (!this.stall && this.protection <= 0 && (this.alpha > p.stall + 0.017 || ratio < 0.84)) {
         this.stall = true
@@ -524,9 +527,15 @@ export class Flight {
     this.protection = 0
     this.landed = true
     this.vel.y = 0
-    // Wheels on the runway: wings unload and the nose settles before taxiing,
-    // so residual flare incidence cannot bounce a fast landing back into the air.
-    this.gamma = this.bank = this.slip = this.yawRate = this.alpha = 0
+    this.gamma = this.bank = this.slip = this.yawRate = 0
+    if (p.vector > 0) {
+      // Vectored jets unload the wing and leave high-alpha flight on touchdown,
+      // so residual flare incidence cannot bounce a fast landing back into the air.
+      // Prop aircraft keep their original rollout behaviour.
+      this.alpha = 0
+      this.highAlpha = false
+      this.stunt = false
+    }
     pos.y = h + p.gear
     this.agl = 0
     this.aim()

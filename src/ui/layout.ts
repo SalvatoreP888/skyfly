@@ -115,7 +115,7 @@ const controls = [
     ['Left pad', 'Drag up to climb, down to dive'],
     ['Left / right', 'Bank or steer on the runway'],
     ['THR slider', 'Set engine power'],
-    ['Stunt', 'Hold with full back (jet)'],
+    ['Stunt', 'Hold with full climb (jet)'],
     ['Brake', 'Hold to slow down'],
     ['Drag sky', 'Look around'],
     ['Camera', 'Switch view'],

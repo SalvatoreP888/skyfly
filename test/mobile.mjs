@@ -105,6 +105,35 @@ try {
   await snap('small-phone')
   await p.setViewportSize({ width: 320, height: 568 })
   await snap('small-portrait')
+  // The jet shows its Stunt control on touch screens; it stays inside the
+  // viewport at the smallest sizes and is hidden on the prop aircraft.
+  const controlBox = () =>
+    p.evaluate(() => {
+      const el = document.getElementById('stunt'),
+        r = el.getBoundingClientRect()
+      return {
+        hidden: el.hidden,
+        inside: r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5,
+      }
+    })
+  await click('craftNext')
+  await click('fly')
+  await advance(0.2)
+  const jetStunt = await controlBox()
+  assert.ok(!jetStunt.hidden && jetStunt.inside, JSON.stringify(jetStunt))
+  await snap('small-jet-flight')
+  await p.setViewportSize({ width: 667, height: 375 })
+  await advance(0.2)
+  const jetStuntWide = await controlBox()
+  assert.ok(!jetStuntWide.hidden && jetStuntWide.inside, JSON.stringify(jetStuntWide))
+  await snap('small-jet-landscape')
+  await click('pause')
+  await click('home')
+  await click('craftNext')
+  await click('fly')
+  await advance(0.2)
+  assert.equal((await controlBox()).hidden, true)
+  await snap('small-prop-flight')
   writeFileSync(
     'verification/touch-results.json',
     JSON.stringify({ results, climb, bank, released, errors }, null, 2),

@@ -170,7 +170,11 @@ for (const [craft, p] of FLEET.entries()) {
     near(f.speed, 0, 0.04)
     const stop = toStrip(s, f.pos.x, f.pos.z).v
     assert.ok(stop > -s.length / 2 && stop < landing && f.landed)
-    fields.push({ plane: p.name, airstrip: s.name, takeoff, touchdown, rolloutM: num(landing - stop) })
+    const rollout = landing - stop
+    // The prop aircraft keep their original touchdown and rollout behaviour.
+    if (field === 0 && p.vector === 0)
+      near(rollout, p.name === 'Swift S4' ? 192.5765 : 103.7292, 0.01)
+    fields.push({ plane: p.name, airstrip: s.name, takeoff, touchdown, rolloutM: num(rollout) })
   }
 }
 report.freeFlight = free
@@ -204,13 +208,30 @@ assert.ok(peakAlpha > jetSpec.stall + 0.5)
 assert.ok(Math.abs(f.pos.y - startAlt) < 150)
 assert.ok(f.speed < jetSpec.cruise * 0.8, 'cobra bleeds speed')
 const release = { ...neutral(), throttle: 1 }
+let maxLoad = 0,
+  maxAlphaStep = 0
 for (let i = 0; i < 6 / DT && !f.crash; i++) {
+  const before = f.alpha
   integrate(release)
-  if (!f.highAlpha && !f.stall && f.alpha < jetSpec.stall && i > 20) break
+  maxAlphaStep = Math.max(maxAlphaStep, Math.abs(f.alpha - before))
+  maxLoad = Math.max(maxLoad, f.load)
+  if (!f.highAlpha && !f.stall && f.protection <= 0 && f.alpha < jetSpec.stall && i > 20) break
 }
 clear()
 assert.ok(!f.highAlpha && !f.stall && f.alpha < jetSpec.stall)
 assert.ok(f.speed > f.stallLimit)
+assert.ok(maxAlphaStep < 0.12, `release alpha step ${maxAlphaStep}`)
+assert.ok(maxLoad < 5, `release load ${maxLoad}`)
+
+// Re-enter, then exit by easing the pull while the stunt control stays held.
+run(0.5, { pitch: 1, throttle: 1, stunt: true })
+clear()
+assert.ok(f.highAlpha, 're-entered high-alpha')
+run(0.6, { throttle: 1, stunt: true })
+assert.ok(!f.highAlpha, 'easing the pull exits high-alpha')
+run(5, { throttle: 1 })
+clear()
+assert.ok(!f.highAlpha && !f.stall)
 
 // Without the stunt control, full back at full power is a normal climb.
 f.reset('free', jet)

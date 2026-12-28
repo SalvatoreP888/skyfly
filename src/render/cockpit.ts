@@ -181,7 +181,7 @@ function instruments(g: Ctx, f: Flight) {
     g.fillStyle = f.throttle * 10 > i ? orange : '#526371'
     g.fillRect(924 + 27 * i, 308, 21, 21)
   }
-  text(g, 'AB', 1218, 324, 17, f.burner > 0.5 ? orange : '#526371')
+  if (f.plane.boost > 1) text(g, 'AB', 1218, 324, 17, f.burner > 0.5 ? orange : '#526371')
 }
 export class Cockpit {
   scene = new T.Scene()
