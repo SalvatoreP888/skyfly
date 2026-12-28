@@ -7,6 +7,8 @@ The release was built from commit `734ad56` with Node 24.24.0, npm 11.21.3, Type
 - A separate check opened the Vite development entry on loopback. Clicking Fly now and steering left and up produced a 48.08° left bank and a 4.21 m/s climb. The browser made no requests beyond the local server.
 - [The harbor screenshot](flight.png) is a 1600 × 960 browser capture with High selected. It uses the flight camera, HUD and golden-hour lighting. The [capture script](../test/ui.mjs) also exercises the menu, runway, cockpit, map, pause and second aircraft.
 
+> **Note added after the Kestrel J2 jet:** the figures on this page were recorded before the third aircraft — the Kestrel J2 jet racer with afterburner and high-alpha cobra — was added. The simulation and browser suites were extended and re-run with the jet; the recorded numbers and evidence files here were not regenerated.
+
 ## Flight model
 
 The simulation ran 298,380 checked physics ticks. With identical tick-indexed input over 30 seconds, position, velocity and orientation matched exactly at 12, 24, 30, 50, 60, 75, 90, 120, 144, 165 and 240 simulated render updates per second. Each run performed 3,600 fixed steps. A five-second interruption was capped at 12 steps. The largest quaternion length error was 2.22 × 10⁻¹⁶.

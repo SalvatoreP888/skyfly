@@ -1,12 +1,12 @@
 # Sunward · Aster Isles
 
-A civilian flying game built with Three.js and TypeScript. Start above the harbor in the Swift S4, or take a Petrel P7 off one of three runways. The 32.768 km square map wraps at the open ocean. Fly freely, practice landings, or race the 14 gates of the Channel Run.
+A civilian flying game built with Three.js and TypeScript. Start above the harbor in the Swift S4, take a Petrel P7 off one of three runways, or light the afterburner in the Kestrel J2 jet racer. The 32.768 km square map wraps at the open ocean. Fly freely, practice landings, race the 14 gates of the Channel Run — or hold a high-alpha cobra in the jet.
 
 ![The Swift over the harbor in golden light](docs/flight.png)
 
 ## Play
 
-Open the standalone **Sunward.html** in a current desktop browser with WebGL 2. The build also sits at the top of the source archive and works offline. Click **Fly now**, then click the sky once to enable mouse steering. Move right or left to bank, move up or down to pitch, and return to the center to level out. Scroll for power and hold the wheel button to brake. Click again to release the mouse.
+Open the standalone **Sunward.html** in a current desktop browser with WebGL 2. The build also sits at the top of the source archive and works offline. Click **Fly now**, then click the sky once to enable mouse steering. Move right or left to bank, move up or down to pitch, and return to the center to level out. Scroll for power and hold the wheel button to brake. Click again to release the mouse. In the Kestrel J2 jet, full throttle lights the afterburner; hold **Shift** with full power and full back stick to hold a high-alpha cobra, then release to recover.
 
 [Flight controls and landing tips](PILOT.md) · [Verification notes](docs/VERIFICATION.md)
 
@@ -59,7 +59,7 @@ For a fresh history, use the plain `sunward` folder instead. Run `git init -b ma
 | `src/simulation/flight.ts` | Aircraft specifications, air density, lift, drag, trim, throttle, stall behavior, landing checks and the fixed-step clock |
 | `src/simulation/world.ts` | Terrain decoding, chart wrapping, runway coordinates, ground interpolation and obstacle queries |
 | `src/simulation/course.ts` | Gate locations, swept crossing tests, splits and retry penalties |
-| `src/render/aircraft.ts` | Fuselage stations, wing lofts, paint, trim, transparent canopy, landing gear and propeller |
+| `src/render/aircraft.ts` | Fuselage stations, wing lofts, paint, trim, transparent canopy, landing gear, propeller or jet nozzle and afterburner |
 | `src/render/view.ts` and `cockpit.ts` | Camera motion, lighting, cockpit geometry and working gauges |
 | `src/render/terrain.ts` and `sky.ts` | Tile detail levels, atmosphere, wave shading and shore reflections |
 | `src/render/scenery.ts`, `grounds.ts`, `woodland.ts` and `airfields.ts` | Landmarks, towns, vegetation, street masks and runways |

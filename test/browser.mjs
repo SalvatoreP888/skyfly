@@ -143,7 +143,7 @@ try {
   }
   report.frameRates = samples
   await key('ArrowDown')
-  for (let craft = 0; craft < 2; craft++) {
+  for (let craft = 0; craft < 3; craft++) {
     if (craft) await key('ArrowRight')
     for (let field = 0; field < 3; field++) {
       const before = await read()
@@ -167,7 +167,8 @@ try {
         JSON.stringify(touchdown),
       )
       await p.keyboard.down('Space')
-      const stop = await step(9)
+      // The jet touches down faster and needs a little longer to brake to rest.
+      const stop = await step(craft === 2 ? 11.5 : 9)
       await p.keyboard.up('Space')
       assert.ok(stop.landed && stop.ground && stop.v < 0.3 && stop.crash === '')
       if (!craft && !field) await capture('touchdown')
@@ -184,6 +185,28 @@ try {
       await click('fieldNext')
     }
   }
+  // Jet cobra through real keyboard input: Shift + full back at full throttle.
+  await key('ArrowUp')
+  await key('Enter')
+  await key('f')
+  await p.keyboard.down('Shift')
+  await p.keyboard.down('ArrowUp')
+  const hoisted = await step(1.4, 60, true)
+  await p.keyboard.up('ArrowUp')
+  await p.keyboard.up('Shift')
+  await p.keyboard.up('f')
+  assert.ok(hoisted.highAlpha && hoisted.alpha > 1 && hoisted.craft === 2, JSON.stringify(hoisted))
+  await capture('cobra')
+  const jetRecovered = await step(6, 60, true)
+  assert.ok(
+    !jetRecovered.highAlpha && jetRecovered.crash === '' && jetRecovered.state === 'flying',
+    JSON.stringify(jetRecovered),
+  )
+  report.jet = { hoisted, recovered: jetRecovered }
+  await home()
+  await key('ArrowRight')
+  assert.equal((await read()).craft, 0)
+  await key('ArrowDown')
   await key('ArrowDown')
   await key('ArrowDown')
   await key('Enter')
@@ -217,7 +240,7 @@ try {
   assert.deepEqual(errors, [])
   assert.deepEqual(requests, [])
   console.log(
-    'PASS offline, inputs, stall recovery, crash reset, pause, map, settings, 6 render rates, 6 runway combinations, gate retry, WebGL restore',
+    'PASS offline, inputs, stall recovery, crash reset, pause, map, settings, 6 render rates, 9 runway combinations, jet cobra, gate retry, WebGL restore',
   )
   console.log(report.fields)
 } finally {
