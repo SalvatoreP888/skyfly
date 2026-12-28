@@ -214,8 +214,9 @@ impl Default for Course {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flight::{Command, Flight};
-    use crate::world::World;
+    use crate::flight::{Command, Flight, DT};
+    use crate::math::{clamp, smooth, wrap_angle};
+    use crate::world::{wrap, World};
 
     #[test]
     fn stamp_format() {
@@ -240,6 +241,202 @@ mod tests {
         // Spawn offset (810,2280)->(810,1620) is (0,-660): direction (0,-1).
         let n0 = GATES[0].normal;
         assert!(n0.x.abs() < 1.0 && n0.z < 0.0, "{n0:?}");
+    }
+
+    // --- Full-course autopilot (native, ported sim) -------------------------
+    // Sign conventions verified in flight.rs fly()/aim() and TS flight.spec.ts:
+    //  * positive roll input -> positive bank (target_bank = roll*max_bank)
+    //    -> lift tilted right -> course (atan2(vx,-vz)) increases.
+    //  * pitch input does not set alpha directly: fly() mixes a base path
+    //    angle toward +0.52 (pitch>=0) or -0.94 (pitch<0), then solves for
+    //    the alpha that achieves that flight-path angle `path`. So the
+    //    autopilot inverts that mix for its desired gamma instead of
+    //    feeding a raw PD pitch (which would be very asymmetric).
+
+    const BANK_LIMIT: f64 = 0.85; // rad (~49 deg)
+    const HEADING_GAIN: f64 = 4.0; // rad bank per rad heading error
+    const GAMMA_LIMIT: f64 = 0.35; // rad (~20 deg)
+
+    fn course_autopilot_cmd(f: &Flight, course: &Course) -> Command {
+        let mut cmd = Command::neutral();
+        cmd.throttle = Some(1.0);
+        cmd.stunt = false;
+        cmd.brake = false;
+        let Some(gate) = course.target() else {
+            return cmd;
+        };
+        // 3D pursuit of the gate centre (wrap-aware in x/z).
+        let dx = wrap(gate.pos.x - f.pos.x);
+        let dz = wrap(gate.pos.z - f.pos.z);
+        let dy = gate.pos.y - f.pos.y;
+        let horiz = (dx * dx + dz * dz).sqrt();
+        let desired_course = dx.atan2(-dz);
+        let heading_err = wrap_angle(desired_course - f.course);
+        let p = f.plane();
+        let ratio = f.speed / f.stall_limit();
+        let max_bank = p.bank * (0.45 + 0.55 * smooth(0.83, 1.33, ratio));
+        let desired_bank = clamp(heading_err * HEADING_GAIN, -BANK_LIMIT, BANK_LIMIT);
+        cmd.roll = clamp(desired_bank / max_bank, -1.0, 1.0);
+
+        let desired_gamma = clamp(dy.atan2(horiz.max(1.0)), -GAMMA_LIMIT, GAMMA_LIMIT);
+        // Base path angle in fly() at full throttle, no brake, well after
+        // "takeoff" (last_takeoff=-100 in course reset): 0.069*smooth(engine).
+        let base = 0.069 * smooth(0.78, 1.0, f.engine);
+        let pilot = if desired_gamma >= base {
+            (desired_gamma - base) / (0.52 - base)
+        } else {
+            -(base - desired_gamma) / (base + 0.94)
+        };
+        cmd.pitch = clamp(pilot, -1.0, 1.0);
+        cmd
+    }
+
+    struct CourseRun {
+        complete: bool,
+        finish: f64,
+        elapsed: f64,
+        splits: Vec<f64>,
+        gate_order: Vec<usize>,
+        index: usize,
+        crash: &'static str,
+        time: f64,
+        pos: Vec3,
+        speed: f64,
+        start: f64,
+    }
+
+    fn fly_course_once(world: &World) -> CourseRun {
+        let mut f = Flight::new(world);
+        f.reset(Mode::Course, 0, 0);
+        let mut course = Course::new();
+        let mut splits = Vec::new();
+        let mut gate_order = Vec::new();
+        let max_ticks = (240.0 / DT).round() as usize; // 28800
+        for _ in 0..max_ticks {
+            if course.complete() || !f.crash.is_empty() {
+                break;
+            }
+            let cmd = course_autopilot_cmd(&f, &course);
+            f.step(&cmd);
+            if course.tick(&f) {
+                splits.push(f.time);
+                gate_order.push(course.index);
+                let gp = GATES[course.index - 1].pos;
+                let (cdx, cdy, cdz) = (wrap(f.pos.x - gp.x), f.pos.y - gp.y, wrap(f.pos.z - gp.z));
+                eprintln!(
+                    "gate {:2} t={:7.3} pos=({:7.1},{:6.1},{:7.1}) v={:5.1} bank={:6.1}deg gamma={:6.3} dist~{:.1}/{:.0} missed={}",
+                    course.index - 1,
+                    f.time,
+                    f.pos.x,
+                    f.pos.y,
+                    f.pos.z,
+                    f.speed,
+                    f.bank.to_degrees(),
+                    f.gamma,
+                    (cdx * cdx + cdy * cdy + cdz * cdz).sqrt(),
+                    GATES[course.index - 1].r,
+                    course.missed
+                );
+            }
+        }
+        let elapsed = course.elapsed(&f);
+        CourseRun {
+            complete: course.complete(),
+            finish: course.finish,
+            elapsed,
+            splits,
+            gate_order,
+            index: course.index,
+            crash: f.crash,
+            time: f.time,
+            pos: f.pos,
+            speed: f.speed,
+            start: course.start,
+        }
+    }
+
+    #[test]
+    fn course_completion_swift() {
+        let world = World::load_default();
+        let run1 = fly_course_once(&world);
+        eprintln!(
+            "course_completion_swift: index={} crash={:?} time={:.3} finish={:.6} elapsed={:.6} start={:.6} pos={:?} speed={:.1} splits={:?}",
+            run1.index, run1.crash, run1.time, run1.finish, run1.elapsed, run1.start, run1.pos, run1.speed, run1.splits
+        );
+        assert!(
+            run1.crash.is_empty(),
+            "Swift crashed {:?} at t={} index={} pos={:?} splits={:?}",
+            run1.crash,
+            run1.time,
+            run1.index,
+            run1.pos,
+            run1.splits
+        );
+        assert!(
+            run1.index == GATES.len(),
+            "timeout/incomplete: index={} time={} pos={:?} target={:?} splits={:?}",
+            run1.index,
+            run1.time,
+            run1.pos,
+            GATES.get(run1.index),
+            run1.splits
+        );
+        assert!(run1.complete, "course.complete() is false");
+        assert!(
+            run1.finish > 0.0 && run1.finish < 240.0,
+            "finish {}",
+            run1.finish
+        );
+        assert_eq!(
+            run1.elapsed.to_bits(),
+            run1.finish.to_bits(),
+            "elapsed {} finish {}",
+            run1.elapsed,
+            run1.finish
+        );
+        assert_eq!(
+            run1.gate_order,
+            (1..=GATES.len()).collect::<Vec<_>>(),
+            "gate order {:?}",
+            run1.gate_order
+        );
+        assert_eq!(run1.splits.len(), GATES.len());
+        for w in run1.splits.windows(2) {
+            assert!(
+                w[1] > w[0],
+                "splits not strictly increasing: {:?}",
+                run1.splits
+            );
+        }
+        assert!(
+            (run1.finish - (run1.splits[GATES.len() - 1] - run1.splits[0])).abs() < 1e-9,
+            "finish {} vs last-first {}",
+            run1.finish,
+            run1.splits[GATES.len() - 1] - run1.splits[0]
+        );
+
+        // Determinism: identical controller from scratch -> bitwise finish.
+        let run2 = fly_course_once(&world);
+        assert!(
+            run2.crash.is_empty(),
+            "rerun crashed {:?} index={} pos={:?}",
+            run2.crash,
+            run2.index,
+            run2.pos
+        );
+        assert_eq!(
+            run1.finish.to_bits(),
+            run2.finish.to_bits(),
+            "finish not deterministic {} vs {}",
+            run1.finish,
+            run2.finish
+        );
+        assert_eq!(run1.splits, run2.splits, "splits not deterministic");
+        eprintln!(
+            "course_completion_swift finish={:.6} stamp={}",
+            run1.finish,
+            stamp(run1.finish)
+        );
     }
 
     #[test]

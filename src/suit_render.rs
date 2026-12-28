@@ -1689,7 +1689,8 @@ struct Globals {
 "#;
 
 const SHADER_BODY: &str = r#"
-@group(1) @binding(0) var<storage, read> joints: array<mat4x4<f32>, 20>;
+struct JointsU { m: array<mat4x4<f32>, 20> }
+@group(1) @binding(0) var<uniform> joints_u: JointsU;
 struct VIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -1705,7 +1706,7 @@ struct VOut {
 @vertex
 fn vs_body(input: VIn) -> VOut {
     var out: VOut;
-    let m = joints[u32(input.joint + 0.5)];
+    let m = joints_u.m[u32(input.joint + 0.5)];
     let wp = (m * vec4<f32>(input.pos, 1.0)).xyz;
     out.clip = u.view_proj * vec4<f32>(wp, 1.0);
     out.color = input.color;
@@ -1741,7 +1742,7 @@ fn fs_body(v: VOut) -> @location(0) vec4<f32> {
 @vertex
 fn vs_glowbasic(input: VIn) -> VOut {
     var out: VOut;
-    let m = joints[u32(input.joint + 0.5)];
+    let m = joints_u.m[u32(input.joint + 0.5)];
     let wp = (m * vec4<f32>(input.pos, 1.0)).xyz;
     out.clip = u.view_proj * vec4<f32>(wp, 1.0);
     out.color = input.color;
@@ -1757,7 +1758,7 @@ fn fs_glowbasic(v: VOut) -> @location(0) vec4<f32> {
 @vertex
 fn vs_visor(input: VIn) -> VOut {
     var out: VOut;
-    let m = joints[u32(input.joint + 0.5)];
+    let m = joints_u.m[u32(input.joint + 0.5)];
     let wp = (m * vec4<f32>(input.pos, 1.0)).xyz;
     out.clip = u.view_proj * vec4<f32>(wp, 1.0);
     out.color = input.color;
@@ -1794,7 +1795,7 @@ struct CollarOut {
 @vertex
 fn vs_collar(input: CollarIn) -> CollarOut {
     var out: CollarOut;
-    let m = joints[19];
+    let m = joints_u.m[19];
     let wp = (m * vec4<f32>(input.pos, 1.0)).xyz;
     out.clip = u.view_proj * vec4<f32>(wp, 1.0);
     out.uv = input.uv;
@@ -1819,7 +1820,8 @@ fn fs_collar(v: CollarOut) -> @location(0) vec4<f32> {
 
 const SHADER_SOCKETS: &str = r#"
 struct Socket { pos: vec4<f32>, quat: vec4<f32>, shape: vec4<f32> }
-@group(1) @binding(0) var<storage, read> socks: array<Socket, 10>;
+struct SocketsU { items: array<Socket, 10> }
+@group(1) @binding(0) var<uniform> socks_u: SocketsU;
 fn qrot(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
@@ -1843,8 +1845,8 @@ struct PlumeOut {
 fn vs_plume(input: PlumeIn) -> PlumeOut {
     var out: PlumeOut;
     let i = u32(input.index + 0.5);
-    let sh = socks[i].shape;
-    let q = socks[i].quat;
+    let sh = socks_u.items[i].shape;
+    let q = socks_u.items[i].quat;
     let z = input.pos.z;
     var prof = 0.42 + 0.58 * smoothstep(0.0, 0.10, z);
     if (input.shell > 0.5) {
@@ -1854,8 +1856,8 @@ fn vs_plume(input: PlumeIn) -> PlumeOut {
     }
     let radial = qrot(q, vec3<f32>(input.pos.x, input.pos.y, 0.0));
     let axis = qrot(q, vec3<f32>(0.0, 0.0, 1.0));
-    var wp = socks[i].pos.xyz + axis * (z * sh.x * select(1.0, 0.86, input.shell > 0.5)) + radial * (sh.y * prof);
-    if (input.shell > 0.5 && u.params.y < 0.5) { wp = socks[i].pos.xyz; }
+    var wp = socks_u.items[i].pos.xyz + axis * (z * sh.x * select(1.0, 0.86, input.shell > 0.5)) + radial * (sh.y * prof);
+    if (input.shell > 0.5 && u.params.y < 0.5) { wp = socks_u.items[i].pos.xyz; }
     let vd = normalize(-wp);
     let edge = abs(dot(normalize(radial), vd));
     var fade = pow(clamp(1.0 - edge * 0.92, 0.0, 1.0), 2.1);
@@ -1920,7 +1922,7 @@ fn vs_socketglow(input: GlowIn) -> GlowOut {
     let time = u.params.x;
     let warm_all = u.params.z;
     let i = u32(input.index + 0.5);
-    let p = socks[i].shape.w;
+    let p = socks_u.items[i].shape.w;
     var is_boost = 0.15;
     if (input.kind > 0.5 && input.kind < 1.5) { is_boost = 1.0; }
     else if (input.kind < 0.5) { is_boost = 0.72; }
@@ -1928,7 +1930,7 @@ fn vs_socketglow(input: GlowIn) -> GlowOut {
     size *= 1.0 + 0.34 * warm_all * is_boost;
     if (input.kind > 1.5) { size *= 0.72; }
     size *= 0.93 + 0.07 * sin(time * 37.0 + input.index * 2.3);
-    let c = socks[i].pos.xyz;
+    let c = socks_u.items[i].pos.xyz;
     let wp = c + (u.cam_right.xyz * input.pos.x + u.cam_up.xyz * input.pos.y) * size;
     out.clip = u.view_proj * vec4<f32>(wp, 1.0);
     out.uv = input.pos.xy;
@@ -2273,13 +2275,13 @@ impl SuitRenderer {
         let joints_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("suit-joint-mats"),
             size: JOINTS_SIZE,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let sockets_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("suit-sockets"),
             size: SOCKETS_SIZE,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let make_layout = |label: &'static str, entries: &[wgpu::BindGroupLayoutEntry]| {
@@ -2294,14 +2296,19 @@ impl SuitRenderer {
             ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
             count: None,
         }]);
-        let storage_entry = |vis: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
+        // Uniform (not storage) buffers: WebGL2 has no vertex storage buffers.
+        let uniform_entry = |size: u64| wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: vis,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: std::num::NonZeroU64::new(size),
+            },
             count: None,
         };
-        let joints_layout = make_layout("suit-joints-layout", &[storage_entry(wgpu::ShaderStages::VERTEX)]);
-        let sockets_layout = make_layout("suit-sockets-layout", &[storage_entry(wgpu::ShaderStages::VERTEX)]);
+        let joints_layout = make_layout("suit-joints-layout", &[uniform_entry(JOINTS_SIZE)]);
+        let sockets_layout = make_layout("suit-sockets-layout", &[uniform_entry(SOCKETS_SIZE)]);
         let bg_globals = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("suit-globals-bg"),
             layout: &globals_layout,

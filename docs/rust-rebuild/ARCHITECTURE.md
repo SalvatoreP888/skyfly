@@ -82,3 +82,26 @@ tests/                cargo tests (goldens/replay/property), Playwright visual s
 5. **M4 Game shell**: DOM HUD/menus/settings/course/map, input (kbd/mouse/pad/touch), audio bridge.
 6. **M5 Hardening**: WebGL2 fallback tier, visual regression baselines, perf budgets, Pages deploy
    of the Rust build on this branch's preview (main stays TS until parity is proven).
+
+## Milestone status (2026-12-28, branch `rust-browser-rebuild` @ `5bb7630`)
+
+- **M0 Scaffold ☑** — wgpu/wasm-pack pipeline live (commits `592089a`…`5bb7630`).
+- **M1 Sim core ☑** — `math`/`world`/`flight`/`course`/`suit` in Rust with golden tests
+  (`cargo test --lib`: 50 pass).
+- **M2 Renderers + shell ☑** — `terrain_render` (sky/sea/static terrain), `scenery_render`,
+  `aircraft_render`, `suit_render`, `web/glue.js` input, visual-QA harness
+  (`test/scenes.json`: 12 scenes enabled).
+- **M3 Suit ☑** — merged into M1/M2: sim bands tested; model/pose/FX renderer shipped
+  (canvas atlas → vertex colours deviation, see FEATURE_PARITY).
+- **M4 Integration ☑** — HUD (`hud.rs`), audio synth (`audio.rs`), camera (`camera.rs`),
+  prefs (`prefs.rs`, exact `sunward.aster.v1` schema), course gates, crash/pause/finish/
+  settings/map dialogs, QA `read()/advance()` bridge — verified live in browser scenes.
+- **M5 Hardening ◐ (in progress)** — remains:
+  - Terrain LOD near patch ☐ — single static 257² @128 m mesh today; no tiles/patch mesh.
+  - Clouds ☐ — no cloud code in `src/*.rs` yet.
+  - Cockpit interiors ◐ — cockpit camera mode ported (`camera.rs`); panel scene/wing clones not yet.
+  - WebGL2 fallback ☐ — single wgpu adapter path (`force_fallback_adapter: false`); no reduced GL tier.
+  - Gold toggle wiring ◐ — prefs toggle + settings label exist (`prefs.rs`/`lib.rs`), but terrain/
+    scenery renderers still use a fixed `GOLD = 0.7` constant instead of the pref.
+  - Pages deploy ◐ — `.github/workflows/pages-rust.yml` builds an artifact on push; publishing is
+    manual `workflow_dispatch` only (`main` stays TS).

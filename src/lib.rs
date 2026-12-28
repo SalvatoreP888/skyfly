@@ -12,6 +12,7 @@ use wasm_bindgen::JsCast;
 pub mod aircraft_render;
 pub mod audio;
 pub mod camera;
+pub mod cockpit_render;
 pub mod course;
 pub mod flight;
 pub mod hud;
@@ -75,6 +76,7 @@ struct State {
     scenery: crate::scenery_render::SceneryRenderer,
     aircraft: crate::aircraft_render::AircraftRenderer,
     suit_r: crate::suit_render::SuitRenderer,
+    cockpit_r: crate::cockpit_render::CockpitRenderer,
     flight: crate::flight::Flight<'static>,
     suit: crate::suit::SuitFlight<'static>,
     world: &'static crate::world::World,
@@ -442,6 +444,7 @@ impl State {
             }
         }
         self.sync_dom_mode();
+        set_hidden("visor", !(self.flying && self.craft == 3 && self.cam_view == 2));
         if self.flying {
             self.update_hud_full();
         } else {
@@ -481,6 +484,12 @@ impl State {
         if (self.craft == 3 && self.cam_view != 2) || !self.flying {
             self.suit_r
                 .render(&mut encoder, &view, &cam, &self.suit, t, self.suit_detail);
+        }
+        if self.flying && self.craft != 3 && self.cam_view == 1 {
+            self.cockpit_r.render_aircraft(&mut encoder, &view, &cam, &self.flight, t);
+        }
+        if self.flying && self.craft == 3 && self.cam_view == 2 {
+            self.cockpit_r.render_suit_visor(&mut encoder, &view, &cam, &self.suit, t);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
         frame_tex.present();
@@ -581,6 +590,7 @@ impl State {
                 }
                 "light" => {
                     self.prefs.gold = !self.prefs.gold;
+                    self.terrain.set_gold(if self.prefs.gold { 0.7 } else { 0.0 });
                     self.prefs.save();
                     self.sync_settings_texts();
                 }
@@ -1057,7 +1067,7 @@ pub fn start() {
             if let Some(doc) = web_sys::window().unwrap().document() {
                 if let Some(el) = doc.get_element_by_id("hud") {
                     el.set_text_content(Some(
-                        "WebGPU unavailable in this browser — see console (Chrome/Edge WebGPU required in this milestone)",
+                        "WebGPU/WebGL2 unavailable in this browser — try recent Chrome/Edge/Firefox/Safari",
                     ));
                 }
             }
@@ -1070,17 +1080,38 @@ async fn run() -> Result<(), String> {
     Err("browser entry is wasm-only (native builds run sim tests)".into())
 }
 
+/// Parse `?backend=webgl|webgpu|auto` from the page URL (auto = default).
 #[cfg(target_arch = "wasm32")]
-async fn run() -> Result<(), String> {
+fn backend_param() -> String {
     let window = web_sys::window().unwrap();
-    let document = window.document().unwrap();
-    let canvas = document
-        .get_element_by_id("world")
-        .ok_or("missing #world canvas")?
-        .dyn_into::<web_sys::HtmlCanvasElement>()
-        .map_err(|_| "canvas cast failed")?;
+    let loc = js_get(window.as_ref(), "location");
+    let search = js_get(&loc, "search").as_string().unwrap_or_default();
+    for pair in search.trim_start_matches('?').split('&') {
+        if let Some(v) = pair.strip_prefix("backend=") {
+            return v.to_ascii_lowercase();
+        }
+    }
+    "auto".to_string()
+}
 
-    let instance = wgpu::Instance::default();
+/// Try one backend: fresh instance + surface (both are tied to the instance),
+/// adapter compatible with that surface, device, and a surface config.
+#[cfg(target_arch = "wasm32")]
+async fn try_backend(
+    canvas: &web_sys::HtmlCanvasElement,
+    desc: &wgpu::InstanceDescriptor,
+    label: &str,
+) -> Result<
+    (
+        wgpu::Surface<'static>,
+        wgpu::Device,
+        wgpu::Queue,
+        wgpu::SurfaceConfiguration,
+        wgpu::TextureFormat,
+    ),
+    String,
+> {
+    let instance = wgpu::Instance::new(desc);
     let surface = instance
         .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
         .map_err(|e| format!("surface: {e:?}"))?;
@@ -1093,29 +1124,34 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("adapter: {e:?}"))?;
     let info = adapter.get_info();
-    web_sys::console::log_1(&format!("adapter: {} ({:?})", info.name, info.backend).into());
-
+    web_sys::console::log_1(
+        &format!("adapter[{label}]: {} ({:?})", info.name, info.backend).into(),
+    );
     let (device, queue) = adapter
         .request_device(
             &wgpu::DeviceDescriptor {
                 label: None,
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
+                // GL/WebGL2 rejects Limits::default() (e.g. compute workgroup
+                // limit is 0 there); adapter limits = max supported, same on WebGPU.
+                required_limits: adapter.limits(),
                 trace: wgpu::Trace::Off,
                 memory_hints: wgpu::MemoryHints::Performance,
             },
         )
         .await
         .map_err(|e| format!("device: {e:?}"))?;
-
     let caps = surface.get_capabilities(&adapter);
+    if caps.formats.is_empty() {
+        return Err("no surface formats".to_string());
+    }
     let format = caps
         .formats
         .iter()
         .copied()
         .find(|f| f.is_srgb())
         .unwrap_or(caps.formats[0]);
-    let (w, h) = canvas_size(&canvas);
+    let (w, h) = canvas_size(canvas);
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
@@ -1123,10 +1159,74 @@ async fn run() -> Result<(), String> {
         height: h,
         present_mode: wgpu::PresentMode::Fifo,
         desired_maximum_frame_latency: 2,
-        alpha_mode: caps.alpha_modes[0],
+        alpha_mode: caps
+            .alpha_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Auto),
         view_formats: vec![],
     };
     surface.configure(&device, &config);
+    Ok((surface, device, queue, config, format))
+}
+
+/// Acquire surface/device/queue/config, honouring `?backend=`:
+/// webgl = GL only, webgpu = WebGPU only, auto (default) = WebGPU then GL.
+#[cfg(target_arch = "wasm32")]
+async fn acquire_gpu(
+    canvas: &web_sys::HtmlCanvasElement,
+) -> Result<
+    (
+        wgpu::Surface<'static>,
+        wgpu::Device,
+        wgpu::Queue,
+        wgpu::SurfaceConfiguration,
+        wgpu::TextureFormat,
+    ),
+    String,
+> {
+    let webgpu_desc = || wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::BROWSER_WEBGPU,
+        ..Default::default()
+    };
+    let gl_desc = || wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::GL,
+        ..Default::default()
+    };
+    let candidates: Vec<(&str, wgpu::InstanceDescriptor)> = match backend_param().as_str() {
+        "webgl" => vec![("webgl", gl_desc())],
+        "webgpu" => vec![("webgpu", webgpu_desc())],
+        _ => vec![("webgpu", webgpu_desc()), ("webgl", gl_desc())],
+    };
+    let mut last_err = String::new();
+    for (label, desc) in &candidates {
+        match try_backend(canvas, desc, label).await {
+            Ok(gpu) => {
+                web_sys::console::log_1(&format!("gpu backend ready: {label}").into());
+                return Ok(gpu);
+            }
+            Err(e) => {
+                web_sys::console::log_1(&format!("gpu backend {label} failed: {e}").into());
+                last_err = format!("{label}: {e}");
+            }
+        }
+    }
+    Err(format!(
+        "WebGPU/WebGL2 unavailable in this browser — try recent Chrome/Edge/Firefox/Safari ({last_err})"
+    ))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn run() -> Result<(), String> {
+    let window = web_sys::window().unwrap();
+    let document = window.document().unwrap();
+    let canvas = document
+        .get_element_by_id("world")
+        .ok_or("missing #world canvas")?
+        .dyn_into::<web_sys::HtmlCanvasElement>()
+        .map_err(|_| "canvas cast failed")?;
+
+    let (surface, device, queue, config, format) = acquire_gpu(&canvas).await?;
 
     let mut world = crate::world::World::load_default();
     let mut scenery =
@@ -1138,6 +1238,7 @@ async fn run() -> Result<(), String> {
     scenery.resize(&device, config.width, config.height);
     let aircraft = crate::aircraft_render::AircraftRenderer::new(&device, &queue, format);
     let suit_r = crate::suit_render::SuitRenderer::new(&device, &queue, format, world_ref);
+    let cockpit_r = crate::cockpit_render::CockpitRenderer::new(&device, &queue, format);
     let mut flight = crate::flight::Flight::new(world_ref);
     flight.reset(Mode::Takeoff, 0, 0);
     let mut suit = crate::suit::SuitFlight::new(world_ref);
@@ -1158,6 +1259,7 @@ async fn run() -> Result<(), String> {
             scenery,
             aircraft,
             suit_r,
+            cockpit_r,
             flight,
             suit,
             world: world_ref,
@@ -1188,6 +1290,7 @@ async fn run() -> Result<(), String> {
     STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
             st.apply_quality();
+            st.terrain.set_gold(if st.prefs.gold { 0.7 } else { 0.0 });
             st.sync_settings_texts();
         }
     });

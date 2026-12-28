@@ -127,6 +127,129 @@
         { "type": "screenshot", "name": "craft-halcyon-h1-hover.png" }
       ],
       "screenshot": "craft-halcyon-h1-hover.png"
+    },
+    {
+      "id": "view-cockpit-swift",
+      "enabled": true,
+      "description": "Swift S4 cockpit view: click #fly, wait for fly event to drain before any advance, pushEvent camera, wait, screenshot cockpit view, assert state=flying.",
+      "url": "/?qa&manual",
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "click", "selector": "#fly" },
+        { "type": "wait", "ms": 800 },
+        { "type": "pushEvent", "name": "camera" },
+        { "type": "wait", "ms": 600 },
+        { "type": "screenshot", "name": "view-cockpit-swift.png" },
+        { "type": "assert", "path": "state", "equals": "flying" }
+      ],
+      "screenshot": "view-cockpit-swift.png"
+    },
+    {
+      "id": "view-visor-suit",
+      "enabled": true,
+      "description": "Halcyon suit visor view (craftNext x3 -> craft 3): click #fly, wait for fly event to drain, pushEvent camera to visor, wait, screenshot, assert kind=suit.",
+      "url": "/?qa&manual",
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "click", "selector": "#craftPicker [data-action=\"craftNext\"]" },
+        { "type": "click", "selector": "#craftPicker [data-action=\"craftNext\"]" },
+        { "type": "click", "selector": "#craftPicker [data-action=\"craftNext\"]" },
+        { "type": "click", "selector": "#fly" },
+        { "type": "wait", "ms": 800 },
+        { "type": "pushEvent", "name": "camera" },
+        { "type": "wait", "ms": 600 },
+        { "type": "screenshot", "name": "view-visor-suit.png" },
+        { "type": "assert", "path": "kind", "equals": "suit" }
+      ],
+      "screenshot": "view-visor-suit.png"
+    },
+    {
+      "id": "crash-dive-swift",
+      "enabled": true,
+      "description": "Swift S4 crash dive: click #fly, wait for fly event to drain, setInput pitch=-1/power=1/throttle=1 (cumulative patch re-applied per advance chunk), deterministic 20 s advance into sea/terrain, wait for crash dialog RAF frame, assert crash notEmpty, screenshot.",
+      "url": "/?qa&manual",
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "click", "selector": "#fly" },
+        { "type": "wait", "ms": 900 },
+        { "type": "setInput", "state": { "pitch": -1, "power": 1, "throttle": 1 } },
+        { "type": "advance", "seconds": 20 },
+        { "type": "assert", "path": "crash", "notEmpty": true },
+        { "type": "wait", "ms": 800 },
+        { "type": "screenshot", "name": "crash-dive-swift.png" }
+      ],
+      "screenshot": "crash-dive-swift.png"
+    },
+    {
+      "id": "course-start-swift",
+      "enabled": true,
+      "description": "Swift S4 course start (modeNext x3): click #fly, wait for fly event to drain, full throttle/power, deterministic 12 s advance (crosses gate 0 at z=1620 from spawn z=2280, so courseIndex advances 0->1 and the clock starts), assert courseIndex=1 and no crash, screenshot.",
+      "url": "/?qa&manual",
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "click", "selector": "#modePicker [data-action=\"modeNext\"]" },
+        { "type": "click", "selector": "#modePicker [data-action=\"modeNext\"]" },
+        { "type": "click", "selector": "#modePicker [data-action=\"modeNext\"]" },
+        { "type": "click", "selector": "#fly" },
+        { "type": "wait", "ms": 800 },
+        { "type": "setInput", "state": { "power": 1, "throttle": 1 } },
+        { "type": "advance", "seconds": 12 },
+        { "type": "assert", "path": "courseIndex", "equals": 1 },
+        { "type": "assert", "path": "crash", "equals": "" },
+        { "type": "screenshot", "name": "course-start-swift.png" }
+      ],
+      "screenshot": "course-start-swift.png"
+    },
+    {
+      "id": "settings-dialog",
+      "enabled": true,
+      "description": "Settings dialog from home (no fly): evaluate-click button[data-action=settings], wait, screenshot, assert state=home.",
+      "url": "/?qa&manual",
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "evaluate", "fn": "(() => { const b = document.querySelector('button[data-action=\"settings\"]'); if (!b) return false; b.click(); return true; })()" },
+        { "type": "wait", "ms": 600 },
+        { "type": "screenshot", "name": "settings-dialog.png" },
+        { "type": "assert", "path": "state", "equals": "home" }
+      ],
+      "screenshot": "settings-dialog.png"
+    },
+    {
+      "id": "pause-dialog",
+      "enabled": true,
+      "description": "Pause dialog: click #fly, wait for fly event to drain, Escape key, wait, assert paused=true, screenshot, pushEvent resume, wait, assert paused=false.",
+      "url": "/?qa&manual",
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 1500,
+      "requiresSkyfly": true,
+      "steps": [
+        { "type": "click", "selector": "#fly" },
+        { "type": "wait", "ms": 900 },
+        { "type": "key", "key": "Escape" },
+        { "type": "wait", "ms": 600 },
+        { "type": "assert", "path": "paused", "equals": true },
+        { "type": "screenshot", "name": "pause-dialog.png" },
+        { "type": "pushEvent", "name": "resume" },
+        { "type": "wait", "ms": 400 },
+        { "type": "assert", "path": "paused", "equals": false }
+      ],
+      "screenshot": "pause-dialog.png"
     }
   ]
 }

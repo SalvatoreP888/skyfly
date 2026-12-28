@@ -6,10 +6,22 @@
 //!   from `World::height`. Positions are stored world-space; the vertex
 //!   shader subtracts the camera position (camera-relative rendering), so
 //!   large world coordinates never reach the GPU as view-space floats.
+//! - Near patch: a dynamic 16 m-resolution patch (129x129 verts, 2048 m
+//!   across) centred on the camera XZ snapped to the 16 m grid, drawn over
+//!   the far mesh at +0.25 m with an 8 m edge skirt. It is rebuilt only
+//!   when the camera has moved >=8 m from the last patch centre, resampling
+//!   a cloned copy of the world's heightfield. Patch vertices are stored
+//!   relative to the patch origin and a second uniform buffer carries
+//!   `camPos - patchOrigin`, so the same terrain shader works unchanged.
 //! - Sea: one 48 km quad at y=0, procedurally wave-perturbed in the
 //!   fragment shader (no textures).
 //! - Sky: a fullscreen triangle drawn FIRST (depth compare `Always`,
 //!   depth write off), golden-hour gradient + sun disc/glow + dither.
+//! - Clouds: ~90 camera-facing billboard quads (y 700-1100 m) with a soft
+//!   procedural puff texture, toroidally wrapped around the camera inside
+//!   the vertex shader, warm sun tint, horizon/vertical distance fades,
+//!   depth test on / depth write off, drawn after terrain + sea.
+//! - Gold factor: see [`TerrainRenderer::set_gold`].
 //!
 //! Camera convention for [`Camera`]:
 //! - `yaw` (rad): 0 faces -Z; positive yaw turns toward +X, i.e.
@@ -40,9 +52,35 @@ const FAR: f32 = 100_000.0;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Golden-hour sun direction (normalised in `new`/`render` uniform fill).
 const SUN_DIR: [f32; 3] = [0.706, 0.269, -0.655]; // TS golden-hour sun (sky.ts uSun gold)
+/// Default gold factor (see `TerrainRenderer::set_gold`).
 const GOLD: f32 = 0.7;
-/// Uniform buffer size: mat4 + 5 vec4 = 64 + 80 = 144, round up a little.
+/// Uniform buffer size: mat4 + 6 vec4 = 64 + 96 = 160.
 const UNIFORM_SIZE: u64 = 160;
+
+// ---- near patch ----
+/// Patch cells per side: 128 cells @16 m = 2048 m across.
+const PATCH_CELLS: usize = 128;
+/// Patch vertices per side (cells + 1); grid-aligned to heightfield nodes.
+const PATCH_N: usize = PATCH_CELLS + 1;
+/// Half the patch span in metres (patch origin = centre - 1024 m).
+const PATCH_HALF_M: f64 = 1024.0;
+/// Vertical lift over the far mesh to avoid z-fighting where it overlaps.
+const PATCH_Y: f64 = 0.25;
+/// Edge skirt drop: outer-ring verts duplicated 8 m below the surface.
+const PATCH_SKIRT_DROP: f32 = 8.0;
+/// Rebuild when the camera moved at least this far (half a cell) from the
+/// last patch centre.
+const PATCH_REBUILD_DIST: f64 = 8.0;
+const PATCH_MAIN_VERTS: usize = PATCH_N * PATCH_N;
+/// Perimeter verts on a 129-side ring: 4*129 - 4 corners counted twice.
+const PATCH_RING_VERTS: usize = 4 * PATCH_N - 4;
+const PATCH_VERT_COUNT: usize = PATCH_MAIN_VERTS + PATCH_RING_VERTS;
+
+// ---- clouds ----
+/// Billboard cloud count (TS tier count is 91; 91 here too).
+const CLOUD_COUNT: usize = 91;
+/// Cloud puff texture edge length (CPU-generated RGBA8).
+const CLOUD_TEX_SIZE: u32 = 128;
 
 const SHADER: &str = r#"
 struct Uniforms {
@@ -202,6 +240,102 @@ fn sky_fs(v: SkyOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Cloud billboards. Separate module (same `Uniforms` layout as `SHADER`)
+/// so the opaque pipelines never reference the `@group(1)` texture/sampler.
+/// Billboard expansion uses the existing `cam_right` / `cam_up` uniforms.
+/// Cloud centres live in world space on the 32768 m torus; the vertex
+/// shader wraps `centre - camPos` into +/-16384 m so the nearest toroidal
+/// copy of each cloud is always the one drawn around the camera.
+const CLOUD_SHADER: &str = r#"
+struct Uniforms {
+    view_proj: mat4x4<f32>,
+    cam_pos: vec4<f32>,
+    sun_dir: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    cam_fwd: vec4<f32>,
+    params: vec4<f32>, // x: tan(fov_y/2), y: aspect, z: time, w: gold
+}
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(1) @binding(0) var puff_tex: texture_2d<f32>;
+@group(1) @binding(1) var puff_smp: sampler;
+
+fn horizon_color(dir: vec3<f32>) -> vec3<f32> {
+    let s = clamp(dot(dir, u.sun_dir.xyz), 0.0, 1.0);
+    let blue = mix(vec3<f32>(0.798, 0.85, 0.861), vec3<f32>(1.0, 0.934, 0.798), pow(s, 5.0) * 0.85);
+    let gold = mix(vec3<f32>(0.793, 0.71, 0.653), vec3<f32>(1.0, 0.772, 0.511), pow(s, 3.5));
+    return mix(blue, gold, u.params.w);
+}
+
+fn wrap_delta(d: f32) -> f32 {
+    return d - 32768.0 * floor((d + 16384.0) / 32768.0);
+}
+
+struct CloudIn {
+    @location(0) center: vec3<f32>,
+    @location(1) corner: vec2<f32>,
+    @location(2) size: vec2<f32>,
+    @location(3) params: vec2<f32>, // x: uv rotation angle, y: alpha scale
+}
+struct CloudOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) center_rel: vec3<f32>,
+    @location(2) fade: f32,
+}
+@vertex
+fn cloud_vs(input: CloudIn) -> CloudOut {
+    var out: CloudOut;
+    let rel_center = vec3<f32>(
+        wrap_delta(input.center.x - u.cam_pos.x),
+        input.center.y - u.cam_pos.y,
+        wrap_delta(input.center.z - u.cam_pos.z));
+    let world_rel = rel_center
+        + u.cam_right.xyz * (input.corner.x * input.size.x)
+        + u.cam_up.xyz * (input.corner.y * input.size.y);
+    out.clip = u.view_proj * vec4<f32>(world_rel, 1.0);
+    let ca = cos(input.params.x);
+    let sa = sin(input.params.x);
+    let rotated = vec2<f32>(
+        input.corner.x * ca - input.corner.y * sa,
+        input.corner.x * sa + input.corner.y * ca);
+    out.uv = rotated * 0.88 + vec2<f32>(0.5, 0.5);
+    let dist = length(rel_center);
+    var fade = input.params.y;
+    // Fade out toward the horizon ring (fully gone by ~16 km).
+    fade *= 1.0 - smoothstep(9000.0, 16000.0, dist);
+    // Fade out once the camera climbs above the cloud layer.
+    fade *= smoothstep(-500.0, -80.0, rel_center.y);
+    // Fade in with distance so flying through a billboard never pops.
+    fade *= smoothstep(120.0, 700.0, dist);
+    out.fade = clamp(fade, 0.0, 1.0);
+    out.center_rel = rel_center;
+    return out;
+}
+@fragment
+fn cloud_fs(v: CloudOut) -> @location(0) vec4<f32> {
+    let tex = textureSample(puff_tex, puff_smp, v.uv);
+    let a = tex.a * v.fade;
+    if (a < 0.004) {
+        discard;
+    }
+    let dist = length(v.center_rel);
+    let view_dir = v.center_rel / max(dist, 1.0);
+    let gold = u.params.w;
+    // tex.r is the puff luminance baked CPU-side (bright cores / tops).
+    let lum = clamp(tex.r, 0.0, 1.0);
+    var col = mix(vec3<f32>(0.54, 0.58, 0.66), vec3<f32>(0.98, 0.97, 0.95), lum);
+    // Warm forward-scattered sun tint, stronger looking toward the sun.
+    let sun_amt = pow(clamp(dot(view_dir, u.sun_dir.xyz), 0.0, 1.0), 3.0);
+    let sun_tint = mix(vec3<f32>(1.0, 0.95, 0.88), vec3<f32>(1.0, 0.70, 0.44), gold);
+    col = mix(col * 0.82, col * sun_tint * 1.12, clamp(0.30 + 0.70 * sun_amt, 0.0, 1.0));
+    // Blend toward the horizon colour with distance (same haze rate as terrain).
+    let haze_f = clamp((1.0 - exp(-dist * 0.00008)) * 0.55, 0.0, 0.6);
+    col = mix(col, horizon_color(view_dir), haze_f);
+    return vec4<f32>(col, a);
+}
+"#;
+
 pub struct TerrainRenderer {
     queue: wgpu::Queue,
     uniform_buf: wgpu::Buffer,
@@ -214,6 +348,30 @@ pub struct TerrainRenderer {
     terrain_index_count: u32,
     sea_vertex_buf: wgpu::Buffer,
     sea_index_buf: wgpu::Buffer,
+    /// Gold factor 0..1 (default [`GOLD`]); see `set_gold`.
+    gold: f32,
+    // ---- near patch ----
+    /// Cloned heightfield used to resample the patch (16.7 MB at 2048^2).
+    heights: Vec<f32>,
+    /// False if the cloned heights did not match the 2048x2048 world grid.
+    patch_enabled: bool,
+    patch_uniform_buf: wgpu::Buffer,
+    patch_bind_group: wgpu::BindGroup,
+    patch_vertex_buf: wgpu::Buffer,
+    patch_index_buf: wgpu::Buffer,
+    patch_index_count: u32,
+    /// World XZ of the patch grid corner (centre - 1024 m), unwrapped.
+    patch_origin: [f64; 2],
+    /// Snapped centre the current patch was built for (world XZ, unwrapped).
+    patch_center: [f64; 2],
+    patch_built: bool,
+    // ---- clouds ----
+    cloud_pipeline: wgpu::RenderPipeline,
+    cloud_bind_group: wgpu::BindGroup,
+    cloud_vertex_buf: wgpu::Buffer,
+    cloud_index_buf: wgpu::Buffer,
+    cloud_index_count: u32,
+    _cloud_tex: wgpu::Texture,
     _depth_tex: Option<wgpu::Texture>,
     depth_view: Option<wgpu::TextureView>,
     depth_size: (u32, u32),
@@ -343,6 +501,165 @@ impl TerrainRenderer {
             true,
         );
 
+        // ---- clouds: billboard pipeline + puff texture ----
+        let cloud_tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("cloud-tex-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let cloud_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("cloud-pipeline-layout"),
+            bind_group_layouts: &[&bind_layout, &cloud_tex_layout],
+            push_constant_ranges: &[],
+        });
+        let cloud_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("terrain-clouds"),
+            source: wgpu::ShaderSource::Wgsl(CLOUD_SHADER.into()),
+        });
+        let cloud_layout = wgpu::VertexBufferLayout {
+            array_stride: 36,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                wgpu::VertexAttribute { offset: 0, shader_location: 0, format: wgpu::VertexFormat::Float32x3 },
+                wgpu::VertexAttribute { offset: 12, shader_location: 1, format: wgpu::VertexFormat::Float32x2 },
+                wgpu::VertexAttribute { offset: 20, shader_location: 2, format: wgpu::VertexFormat::Float32x2 },
+                wgpu::VertexAttribute { offset: 28, shader_location: 3, format: wgpu::VertexFormat::Float32x2 },
+            ],
+        };
+        let cloud_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let cloud_target = [Some(wgpu::ColorTargetState {
+            format,
+            blend: Some(cloud_blend),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let cloud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("clouds"),
+            layout: Some(&cloud_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &cloud_shader,
+                entry_point: Some("cloud_vs"),
+                compilation_options: Default::default(),
+                buffers: &[cloud_layout],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &cloud_shader,
+                entry_point: Some("cloud_fs"),
+                compilation_options: Default::default(),
+                targets: &cloud_target,
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            cache: None,
+            multiview: None,
+        });
+
+        let (puff_bytes, puff_w, puff_h) = cloud_puff_texture();
+        let cloud_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cloud-puff"),
+            size: wgpu::Extent3d { width: puff_w, height: puff_h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &cloud_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &puff_bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(puff_w * 4),
+                rows_per_image: Some(puff_h),
+            },
+            wgpu::Extent3d { width: puff_w, height: puff_h, depth_or_array_layers: 1 },
+        );
+        let cloud_tex_view = cloud_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let cloud_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("cloud-puff-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            lod_min_clamp: 0.0,
+            lod_max_clamp: 1.0,
+            compare: None,
+            anisotropy_clamp: 1,
+            border_color: None,
+        });
+        let cloud_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cloud-tex-bg"),
+            layout: &cloud_tex_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&cloud_tex_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&cloud_sampler) },
+            ],
+        });
+        let (cloud_verts, cloud_indices) = cloud_geometry();
+        let cloud_index_count = cloud_indices.len() as u32;
+        let cloud_vertex_buf = buffer_from_f32s(device, "cloud-verts", &cloud_verts);
+        let cloud_index_buf = buffer_from_u32s(device, "cloud-indices", &cloud_indices);
+
+        // ---- patch uniforms (same layout; cam_pos rewritten per frame) ----
+        let patch_uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("terrain-patch-uniforms"),
+            size: UNIFORM_SIZE,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let patch_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terrain-patch-uniforms-bg"),
+            layout: &bind_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: patch_uniform_buf.as_entire_binding(),
+            }],
+        });
+
         // ---- terrain mesh: step 8 of the 16 m grid = 128 m cells ----
         const N: usize = 257; // vertices per side, spans -HALF..=+HALF
         const STEP: f64 = 128.0;
@@ -393,6 +710,42 @@ impl TerrainRenderer {
         let sea_vertex_buf = buffer_from_f32s(device, "sea-verts", &sea_verts);
         let sea_index_buf = buffer_from_u32s(device, "sea-indices", &sea_indices);
 
+        // ---- near patch: static index buffer + preallocated vertex buf ----
+        // Indices never depend on position, so they are built once here;
+        // only the vertex buffer is rewritten on rebuild.
+        let mut patch_indices: Vec<u32> = Vec::with_capacity(PATCH_CELLS * PATCH_CELLS * 6 + PATCH_RING_VERTS * 6);
+        for j in 0..PATCH_CELLS {
+            for i in 0..PATCH_CELLS {
+                let k = (j * PATCH_N + i) as u32;
+                let s = PATCH_N as u32;
+                patch_indices.extend_from_slice(&[k, k + s, k + 1, k + 1, k + s, k + s + 1]);
+            }
+        }
+        let ring = patch_ring();
+        for r in 0..ring.len() {
+            let (ai, aj) = ring[r];
+            let (bi, bj) = ring[(r + 1) % ring.len()];
+            let top_a = (aj * PATCH_N + ai) as u32;
+            let top_b = (bj * PATCH_N + bi) as u32;
+            let skirt_a = (PATCH_MAIN_VERTS + r) as u32;
+            let skirt_b = (PATCH_MAIN_VERTS + (r + 1) % ring.len()) as u32;
+            patch_indices.extend_from_slice(&[top_a, top_b, skirt_a, top_b, skirt_b, skirt_a]);
+        }
+        let patch_index_count = patch_indices.len() as u32;
+        let patch_index_buf = buffer_from_u32s(device, "patch-indices", &patch_indices);
+        let patch_vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("patch-verts"),
+            size: (PATCH_VERT_COUNT * 9 * 4) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Clone the heightfield for patch resampling. `World::heights` is
+        // public and always 2048x2048; guard anyway so a malformed world
+        // disables the patch instead of panicking in grid_index.
+        let patch_enabled = world.heights.len() == crate::world::N * crate::world::N;
+        let heights = world.heights.clone();
+
         Self {
             queue: queue.clone(),
             uniform_buf,
@@ -405,10 +758,97 @@ impl TerrainRenderer {
             terrain_index_count,
             sea_vertex_buf,
             sea_index_buf,
+            gold: GOLD,
+            heights,
+            patch_enabled,
+            patch_uniform_buf,
+            patch_bind_group,
+            patch_vertex_buf,
+            patch_index_buf,
+            patch_index_count,
+            patch_origin: [0.0, 0.0],
+            patch_center: [0.0, 0.0],
+            patch_built: false,
+            cloud_pipeline,
+            cloud_bind_group,
+            cloud_vertex_buf,
+            cloud_index_buf,
+            cloud_index_count,
+            _cloud_tex: cloud_tex,
             _depth_tex: None,
             depth_view: None,
             depth_size: (0, 0),
         }
+    }
+
+    /// Sets the golden-hour factor mixed through the sky, sea and terrain
+    /// shading (`u.params.w` in the shaders).
+    ///
+    /// Semantics: the value is passed straight through as the gold mix
+    /// factor, clamped to `0..=1`.
+    /// - `0.0` = neutral daylight (no golden tint),
+    /// - `1.0` = full golden-hour tint,
+    /// - `0.7` (the default) = the original baked-in golden-hour look.
+    ///
+    /// Non-finite values are ignored (the previous factor is kept).
+    /// Takes effect on the next [`Self::render`] call.
+    pub fn set_gold(&mut self, gold: f32) {
+        if gold.is_finite() {
+            self.gold = gold.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Current gold factor (see [`Self::set_gold`]); default `0.7`.
+    pub fn gold(&self) -> f32 {
+        self.gold
+    }
+
+    /// Rebuilds the near patch for the snapped centre `(center_x, center_z)`
+    /// (world XZ on the 16 m grid, unwrapped). Resamples `self.heights` at
+    /// heightfield nodes (patch verts are grid-aligned, so node heights are
+    /// exact), recomputes normals/colours with the same ramp as the far
+    /// mesh, adds the skirt ring, and uploads the vertex buffer.
+    /// Called from `render` only when the camera moved >=8 m from the last
+    /// centre (or on the first frame).
+    fn rebuild_patch(&mut self, center_x: f64, center_z: f64) {
+        if !self.patch_enabled {
+            return;
+        }
+        let origin_x = center_x - PATCH_HALF_M;
+        let origin_z = center_z - PATCH_HALF_M;
+        let gi0 = ((origin_x + crate::world::HALF) / crate::world::CELL).round() as i64;
+        let gj0 = ((origin_z + crate::world::HALF) / crate::world::CELL).round() as i64;
+        let mut verts: Vec<f32> = Vec::with_capacity(PATCH_VERT_COUNT * 9);
+        for j in 0..PATCH_N {
+            for i in 0..PATCH_N {
+                let lx = (-PATCH_HALF_M + i as f64 * crate::world::CELL) as f32;
+                let lz = (-PATCH_HALF_M + j as f64 * crate::world::CELL) as f32;
+                let v = patch_vertex(&self.heights, gi0 + i as i64, gj0 + j as i64, lx, lz, 0.0);
+                verts.extend_from_slice(&v);
+            }
+        }
+        for (i, j) in patch_ring() {
+            let lx = (-PATCH_HALF_M + i as f64 * crate::world::CELL) as f32;
+            let lz = (-PATCH_HALF_M + j as f64 * crate::world::CELL) as f32;
+            let v = patch_vertex(
+                &self.heights,
+                gi0 + i as i64,
+                gj0 + j as i64,
+                lx,
+                lz,
+                PATCH_SKIRT_DROP,
+            );
+            verts.extend_from_slice(&v);
+        }
+        debug_assert_eq!(verts.len(), PATCH_VERT_COUNT * 9);
+        let mut bytes = Vec::with_capacity(verts.len() * 4);
+        for v in &verts {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        self.queue.write_buffer(&self.patch_vertex_buf, 0, &bytes);
+        self.patch_origin = [origin_x, origin_z];
+        self.patch_center = [center_x, center_z];
+        self.patch_built = true;
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -438,7 +878,9 @@ impl TerrainRenderer {
         cam: &Camera,
         time: f32,
     ) {
-        let Some(depth_view) = self.depth_view.as_ref() else {
+        // Cloned (refcounted) so the &mut self patch rebuild below does not
+        // conflict with a borrow of the depth view held across it.
+        let Some(depth_view) = self.depth_view.clone() else {
             return; // resize() must be called with the view size first
         };
 
@@ -474,16 +916,67 @@ impl TerrainRenderer {
         ];
         let view_proj = mat_mul(&proj, &view_m);
 
+        // Near patch: rebuild only when the camera moved >=8 m (half a
+        // cell) from the last snapped centre, or on the first frame. The
+        // snapped centre is the nearest 16 m grid point to the camera XZ.
+        if self.patch_enabled {
+            let snap = |c: f64| {
+                ((c + crate::world::HALF) / crate::world::CELL).round() * crate::world::CELL
+                    - crate::world::HALF
+            };
+            let cam_x = cam.pos[0] as f64;
+            let cam_z = cam.pos[2] as f64;
+            let need_rebuild = !self.patch_built
+                || (cam_x - self.patch_center[0]).abs() >= PATCH_REBUILD_DIST
+                || (cam_z - self.patch_center[1]).abs() >= PATCH_REBUILD_DIST;
+            if need_rebuild {
+                self.rebuild_patch(snap(cam_x), snap(cam_z));
+            }
+        }
+
         let sl = norm3(SUN_DIR);
         let mut data = [0u8; UNIFORM_SIZE as usize];
-        put_mat4x4(&mut data, 0, &view_proj);
-        put_vec4(&mut data, 64, [cam.pos[0], cam.pos[1], cam.pos[2], 0.0]);
-        put_vec4(&mut data, 80, [sl[0], sl[1], sl[2], GOLD]);
-        put_vec4(&mut data, 96, [right[0], right[1], right[2], 0.0]);
-        put_vec4(&mut data, 112, [up[0], up[1], up[2], 0.0]);
-        put_vec4(&mut data, 128, [fwd[0], fwd[1], fwd[2], 0.0]);
-        put_vec4(&mut data, 144, [tan_half, aspect, time, GOLD]);
+        fill_uniforms(
+            &mut data,
+            &view_proj,
+            [cam.pos[0], cam.pos[1], cam.pos[2]],
+            &sl,
+            self.gold,
+            right,
+            up,
+            fwd,
+            tan_half,
+            aspect,
+            time,
+        );
         self.queue.write_buffer(&self.uniform_buf, 0, &data);
+
+        // Patch uniforms: identical except cam_pos is relative to the patch
+        // origin, matching the origin-relative patch vertices. The shared
+        // view_proj still applies because (world-origin)-(cam-origin) is
+        // exactly (world-cam).
+        if self.patch_enabled && self.patch_built {
+            let patch_cam = [
+                (cam.pos[0] as f64 - self.patch_origin[0]) as f32,
+                cam.pos[1],
+                (cam.pos[2] as f64 - self.patch_origin[1]) as f32,
+            ];
+            let mut pdata = [0u8; UNIFORM_SIZE as usize];
+            fill_uniforms(
+                &mut pdata,
+                &view_proj,
+                patch_cam,
+                &sl,
+                self.gold,
+                right,
+                up,
+                fwd,
+                tan_half,
+                aspect,
+                time,
+            );
+            self.queue.write_buffer(&self.patch_uniform_buf, 0, &pdata);
+        }
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("terrain-sky-sea"),
@@ -497,7 +990,7 @@ impl TerrainRenderer {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
+                view: &depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Discard,
@@ -524,6 +1017,24 @@ impl TerrainRenderer {
         pass.set_vertex_buffer(0, self.terrain_vertex_buf.slice(..));
         pass.set_index_buffer(self.terrain_index_buf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.terrain_index_count, 0, 0..1);
+
+        // Near 16 m patch over the far mesh (same pipeline, patch uniforms).
+        if self.patch_enabled && self.patch_built {
+            pass.set_pipeline(&self.terrain_pipeline);
+            pass.set_bind_group(0, &self.patch_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.patch_vertex_buf.slice(..));
+            pass.set_index_buffer(self.patch_index_buf.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.patch_index_count, 0, 0..1);
+        }
+
+        // Clouds: transparent billboards over terrain+sea, depth test on,
+        // depth write off, using the main (world-space camera) uniforms.
+        pass.set_pipeline(&self.cloud_pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(1, &self.cloud_bind_group, &[]);
+        pass.set_vertex_buffer(0, self.cloud_vertex_buf.slice(..));
+        pass.set_index_buffer(self.cloud_index_buf.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..self.cloud_index_count, 0, 0..1);
     }
 }
 
@@ -570,6 +1081,197 @@ fn put_mat4x4(buf: &mut [u8], offset: usize, m: &[[f32; 4]; 4]) {
             put_f32(buf, offset + (c * 4 + r) * 4, m[r][c]);
         }
     }
+}
+
+/// Fills one `UNIFORM_SIZE` uniform blob. `cam_pos` is whatever the
+/// consuming pipeline expects: world camera for sky/sea/terrain/clouds,
+/// camera-minus-patch-origin for the near patch.
+#[allow(clippy::too_many_arguments)]
+fn fill_uniforms(
+    data: &mut [u8],
+    view_proj: &[[f32; 4]; 4],
+    cam_pos: [f32; 3],
+    sun: &[f32; 3],
+    gold: f32,
+    right: [f32; 3],
+    up: [f32; 3],
+    fwd: [f32; 3],
+    tan_half: f32,
+    aspect: f32,
+    time: f32,
+) {
+    put_mat4x4(data, 0, view_proj);
+    put_vec4(data, 64, [cam_pos[0], cam_pos[1], cam_pos[2], 0.0]);
+    put_vec4(data, 80, [sun[0], sun[1], sun[2], gold]);
+    put_vec4(data, 96, [right[0], right[1], right[2], 0.0]);
+    put_vec4(data, 112, [up[0], up[1], up[2], 0.0]);
+    put_vec4(data, 128, [fwd[0], fwd[1], fwd[2], 0.0]);
+    put_vec4(data, 144, [tan_half, aspect, time, gold]);
+}
+
+/// Perimeter grid coords of the patch in ring order (clockwise from the
+/// -Z edge), used for both the skirt vertices and the skirt indices.
+fn patch_ring() -> Vec<(usize, usize)> {
+    let mut ring = Vec::with_capacity(PATCH_RING_VERTS);
+    for i in 0..PATCH_N {
+        ring.push((i, 0));
+    }
+    for j in 1..PATCH_N {
+        ring.push((PATCH_N - 1, j));
+    }
+    for i in (0..PATCH_N - 1).rev() {
+        ring.push((i, PATCH_N - 1));
+    }
+    for j in (1..PATCH_N - 1).rev() {
+        ring.push((0, j));
+    }
+    debug_assert_eq!(ring.len(), PATCH_RING_VERTS);
+    ring
+}
+
+/// One patch vertex sampled from the cloned heightfield at grid node
+/// `(gi, gj)`. `(lx, lz)` are origin-relative coords; `y_drop` lowers the
+/// vertex (skirt ring). Colours/normals reuse the far-mesh logic exactly:
+/// central differences at 16 m spacing, then `terrain_color`. The colour
+/// position args are wrapped to +/-16384 m to match the far mesh at the
+/// seam overhang. Toroidal index wrapping handles the world edge.
+fn patch_vertex(heights: &[f32], gi: i64, gj: i64, lx: f32, lz: f32, y_drop: f32) -> [f32; 9] {
+    let h = |i: i64, j: i64| heights[crate::world::grid_index(i, j)] as f64;
+    let hc = h(gi, gj);
+    let dx = (h(gi + 1, gj) - h(gi - 1, gj)) / (2.0 * crate::world::CELL);
+    let dz = (h(gi, gj + 1) - h(gi, gj - 1)) / (2.0 * crate::world::CELL);
+    let inv = 1.0 / (1.0 + dx * dx + dz * dz).sqrt();
+    let (nx, ny, nz) = (-dx * inv, inv, -dz * inv);
+    let slope = 1.0 - ny;
+    let wx = crate::world::wrap(crate::world::world_x(gi));
+    let wz = crate::world::wrap(crate::world::world_x(gj));
+    let c = terrain_color(hc, slope, wx, wz);
+    [
+        lx,
+        (hc + PATCH_Y - y_drop as f64) as f32,
+        lz,
+        nx as f32,
+        ny as f32,
+        nz as f32,
+        c[0],
+        c[1],
+        c[2],
+    ]
+}
+
+/// Tiny deterministic LCG so cloud placement / puff blobs are identical
+/// on every run and platform (no rand dependency).
+struct Lcg(u32);
+
+impl Lcg {
+    fn next_f32(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(1664525).wrapping_add(1013904223);
+        (self.0 >> 8) as f32 / 16777216.0
+    }
+    fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.next_f32()
+    }
+}
+
+/// Cloud billboard geometry: [`CLOUD_COUNT`] expanded quads (no instancing,
+/// 364 verts total). Cloud centres are deterministic pseudo-random in a
+/// +/-14000 m ring at y 700-1100 m. Per-vertex data: centre (world),
+/// corner (-0.5..0.5), size (m), (uv rotation angle, alpha scale).
+/// The scale parameter s in 300..900 m gives quad size s*1.9 x s*0.72.
+fn cloud_geometry() -> (Vec<f32>, Vec<u32>) {
+    let mut rng = Lcg(0xC10D_5EED);
+    let mut verts: Vec<f32> = Vec::with_capacity(CLOUD_COUNT * 4 * 9);
+    let mut indices: Vec<u32> = Vec::with_capacity(CLOUD_COUNT * 6);
+    const CORNERS: [[f32; 2]; 4] = [
+        [-0.5, -0.5],
+        [0.5, -0.5],
+        [-0.5, 0.5],
+        [0.5, 0.5],
+    ];
+    for _ in 0..CLOUD_COUNT {
+        let ang = rng.range(0.0, std::f32::consts::TAU);
+        // sqrt() = uniform over the disc; 1200 m inner radius keeps the
+        // densest band off the exact camera column.
+        let r = 1200.0 + 12800.0 * rng.next_f32().sqrt();
+        let cx = ang.cos() * r;
+        let cz = ang.sin() * r;
+        let cy = rng.range(700.0, 1100.0);
+        let s = rng.range(300.0, 900.0);
+        let size = [s * 1.9, s * 0.72];
+        // Small tilts mostly; +pi flips the puff upside down for variety.
+        let mut rot = rng.range(-0.5, 0.5);
+        if rng.next_f32() < 0.5 {
+            rot += std::f32::consts::PI;
+        }
+        let alpha = rng.range(0.55, 1.0);
+        let base = verts.len() / 9;
+        for corner in CORNERS {
+            verts.extend_from_slice(&[cx, cy, cz, corner[0], corner[1], size[0], size[1], rot, alpha]);
+        }
+        let b = base as u32;
+        indices.extend_from_slice(&[b, b + 2, b + 1, b + 1, b + 2, b + 3]);
+    }
+    (verts, indices)
+}
+
+/// CPU-generated soft puff texture: sum of horizontal elliptical
+/// gaussians with an elliptical edge falloff (alpha is 0 at the borders).
+/// RGB carries luminance (bright cores, brighter toward uv.y = 1 which is
+/// the top of the billboard); A carries coverage. Deterministic blobs.
+fn cloud_puff_texture() -> (Vec<u8>, u32, u32) {
+    let size = CLOUD_TEX_SIZE as usize;
+    struct Blob {
+        cx: f32,
+        cy: f32,
+        sx: f32,
+        sy: f32,
+        w: f32,
+    }
+    let mut rng = Lcg(0xB10B_5EED);
+    let mut blobs: Vec<Blob> = Vec::with_capacity(16);
+    for _ in 0..16 {
+        let sx = rng.range(0.10, 0.24);
+        blobs.push(Blob {
+            cx: rng.range(0.24, 0.76),
+            cy: rng.range(0.36, 0.64),
+            sx,
+            sy: sx * rng.range(0.45, 0.65),
+            w: rng.range(0.5, 1.0),
+        });
+    }
+    // One strong central mass so every cloud reads as a single puff.
+    blobs.push(Blob { cx: 0.5, cy: 0.5, sx: 0.26, sy: 0.15, w: 1.0 });
+
+    let mut out = vec![0u8; size * size * 4];
+    for py in 0..size {
+        let v = (py as f32 + 0.5) / size as f32;
+        for px in 0..size {
+            let u = (px as f32 + 0.5) / size as f32;
+            let mut sum = 0.0f32;
+            for b in &blobs {
+                let du = (u - b.cx) / b.sx;
+                let dv = (v - b.cy) / b.sy;
+                sum += b.w * (-(du * du + dv * dv)).exp();
+            }
+            // Elliptical edge falloff: guarantees a clean transparent border.
+            let eu = (u - 0.5) / 0.48;
+            let ev = (v - 0.5) / 0.38;
+            let edge_d = (eu * eu + ev * ev).sqrt();
+            let edge_t = ((edge_d - 0.72) / 0.28).clamp(0.0, 1.0);
+            let edge_fade = 1.0 - edge_t * edge_t * (3.0 - 2.0 * edge_t);
+            let lum = (sum * 0.72).clamp(0.0, 1.0);
+            // Brighter toward the top of the billboard (uv.y -> 1).
+            let shade = (lum * (0.78 + 0.38 * v)).clamp(0.0, 1.0);
+            let alpha = (lum * 1.15).clamp(0.0, 1.0) * edge_fade;
+            let at = (py * size + px) * 4;
+            let g = (shade * 255.0).round() as u8;
+            out[at] = g;
+            out[at + 1] = g;
+            out[at + 2] = g;
+            out[at + 3] = (alpha * 255.0).round() as u8;
+        }
+    }
+    (out, CLOUD_TEX_SIZE, CLOUD_TEX_SIZE)
 }
 
 fn mat_mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {

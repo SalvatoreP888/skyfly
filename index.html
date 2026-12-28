@@ -252,13 +252,13 @@
         setTimeout(() => clearInterval(rs), 30000)
       } catch (e) {
         console.error(e)
-        const msg = 'WebGPU unavailable in this browser — see console (Chrome/Edge WebGPU required in this milestone)'
+        const msg = 'WebGPU/WebGL2 unavailable in this browser — see console (recent Chrome/Edge/Firefox/Safari required)'
         if (loading) loading.textContent = msg
         const legacy = document.getElementById('hud')
         if (legacy) legacy.textContent = msg
         if (loader) loader.hidden = true
         try {
-          window.__skyflyHud?.notice('WebGPU unavailable — see console', true, 8000)
+          window.__skyflyHud?.notice('WebGPU/WebGL2 unavailable — see console', true, 8000)
         } catch {}
       }
     </script>
