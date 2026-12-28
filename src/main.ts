@@ -13,6 +13,7 @@ import { EngineAudio } from './ui/sound'
 import { Controls } from './ui/input'
 import { $, modeKeys, modes, shell, head, help, item, btn } from './ui/layout'
 import { icon } from './ui/icons'
+import { bestTimes } from './prefs'
 
 type State = 'home' | 'flying' | 'pause' | 'crash' | 'finish' | 'settings' | 'map' | 'controls'
 type Prefs = {
@@ -31,11 +32,12 @@ const prefs: Prefs = {
   sound: true,
   gold: true,
   fps: false,
-  best: [0, 0],
+  best: bestTimes(undefined, FLEET.length),
 }
 const store = 'sunward.aster.v1'
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem(store) || '{}'))
+  prefs.best = bestTimes(prefs.best, FLEET.length)
 } catch {}
 const save = () => {
   try {

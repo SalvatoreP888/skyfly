@@ -15,6 +15,7 @@ import { GATES, stamp, Course } from '../src/simulation/course'
 import { strips, toStrip, bridge, HALF, PERIOD, wrap } from '../src/simulation/world'
 import { DEG, rng } from '../src/simulation/math'
 import { loadWorld } from './world'
+import { bestTimes } from '../src/prefs'
 
 const world = loadWorld()
 const f = new Flight(world)
@@ -52,6 +53,11 @@ assert.equal(world.hit(bridge.x, bridge.h + 50, bridge.z, 1), '')
 assert.equal(world.hit(bridge.x, bridge.h - 28, bridge.z, 1), '')
 for (const s of strips) near(world.height(s.x, s.z), s.alt)
 assert.equal(stamp(59.999), '1:00.00')
+assert.deepEqual(bestTimes([61.2, 64.9], 3), [61.2, 64.9, 0])
+assert.deepEqual(bestTimes([61.2], 3), [61.2, 0, 0])
+assert.deepEqual(bestTimes(undefined, 3), [0, 0, 0])
+assert.deepEqual(bestTimes('oops', 3), [0, 0, 0])
+assert.deepEqual(bestTimes([-4, NaN, '12'], 3), [0, 0, 12])
 const free = []
 const fields = []
 for (const [craft, p] of FLEET.entries()) {
