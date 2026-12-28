@@ -10,14 +10,59 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 pub mod aircraft_render;
+pub mod audio;
+pub mod camera;
 pub mod course;
 pub mod flight;
+pub mod hud;
 pub mod math;
+pub mod prefs;
 pub mod scenery_render;
 pub mod suit;
 pub mod suit_render;
 pub mod terrain_render;
 pub mod world;
+
+/// Course needs the TS `Flyer` contract; the suit tracks the same fields.
+/// `crash()` only gates emptiness in course logic, so map to a static label.
+impl flight::Flyer for suit::SuitFlight<'_> {
+    fn pos(&self) -> math::Vec3 {
+        self.pos
+    }
+    fn previous(&self) -> math::Vec3 {
+        self.previous
+    }
+    fn time(&self) -> f64 {
+        self.time
+    }
+    fn crash(&self) -> &'static str {
+        if self.crash.is_empty() {
+            ""
+        } else {
+            "crash"
+        }
+    }
+    fn craft(&self) -> usize {
+        self.craft
+    }
+    fn reset(&mut self, mode: Mode, craft: usize, field: usize) {
+        suit::SuitFlight::reset(self, mode, craft, field)
+    }
+    fn relaunch(&mut self, anchor: math::Vec3, target: math::Vec3) {
+        suit::SuitFlight::relaunch(self, anchor, target)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Dialog {
+    None,
+    Pause,
+    Crash,
+    Finish,
+    Settings,
+    Controls,
+    Map,
+}
 
 use flight::{Command, Mode};
 
@@ -32,11 +77,21 @@ struct State {
     suit_r: crate::suit_render::SuitRenderer,
     flight: crate::flight::Flight<'static>,
     suit: crate::suit::SuitFlight<'static>,
+    world: &'static crate::world::World,
+    prefs: crate::prefs::Prefs,
+    audio: crate::audio::AudioEngine,
+    chase: crate::camera::ChaseCamera,
+    course: crate::course::Course,
     flying: bool,
     craft: usize,
     menu_mode: usize,
     field: usize,
-    cockpit: bool,
+    dialog: Dialog,
+    cam_view: u8, // 0 chase, 1 cockpit (aircraft), 2 visor (suit)
+    brake_now: bool,
+    crashed_shown: bool,
+    finished_shown: bool,
+    suit_detail: u8,
     acc: f64,
     last_ms: f64,
     frames: u64,
@@ -75,25 +130,287 @@ impl State {
             self.flight.reset(mode, self.craft, self.field);
         }
         self.acc = 0.0;
+        self.course.reset();
+        if self.menu_mode == 3 {
+            self.scenery.set_course(Some(0));
+        } else {
+            self.scenery.set_course(None);
+        }
+        self.crashed_shown = false;
+        self.finished_shown = false;
+        self.chase.set_suit_rig(self.craft == 3);
+        let t = self.cam_target();
+        self.chase.reset(&t);
+        glue_set_kind(match self.craft {
+            2 => "jet",
+            3 => "suit",
+            _ => "prop",
+        });
+        self.show_dialog(Dialog::None);
+    }
+
+    fn cam_target(&self) -> crate::camera::CamTarget {
+        if self.craft == 3 {
+            let s = &self.suit;
+            crate::camera::CamTarget {
+                pos: [s.pos.x, s.pos.y, s.pos.z],
+                vel: [s.vel.x, s.vel.y, s.vel.z],
+                yaw: s.yaw,
+                pitch: s.gamma,
+                bank: s.bank,
+                speed: s.speed,
+                mach: s.suit.mach,
+                boosting: s.suit.boosting,
+                mode: match self.cam_view {
+                    2 => crate::camera::CamMode::Visor,
+                    1 => crate::camera::CamMode::Cockpit,
+                    _ => crate::camera::CamMode::Chase,
+                },
+            }
+        } else {
+            let f = &self.flight;
+            let hsp = (f.vel.x * f.vel.x + f.vel.z * f.vel.z).sqrt();
+            crate::camera::CamTarget {
+                pos: [f.pos.x, f.pos.y, f.pos.z],
+                vel: [f.vel.x, f.vel.y, f.vel.z],
+                yaw: f.course,
+                pitch: (f.vel.y).atan2(hsp.max(0.01)),
+                bank: f.bank,
+                speed: f.speed,
+                mach: f.speed / 343.0,
+                boosting: f.burner > 0.02,
+                mode: if self.cam_view == 1 {
+                    crate::camera::CamMode::Cockpit
+                } else {
+                    crate::camera::CamMode::Chase
+                },
+            }
+        }
+    }
+
+    fn apply_quality(&mut self) {
+        match self.prefs.quality {
+            1 => {
+                self.scenery.set_detail(3270);
+                self.suit_detail = 0;
+            }
+            2 => {
+                self.scenery.set_detail(5650);
+                self.suit_detail = 2;
+            }
+            _ => {
+                self.scenery.set_detail(4720);
+                self.suit_detail = 1;
+            }
+        }
+    }
+
+    fn sync_settings_texts(&self) {
+        hud_set_text(
+            "settingQuality",
+            match self.prefs.quality {
+                1 => "Economy",
+                2 => "High",
+                _ => "Auto",
+            },
+        );
+        hud_set_text("settingLight", if self.prefs.gold { "Golden hour" } else { "Daylight" });
+        hud_set_text("settingSound", if self.prefs.sound { "On" } else { "Off" });
+        hud_set_text("settingInvert", if self.prefs.invert { "Down to climb" } else { "Up to climb" });
+        hud_set_text(
+            "settingUnits",
+            if self.prefs.metric { "km/h \u{b7} metres" } else { "Knots / feet" },
+        );
+        hud_set_text("settingFps", if self.prefs.fps { "On" } else { "Off" });
+        set_hidden("fps", !self.prefs.fps);
+    }
+
+    fn show_dialog(&mut self, d: Dialog) {
+        self.dialog = d;
+        set_hidden("panel", d == Dialog::None);
+        set_hidden("dialogPause", d != Dialog::Pause);
+        set_hidden("dialogCrash", d != Dialog::Crash);
+        set_hidden("dialogFinish", d != Dialog::Finish);
+        set_hidden("dialogSettings", d != Dialog::Settings);
+        set_hidden("dialogControls", d != Dialog::Controls);
+        set_hidden("dialogMap", d != Dialog::Map);
+        match d {
+            Dialog::Pause => {
+                let mname = if self.craft == 3 {
+                    SUIT_MODE_NAMES[self.menu_mode]
+                } else {
+                    MODE_NAMES[self.menu_mode]
+                };
+                hud_set_text(
+                    "pauseSummary",
+                    &format!("{} \u{b7} {}", CRAFT_NAMES[self.craft], mname),
+                );
+                set_hidden("pauseRetry", !(self.menu_mode == 3 && self.course.index > 0));
+            }
+            Dialog::Crash => {
+                set_hidden("crashRetry", self.menu_mode != 3);
+            }
+            Dialog::Settings => self.sync_settings_texts(),
+            Dialog::Map => self.draw_chart(),
+            _ => {}
+        }
+    }
+
+    fn go_home(&mut self) {
+        self.flying = false;
+        self.scenery.set_course(None);
+        self.show_dialog(Dialog::None);
+    }
+
+    fn draw_chart(&self) {
+        let window = web_sys::window().unwrap();
+        let doc = match window.document() {
+            Some(d) => d,
+            None => return,
+        };
+        let el = match doc.get_element_by_id("chart") {
+            Some(e) => e,
+            None => return,
+        };
+        let canvas = match el.dyn_into::<web_sys::HtmlCanvasElement>() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let ctx = js_call1(&canvas.into(), "getContext", &JsValue::from_str("2d"));
+        if ctx.is_null() || ctx.is_undefined() {
+            return;
+        }
+        let set_fill = |c: &str| {
+            js_sys::Reflect::set(&ctx, &JsValue::from_str("fillStyle"), &JsValue::from_str(c)).ok();
+        };
+        let n = 128u32;
+        let cell = 1024.0 / n as f64;
+        for iz in 0..n {
+            for ix in 0..n {
+                let wx = -16384.0 + (ix as f64 + 0.5) * (32768.0 / n as f64);
+                let wz = -16384.0 + (iz as f64 + 0.5) * (32768.0 / n as f64);
+                let h = self.world.height(wx, wz);
+                set_fill(if h < 0.0 {
+                    "#24506e"
+                } else if h < 25.0 {
+                    "#8a9a6a"
+                } else if h < 300.0 {
+                    "#5d7a52"
+                } else if h < 900.0 {
+                    "#7d7466"
+                } else {
+                    "#e8e4da"
+                });
+                js_call4(&ctx, "fillRect", ix as f64 * cell, iz as f64 * cell, cell + 0.5, cell + 0.5);
+            }
+        }
+        // Strip markers + player dot.
+        let to_px = |wx: f64, wz: f64| ((wx + 16384.0) / 32768.0 * 1024.0, (wz + 16384.0) / 32768.0 * 1024.0);
+        set_fill("#ffffff");
+        for st in crate::world::STRIPS.iter() {
+            let (px, pz) = to_px(st.x, st.z);
+            js_call4(&ctx, "fillRect", px - 3.0, pz - 3.0, 6.0, 6.0);
+        }
+        let (pos, _yaw) = if self.craft == 3 {
+            (self.suit.pos, self.suit.yaw)
+        } else {
+            (self.flight.pos, self.flight.course)
+        };
+        let (px, pz) = to_px(crate::world::wrap(pos.x), crate::world::wrap(pos.z));
+        set_fill("#ffb84d");
+        js_call4(&ctx, "fillRect", px - 4.0, pz - 4.0, 8.0, 8.0);
+        if self.menu_mode == 3 {
+            if let Some(g) = self.course.target() {
+                set_fill("#ff5d5d");
+                let (gx, gz) = to_px(g.pos.x, g.pos.z);
+                js_call4(&ctx, "fillRect", gx - 5.0, gz - 5.0, 10.0, 10.0);
+            }
+        }
+    }
+
+    fn on_gate_passed(&mut self) {
+        self.audio.gate_ping();
+        if self.course.complete() {
+            self.scenery.set_course(None);
+        } else {
+            self.scenery.set_course(Some(self.course.index));
+        }
+        let t = if self.craft == 3 { self.suit.time } else { self.flight.time };
+        crate::hud::notice(
+            &format!("Gate {} \u{b7} {}", self.course.index, crate::course::stamp(t)),
+            false,
+            1800.0,
+        );
+    }
+
+    fn check_crash_finish(&mut self) {
+        let crashed = if self.craft == 3 {
+            !self.suit.crash.is_empty()
+        } else {
+            !self.flight.crash.is_empty()
+        };
+        if crashed && !self.crashed_shown {
+            self.crashed_shown = true;
+            let label = if self.craft == 3 {
+                self.suit.crash.clone()
+            } else {
+                self.flight.crash.to_string()
+            };
+            hud_set_text("crashReason", &label);
+            let suggestion = if label.to_lowercase().contains("water") {
+                "Touch down gently on a runway \u{2014} water ends the flight."
+            } else if label.contains("stall") {
+                "Ease off the climb and add power to recover."
+            } else if label.contains("tree") || label.contains("Tower") || label.contains("pier") {
+                "Keep clear of towers, trees and the bridge."
+            } else {
+                "Ease off, add power, and try again."
+            };
+            hud_set_text("crashSuggestion", suggestion);
+            self.audio.crash();
+            self.show_dialog(Dialog::Crash);
+            return;
+        }
+        if self.menu_mode == 3 && self.course.complete() && !self.finished_shown {
+            self.finished_shown = true;
+            let secs = self.course.finish;
+            if self.prefs.record_best(self.craft, secs) {
+                self.prefs.save();
+            }
+            let best = self.prefs.best[self.craft];
+            hud_set_text(
+                "finishSummary",
+                &format!(
+                    "14 gates \u{b7} {} \u{b7} Best {}",
+                    crate::course::stamp(secs),
+                    crate::course::stamp(best)
+                ),
+            );
+            self.audio.sting();
+            self.show_dialog(Dialog::Finish);
+        }
     }
 
     fn frame(&mut self, time_ms: f64) {
         self.frames += 1;
+        let mut fps_now = 0.0f64;
         if self.last_log_ms == 0.0 {
             self.last_log_ms = time_ms;
         } else if time_ms - self.last_log_ms >= 1000.0 {
-            let fps = self.frames as f64 * 1000.0 / (time_ms - self.last_log_ms);
-            web_sys::console::log_1(&format!("skyfly-rust fps={fps:.1}").into());
+            fps_now = self.frames as f64 * 1000.0 / (time_ms - self.last_log_ms);
+            web_sys::console::log_1(&format!("skyfly-rust fps={fps_now:.1}").into());
             self.frames = 0;
             self.last_log_ms = time_ms;
         }
         let dt = ((time_ms - self.last_ms) / 1000.0).clamp(0.0, 0.1);
         self.last_ms = time_ms;
         self.handle_events();
+        let frozen = self.dialog != Dialog::None;
 
-        if self.flying {
+        if self.flying && !frozen {
             self.acc += dt;
             let cmd = read_command();
+            self.brake_now = cmd.brake;
             let mut steps = 0;
             while self.acc >= flight::DT && steps < 12 {
                 if self.craft == 3 {
@@ -103,11 +420,22 @@ impl State {
                 }
                 self.acc -= flight::DT;
                 steps += 1;
+                if self.menu_mode == 3 && !self.course.complete() {
+                    let passed = if self.craft == 3 {
+                        self.course.tick(&self.suit)
+                    } else {
+                        self.course.tick(&self.flight)
+                    };
+                    if passed {
+                        self.on_gate_passed();
+                    }
+                }
             }
             if steps == 12 {
                 self.acc = 0.0;
             }
-        } else {
+            self.check_crash_finish();
+        } else if !self.flying {
             // Menu idle: keep the suit gently hovering for the hero shot.
             for _ in 0..2 {
                 self.suit.step(&Command::neutral(), flight::DT);
@@ -115,9 +443,12 @@ impl State {
         }
         self.sync_dom_mode();
         if self.flying {
-            self.update_hud();
+            self.update_hud_full();
         } else {
             self.update_menu_texts();
+        }
+        if self.prefs.fps && fps_now > 0.0 {
+            hud_set_text("fps", &format!("{fps_now:.0} fps"));
         }
 
         let frame_tex = match self.surface.get_current_texture() {
@@ -133,15 +464,23 @@ impl State {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         let t = (time_ms / 1000.0) as f32;
-        let cam = self.camera(t);
+        let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
+        let cam = if self.flying {
+            let target = self.cam_target();
+            let cdt = if frozen { 0.0 } else { dt };
+            self.chase.update(cdt, &target, self.world, aspect)
+        } else {
+            crate::camera::menu_camera(t, aspect)
+        };
         self.terrain.render(&mut encoder, &view, &cam, t);
         self.scenery.render(&mut encoder, &view, &cam, t);
-        if self.craft != 3 {
+        if self.craft != 3 && self.cam_view == 0 {
             self.aircraft
                 .render(&mut encoder, &view, &cam, &self.flight, self.craft.min(2), t);
         }
-        if self.craft == 3 || !self.flying {
-            self.suit_r.render(&mut encoder, &view, &cam, &self.suit, t, 2);
+        if (self.craft == 3 && self.cam_view != 2) || !self.flying {
+            self.suit_r
+                .render(&mut encoder, &view, &cam, &self.suit, t, self.suit_detail);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
         frame_tex.present();
@@ -157,73 +496,125 @@ impl State {
         }
     }
 
-    fn camera(&self, t: f32) -> crate::terrain_render::Camera {
-        let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
-        if !self.flying {
-            // Menu orbit: wide, high hero shot over Port Sol so the
-            // orbit never clips the woodland around the airfield.
-            let ang = 0.7 + t * 0.03;
-            let cx = (ang.cos() * 1500.0) as f32;
-            let cz = (ang.sin() * 1500.0) as f32;
-            let cy = 620.0 + (t * 0.11).sin() * 90.0;
-            let (tx, ty, tz) = (0.0f32, 40.0f32, 0.0f32);
-            let (dx, dy, dz) = (tx - cx, ty - cy, tz - cz);
-            let dl = (dx * dx + dy * dy + dz * dz).sqrt().max(1.0);
-            return crate::terrain_render::Camera {
-                pos: [cx, cy, cz],
-                yaw: dx.atan2(-dz),
-                pitch: (dy / dl).asin(),
-                fov_y: 0.86,
-                aspect,
-            };
-        }
-        let (pos, yaw, speed) = if self.craft == 3 {
-            (self.suit.pos, self.suit.yaw, self.suit.vel.length())
-        } else {
-            (self.flight.pos, self.flight.course, self.flight.speed)
-        };
-        let (dist, height) = if self.cockpit {
-            (0.4f32, 0.85f32)
-        } else if self.craft == 3 {
-            (3.4 + speed.min(200.0) as f32 * 0.004, 1.1f32)
-        } else {
-            (9.0 + speed.min(200.0) as f32 * 0.01, 2.6f32)
-        };
-        let (sy, cy) = yaw.sin_cos();
-        let fx = sy as f32;
-        let fz = (-cy) as f32;
-        let cam_pos = [
-            pos.x as f32 - fx * dist,
-            pos.y as f32 + height,
-            pos.z as f32 - fz * dist,
-        ];
-        let (tx, ty, tz) = (pos.x as f32, pos.y as f32 + 0.6, pos.z as f32);
-        let (dx, dy, dz) = (tx - cam_pos[0], ty - cam_pos[1], tz - cam_pos[2]);
-        let dl = (dx * dx + dy * dy + dz * dz).sqrt().max(1.0);
-        crate::terrain_render::Camera {
-            pos: cam_pos,
-            yaw: dx.atan2(-dz),
-            pitch: (dy / dl).asin(),
-            fov_y: if self.craft == 3 { 1.0 } else { 0.98 },
-            aspect,
-        }
-    }
-
     fn handle_events(&mut self) {
-        for ev in drain_events() {
+        let events = drain_events();
+        if events.is_empty() {
+            return;
+        }
+        self.audio.unlock();
+        for ev in events {
             match ev.as_str() {
                 "fly" | "enter" if !self.flying => {
                     self.flying = true;
+                    self.audio.ui_click();
                     self.reset_active();
                 }
-                "home" | "back" if self.flying => {
-                    self.flying = false;
+                "enter" | "resume" if self.dialog == Dialog::Finish => {
+                    self.show_dialog(Dialog::None);
                 }
-                "camera" => {
-                    self.cockpit = !self.cockpit;
+                "resume" if self.dialog != Dialog::None => {
+                    self.show_dialog(Dialog::None);
+                }
+                "pause" => {
+                    if self.dialog == Dialog::Pause {
+                        self.show_dialog(Dialog::None);
+                    } else if self.flying && self.dialog == Dialog::None {
+                        self.show_dialog(Dialog::Pause);
+                    }
+                }
+                "back" => match self.dialog {
+                    Dialog::Pause | Dialog::Settings | Dialog::Controls | Dialog::Map | Dialog::Finish => {
+                        self.show_dialog(Dialog::None);
+                    }
+                    Dialog::Crash => self.go_home(),
+                    Dialog::None if self.flying => self.show_dialog(Dialog::Pause),
+                    _ => {}
+                },
+                "home" if self.flying => self.go_home(),
+                "camera" if self.flying => {
+                    self.cam_view = if self.craft == 3 {
+                        if self.cam_view == 0 { 2 } else { 0 }
+                    } else if self.cam_view == 0 {
+                        1
+                    } else {
+                        0
+                    };
+                    let t = self.cam_target();
+                    self.chase.reset(&t);
                 }
                 "reset" if self.flying => {
                     self.reset_active();
+                }
+                "retry" if self.flying && self.menu_mode == 3 => {
+                    if self.craft == 3 {
+                        self.course.retry(&mut self.suit);
+                    } else {
+                        self.course.retry(&mut self.flight);
+                    }
+                    self.crashed_shown = false;
+                    self.show_dialog(Dialog::None);
+                    let t = self.cam_target();
+                    self.chase.reset(&t);
+                }
+                "settings" => self.show_dialog(Dialog::Settings),
+                "controls" => self.show_dialog(Dialog::Controls),
+                "map" if self.flying => self.show_dialog(Dialog::Map),
+                "hud" if self.flying => {
+                    if let Some(el) = web_sys::window()
+                        .unwrap()
+                        .document()
+                        .and_then(|d| d.get_element_by_id("instruments"))
+                    {
+                        let hidden = el.has_attribute("hidden");
+                        if hidden {
+                            el.remove_attribute("hidden").ok();
+                        } else {
+                            el.set_attribute("hidden", "").ok();
+                        }
+                    }
+                }
+                "quality" => {
+                    self.prefs.quality = (self.prefs.quality + 1) % 3;
+                    self.apply_quality();
+                    self.prefs.save();
+                    self.sync_settings_texts();
+                }
+                "light" => {
+                    self.prefs.gold = !self.prefs.gold;
+                    self.prefs.save();
+                    self.sync_settings_texts();
+                }
+                "sound" => {
+                    self.prefs.sound = !self.prefs.sound;
+                    self.audio.set_muted(!self.prefs.sound);
+                    self.prefs.save();
+                    self.sync_settings_texts();
+                }
+                "invert" => {
+                    self.prefs.invert = !self.prefs.invert;
+                    glue_set_invert(self.prefs.invert);
+                    self.prefs.save();
+                    self.sync_settings_texts();
+                }
+                "units" => {
+                    self.prefs.metric = !self.prefs.metric;
+                    self.prefs.save();
+                    self.sync_settings_texts();
+                }
+                "fps" => {
+                    self.prefs.fps = !self.prefs.fps;
+                    self.prefs.save();
+                    self.sync_settings_texts();
+                }
+                "fullscreen" => {
+                    if let Some(doc) = web_sys::window().unwrap().document() {
+                        if let Some(el) = doc.document_element() {
+                            let _ = js_call0(&el.unchecked_into::<JsValue>(), "requestFullscreen");
+                        }
+                    }
+                }
+                "clearPin" => {
+                    hud_set_text("pinLabel", "");
                 }
                 "craftNext" if !self.flying => {
                     self.craft = (self.craft + 1) % 4;
@@ -284,27 +675,112 @@ impl State {
         };
         hud_set_text("modeName", mname);
         hud_set_text("fieldName", crate::world::STRIPS[self.field].name);
+        set_hidden("fieldPicker", !(self.menu_mode == 1 || self.menu_mode == 2));
+        // body.suit class for suit-specific CSS (touch controls etc.)
+        if let Some(doc) = web_sys::window().unwrap().document() {
+            if let Some(body) = doc.body() {
+                let bv: JsValue = body.unchecked_into();
+                let cl = js_get(&bv, "classList");
+                js_call2(
+                    &cl,
+                    "toggle",
+                    &JsValue::from_str("suit"),
+                    &JsValue::from_bool(self.craft == 3),
+                );
+            }
+        }
+        let best = self.prefs.best[self.craft];
+        let course_desc = if best > 0.0 {
+            format!("14 gates \u{b7} Best {}", crate::course::stamp(best))
+        } else {
+            "14 gates \u{b7} Beat the clock".to_string()
+        };
+        let touch = input_touch();
+        let desc = if self.craft == 3 {
+            match self.menu_mode {
+                0 => "Thruster suit \u{b7} 6DOF hover + supersonic boost \u{b7} Start airborne".to_string(),
+                1 => if touch { "Slide ALT up to lift off.".into() } else { "Hold F to lift off.".into() },
+                2 => "Hover down to the pad and land.".into(),
+                _ => course_desc,
+            }
+        } else {
+            let p = &crate::flight::FLEET[self.craft];
+            let cruise = if self.prefs.metric {
+                format!("{} km/h", (p.cruise * 3.6).round() as i64)
+            } else {
+                format!("{} kt", (p.cruise * 1.94384).round() as i64)
+            };
+            match self.menu_mode {
+                0 => format!("{} \u{b7} {} cruise \u{b7} Start airborne", p.type_, cruise),
+                1 => if touch { "Slide THR up to take off.".into() } else { "Press F for takeoff power.".into() },
+                2 => "Line up, touch down and brake.".into(),
+                _ => course_desc,
+            }
+        };
+        hud_set_text("description", &desc);
     }
 
-    fn update_hud(&self) {
-        let (speed, alt, vsi) = if self.craft == 3 {
-            (
-                self.suit.vel.length(),
-                self.suit.pos.y - 0.97,
-                self.suit.vel.y,
-            )
+    fn update_hud_full(&mut self) {
+        let course_time = if self.menu_mode == 3 {
+            if self.craft == 3 {
+                self.course.elapsed(&self.suit)
+            } else {
+                self.course.elapsed(&self.flight)
+            }
         } else {
-            (self.flight.speed, self.flight.pos.y, self.flight.vel.y)
+            0.0
         };
-        hud_set_text("speed", &format!("{}", (speed * 1.94384).round() as i64));
-        hud_set_text("altitude", &format!("{}", (alt * 3.28084).round() as i64));
-        hud_set_text(
-            "vsi",
-            &format!("{}{} FPM", if vsi >= 0.0 { "+" } else { "" }, (vsi * 196.85 / 10.0).round() as i64 * 10),
-        );
+        let best = self.prefs.best[self.craft];
+        let opts = crate::hud::HudOpts {
+            metric: self.prefs.metric,
+            course_index: if self.menu_mode == 3 && !self.course.complete() {
+                Some(self.course.index)
+            } else {
+                None
+            },
+            course_time,
+            course_best: if best > 0.0 { Some(best) } else { None },
+            course_finished: self.menu_mode == 3 && self.course.complete(),
+        };
         if self.craft == 3 {
-            hud_set_text("stabChipText", if self.suit.stabilizer { "ON" } else { "OFF" });
+            crate::hud::update_suit(&self.suit, self.world, &opts);
+        } else {
+            crate::hud::update_aircraft(&self.flight, self.world, &opts);
         }
+        // Audio telemetry frame.
+        let frame = if self.craft == 3 {
+            let t = &self.suit.suit;
+            crate::audio::AudioFrame {
+                kind: 2,
+                speed: self.suit.vel.length(),
+                throttle: self.suit.throttle,
+                burner: 0.0,
+                brake: t.braking,
+                rpm: self.suit.engine,
+                mach: t.mach,
+                boosting: t.boosting,
+                braking: t.braking,
+                gliding: t.gliding,
+                grounded: self.suit.ground,
+                boost_charge: t.charge,
+            }
+        } else {
+            crate::audio::AudioFrame {
+                kind: if self.craft == 2 { 1 } else { 0 },
+                speed: self.flight.speed,
+                throttle: self.flight.throttle,
+                burner: self.flight.burner,
+                brake: self.brake_now,
+                rpm: self.flight.engine,
+                mach: self.flight.speed / 343.0,
+                boosting: self.flight.burner > 0.02,
+                braking: self.brake_now,
+                gliding: false,
+                grounded: self.flight.ground,
+                boost_charge: 0.0,
+            }
+        };
+        self.audio.update(&frame);
     }
 }
 
@@ -402,6 +878,81 @@ fn hud_set_text(id: &str, text: &str) {
     }
 }
 
+
+fn set_hidden(id: &str, hidden: bool) {
+    let window = web_sys::window().unwrap();
+    if let Some(doc) = window.document() {
+        if let Some(el) = doc.get_element_by_id(id) {
+            if hidden {
+                el.set_attribute("hidden", "").ok();
+            } else {
+                el.remove_attribute("hidden").ok();
+            }
+        }
+    }
+}
+
+fn js_call0(obj: &JsValue, name: &str) -> JsValue {
+    match js_get(obj, name).dyn_ref::<js_sys::Function>() {
+        Some(f) => f.call0(obj).unwrap_or(JsValue::NULL),
+        None => JsValue::NULL,
+    }
+}
+
+fn js_call1(obj: &JsValue, name: &str, arg: &JsValue) -> JsValue {
+    match js_get(obj, name).dyn_ref::<js_sys::Function>() {
+        Some(f) => f.call1(obj, arg).unwrap_or(JsValue::NULL),
+        None => JsValue::NULL,
+    }
+}
+
+fn js_call2(obj: &JsValue, name: &str, a: &JsValue, b: &JsValue) -> JsValue {
+    match js_get(obj, name).dyn_ref::<js_sys::Function>() {
+        Some(f) => f.call2(obj, a, b).unwrap_or(JsValue::NULL),
+        None => JsValue::NULL,
+    }
+}
+
+fn js_call4(obj: &JsValue, name: &str, a: f64, b: f64, c: f64, d: f64) -> JsValue {
+    match js_get(obj, name).dyn_ref::<js_sys::Function>() {
+        Some(f) => f
+            .call4(
+                obj,
+                &JsValue::from_f64(a),
+                &JsValue::from_f64(b),
+                &JsValue::from_f64(c),
+                &JsValue::from_f64(d),
+            )
+            .unwrap_or(JsValue::NULL),
+        None => JsValue::NULL,
+    }
+}
+
+fn glue_set_kind(kind: &str) {
+    let window = web_sys::window().unwrap();
+    let input = js_get(window.as_ref(), "__skyflyInput");
+    if !input.is_null() && !input.is_undefined() {
+        js_call1(&input, "setKind", &JsValue::from_str(kind));
+    }
+}
+
+fn glue_set_invert(v: bool) {
+    let window = web_sys::window().unwrap();
+    let input = js_get(window.as_ref(), "__skyflyInput");
+    if !input.is_null() && !input.is_undefined() {
+        js_call1(&input, "setInvert", &JsValue::from_bool(v));
+    }
+}
+
+fn input_touch() -> bool {
+    let window = web_sys::window().unwrap();
+    let state = js_get(window.as_ref(), "__skyflyInputState");
+    if state.is_null() || state.is_undefined() {
+        return false;
+    }
+    js_get(&state, "touch").as_bool().unwrap_or(false)
+}
+
 fn install_qa_bridge() {
     let window = web_sys::window().unwrap();
     let obj = js_sys::Object::new();
@@ -442,6 +993,10 @@ fn qa_read() -> JsValue {
             set(&obj, "vy", JsValue::from_f64(vel.y));
             set(&obj, "crash", JsValue::from_str(if st.craft == 3 { &st.suit.crash } else { st.flight.crash }));
             set(&obj, "throttle", JsValue::from_f64(if st.craft == 3 { st.suit.throttle } else { st.flight.throttle }));
+            set(&obj, "courseIndex", JsValue::from_f64(st.course.index as f64));
+            set(&obj, "courseComplete", JsValue::from_bool(st.course.complete()));
+            set(&obj, "time", JsValue::from_f64(if st.craft == 3 { st.suit.time } else { st.flight.time }));
+            set(&obj, "paused", JsValue::from_bool(st.dialog != Dialog::None));
             if st.craft == 3 {
                 let so = js_sys::Object::new();
                 let t = &st.suit.suit;
@@ -471,6 +1026,13 @@ fn qa_advance(secs: f64, _hz: f64, _paint: bool) {
                     st.suit.step(&cmd, flight::DT);
                 } else {
                     st.flight.step(&cmd);
+                }
+                if st.menu_mode == 3 && !st.course.complete() {
+                    if st.craft == 3 {
+                        st.course.tick(&st.suit);
+                    } else {
+                        st.course.tick(&st.flight);
+                    }
                 }
             }
         }
@@ -581,6 +1143,11 @@ async fn run() -> Result<(), String> {
     let mut suit = crate::suit::SuitFlight::new(world_ref);
     suit.reset(Mode::Free, 3, 0);
 
+    let prefs = crate::prefs::Prefs::load();
+    let invert0 = prefs.invert;
+    let mut audio = crate::audio::AudioEngine::new();
+    audio.set_muted(!prefs.sound);
+
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
             device,
@@ -593,11 +1160,21 @@ async fn run() -> Result<(), String> {
             suit_r,
             flight,
             suit,
+            world: world_ref,
+            prefs,
+            audio,
+            chase: crate::camera::ChaseCamera::new(),
+            course: crate::course::Course::new(),
             flying: false,
             craft: 0,
             menu_mode: 0,
             field: 0,
-            cockpit: false,
+            dialog: Dialog::None,
+            cam_view: 0,
+            brake_now: false,
+            crashed_shown: false,
+            finished_shown: false,
+            suit_detail: 1,
             acc: 0.0,
             last_ms: 0.0,
             frames: 0,
@@ -607,6 +1184,13 @@ async fn run() -> Result<(), String> {
         });
     });
     install_qa_bridge();
+    glue_set_invert(invert0);
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.apply_quality();
+            st.sync_settings_texts();
+        }
+    });
 
     let on_resize = Closure::wrap(Box::new(move || {
         let doc = web_sys::window().unwrap().document().unwrap();
