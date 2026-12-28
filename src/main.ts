@@ -2,7 +2,8 @@ import './style.css'
 import terrainURL from './simulation/isles.bin?url'
 import { Terrain } from './render/terrain'
 import { World, strips } from './simulation/world'
-import { Flight, FixedClock, FLEET, DT, type Flyer } from './simulation/flight'
+import { Flight, FixedClock, CRAFT, DT, type Flyer } from './simulation/flight'
+import { SuitFlight } from './simulation/suit'
 import { GATES, stamp } from './simulation/course'
 import { View } from './render/view'
 import { DrawQueue } from './render/pacing'
@@ -11,7 +12,7 @@ import { clamp, damp } from './simulation/math'
 import { HUD } from './ui/hud'
 import { EngineAudio } from './ui/sound'
 import { Controls } from './ui/input'
-import { $, modeKeys, modes, shell, head, help, item, btn } from './ui/layout'
+import { $, modeKeys, modes, suitedModes, shell, head, help, item, btn } from './ui/layout'
 import { icon } from './ui/icons'
 import { bestTimes } from './prefs'
 
@@ -32,12 +33,12 @@ const prefs: Prefs = {
   sound: true,
   gold: true,
   fps: false,
-  best: bestTimes(undefined, FLEET.length),
+  best: bestTimes(undefined, CRAFT.length),
 }
 const store = 'sunward.aster.v1'
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem(store) || '{}'))
-  prefs.best = bestTimes(prefs.best, FLEET.length)
+  prefs.best = bestTimes(prefs.best, CRAFT.length)
 } catch {}
 const save = () => {
   try {
@@ -65,6 +66,7 @@ async function boot() {
     document.fonts.load('500 16px Plex'),
   ])
   let flight: Flyer = new Flight(world)
+  const newFlyer = () => (CRAFT[craft].kind === 'suit' ? new SuitFlight(world) : new Flight(world))
   const view = new View(canvas, world, cloudAtlas, relief),
     course = view.course,
     clock = new FixedClock()
@@ -95,6 +97,7 @@ async function boot() {
     paintedAt = 0,
     resizePending = true,
     needsPaint = true
+  let audioPrev = { landed: false, bounce: false, boosting: false, water: false }
   let qualityCeiling = 1
   let stats = { fps: 0, ms: 0, calls: 0, triangles: 0, scale: 1 }
   const qualityNames = ['Auto', 'Economy', 'High']
@@ -160,6 +163,7 @@ async function boot() {
     if (Math.abs(old - view.resolution) > 0.015) view.resize()
   }
   function menu() {
+    input.kind = CRAFT[craft].kind
     hud.menu(pickMode(), craft, field, prefs.best[craft], input.touch)
     needsPaint = true
   }
@@ -202,7 +206,7 @@ async function boot() {
       el.classList.add('narrow')
       content =
         head('Paused') +
-        `<p class="summary">${flight.plane.name} · ${modes[flight.mode]}</p>` +
+        `<p class="summary">${flight.plane.name} · ${(flight.plane.kind === 'suit' ? suitedModes : modes)[flight.mode]}</p>` +
         item('resume', 'Resume', 'resume', 'P', true) +
         (flight.mode === 'course' && course.index && !course.complete
           ? item('retry', 'Retry gate  +5s', 'course', 'B')
@@ -216,11 +220,17 @@ async function boot() {
       const retry = flight.mode === 'course' && course.index && !course.complete,
         reason = flight.crash
       const suggestion =
-        reason === 'Hard landing' || reason === 'Unstable approach'
-          ? 'Keep your wings level and ease the nose up before the wheels touch.'
-          : reason === 'Water contact'
-            ? 'Pull up sooner or add power to gain height.'
-            : 'Give yourself room to climb. Release the stick to level your wings.'
+        flight.plane.kind === 'suit'
+          ? reason === 'Water contact'
+            ? 'Hover above the water and pull up before touching the surface.'
+            : reason === 'Hard landing' || reason === 'Tumble'
+              ? 'Ease the sink rate and keep the suit upright before touchdown.'
+              : 'Mind the terrain and keep clear of obstacles in your flight path.'
+          : reason === 'Hard landing' || reason === 'Unstable approach'
+            ? 'Keep your wings level and ease the nose up before the wheels touch.'
+            : reason === 'Water contact'
+              ? 'Pull up sooner or add power to gain height.'
+              : 'Give yourself room to climb. Release the stick to level your wings.'
       content =
         `<div class="dialogHead"><h2>Flight ended</h2></div><p class="summary"><b>${reason}.</b> ${suggestion}</p>` +
         (retry ? item('retry', 'Retry gate  +5s', 'course', 'B', true) : '') +
@@ -256,6 +266,7 @@ async function boot() {
     $('flight').inert = modal
     $('panel').hidden = !modal
     document.body.classList.toggle('cockpit', cockpit && !home)
+    document.body.classList.toggle('visor', cockpit && state === 'flying' && flight.plane.kind === 'suit')
     $('instruments').hidden = hiddenHud && !modal
     $('touch').hidden = modal
     input.active = state === 'flying'
@@ -281,6 +292,7 @@ async function boot() {
   function begin(retry = false) {
     if (retry) course.retry(flight)
     else {
+      if (flight.plane.kind !== CRAFT[craft].kind) flight = newFlyer()
       course.reset()
       flight.reset(pickMode(), craft, field)
       if (state === 'home') {
@@ -289,6 +301,8 @@ async function boot() {
         hud.chart.pin = undefined
       }
     }
+    input.kind = flight.plane.kind
+    audioPrev = { landed: false, bounce: false, boosting: false, water: false }
     hiddenHud = false
     clock.accumulator = 0
     view.reset(flight)
@@ -380,6 +394,7 @@ async function boot() {
     if (id === 'camera' && flying) {
       cockpit = !cockpit
       document.body.classList.toggle('cockpit', cockpit)
+      document.body.classList.toggle('visor', cockpit && flight.plane.kind === 'suit')
       view.reset(flight)
       view.cockpit.last = -1
       hud.nextMap = 0
@@ -411,11 +426,11 @@ async function boot() {
     switch (id) {
       case 'right':
       case 'craftNext':
-        craft = cyclic(craft + 1, FLEET.length)
+        craft = cyclic(craft + 1, CRAFT.length)
         break
       case 'left':
       case 'craftPrev':
-        craft = cyclic(craft - 1, FLEET.length)
+        craft = cyclic(craft - 1, CRAFT.length)
         break
       case 'modeNext':
       case 'down':
@@ -445,6 +460,19 @@ async function boot() {
       cmd ??= input.sample()
       flight.step(cmd)
       cmd.throttle = undefined
+      const st = flight.suit
+      if (st) {
+        // Suit sound one-shots on state edges.
+        if (st.boosting && !audioPrev.boosting) sound.event('boost', 1)
+        if (st.landing === 'bounce' && !audioPrev.bounce) sound.event('bounce', 1)
+        if (flight.ground && flight.landed && !audioPrev.landed)
+          sound.event('land', clamp(flight.landingRate / 4))
+        if (flight.crash === 'Water contact' && !audioPrev.water) sound.event('water', 1)
+        audioPrev.boosting = st.boosting
+        audioPrev.bounce = st.landing === 'bounce'
+        audioPrev.landed = flight.ground && flight.landed
+        audioPrev.water = flight.crash === 'Water contact'
+      }
       if (flight.crash) {
         change('crash')
         return
@@ -578,6 +606,24 @@ async function boot() {
         read: () => ({
           state,
           craft,
+          kind: CRAFT[craft].kind,
+          crafts: CRAFT.length,
+          best: [...prefs.best],
+          suit: flight.suit
+            ? {
+                thrust: flight.suit.thrust,
+                boost: flight.suit.boost,
+                charge: flight.suit.charge,
+                boosting: flight.suit.boosting,
+                gLoad: flight.suit.gLoad,
+                saturation: flight.suit.saturation,
+                landing: flight.suit.landing,
+                idle: flight.suit.idle,
+                mach: flight.suit.mach,
+                speedOfSound: flight.suit.speedOfSound,
+                thruster: [...flight.suit.thruster],
+              }
+            : null,
           issued,
           paintedAt,
           detail: view.detail,

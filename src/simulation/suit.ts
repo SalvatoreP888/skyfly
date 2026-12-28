@@ -656,9 +656,15 @@ export class SuitFlight implements Flyer {
         const capDown = A_DOWN * (1 - precision * 0.75)
         aDes.y = this.liftIn > 0 ? this.liftIn * capUp : this.liftIn * capDown
       }
-      // Soft touchdown assist: cap sink rate near the ground.
-      if (agl < 2.5 && this.vel.y < -1.2 && this.liftIn <= 0) {
-        aDes.y += clamp((-1.2 - this.vel.y) * 3, 0, 6)
+      // Precision descent governor near the ground at low speed: caps the sink
+      // rate along a gentle curve and auto-flares so slow landings settle
+      // softly while fast passes stay the pilot's responsibility.
+      if (precision > 0.05 && this.liftIn <= 0.05) {
+        const vyFloor = -(0.55 + 0.28 * Math.max(0, agl))
+        if (this.vel.y < vyFloor) {
+          const assist = Math.min(A_UP * 1.2, (vyFloor - this.vel.y) * 4.5)
+          aDes.y = Math.max(aDes.y, assist)
+        }
       }
       // Ceiling.
       if (this.pos.y > 4900) {

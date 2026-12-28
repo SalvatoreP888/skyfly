@@ -1,6 +1,6 @@
 # Sunward · Quick flight guide
 
-Open **Sunward.html** in a desktop browser with WebGL 2. Choose **Fly now** for an airborne start. The Swift S4 cruises at about 126 knots. The Petrel P7 has a slower 93-knot cruise and needs less runway. The Kestrel J2 is a jet racer: about 200 knots dry, an afterburner at full power and a high-alpha cobra.
+Open **Sunward.html** in a desktop browser with WebGL 2. Choose **Fly now** for an airborne start. The Swift S4 cruises at about 126 knots. The Petrel P7 has a slower 93-knot cruise and needs less runway. The Kestrel J2 is a jet racer: about 200 knots dry, an afterburner at full power and a high-alpha cobra. The Halcyon H1 is a powered flight suit: hover in place, lean into flight, drop into free fall, and light the overdrive for a supersonic boost dash.
 
 ## Fly with a mouse
 
@@ -18,6 +18,10 @@ You can also hold and drag the left button for a temporary stick. Right-drag to 
 | F | Full power |
 | Shift + ↑ | Stunt: hold with full power and full back for the jet's cobra |
 | Q E | Rudder and taxi steering |
+| Shift | Suit: hold for the supersonic boost dash |
+| W S / F | Suit: climb and sink / full climb |
+| X | Suit: hold to cut the lifters and free-fall |
+| ↑ ↓ ← → or A D | Suit: fly forward/back and strafe |
 | Space | Airbrake or wheel brakes |
 | C | Chase or cockpit view |
 | M | Pause on the flight map and click to mark a destination |
@@ -29,7 +33,7 @@ You can also hold and drag the left button for a temporary stick. Right-drag to 
 
 ## Touch and controller
 
-**On a phone or tablet**, landscape gives the widest view. Use the left stick to fly and the right slider to set power. Drag the open sky to look around. Tap the camera or pause button in the upper right. Hold **Brake** to slow down. In the jet, hold **Stunt** with the slider at the top and the stick pushed fully up (full climb) to hold the cobra. Some file viewers only preview HTML. Open the running game in a WebGL 2 browser.
+**On a phone or tablet**, landscape gives the widest view. Use the left stick to fly and the right slider to set power. Drag the open sky to look around. Tap the camera or pause button in the upper right. Hold **Brake** to slow down. In the jet, hold **Stunt** with the slider at the top and the stick pushed fully up (full climb) to hold the cobra. In the suit the slider becomes **ALT** (up climbs, down sinks, centred holds height), the stick steers forward/back and yaws, and the context button becomes **Boost**. Some file viewers only preview HTML. Open the running game in a WebGL 2 browser.
 
 **With a standard gamepad**, press a button to connect. Use the left stick to fly and the right stick to look. The right trigger adds power and the left trigger reduces it. Use the shoulder buttons for rudder. A starts or brakes, Y switches view, X restarts and Start pauses. Hold **L3** (press the left stick) with the stick pushed fully up (full climb) at full power for the jet's cobra. D-pad Up opens the map in flight. In the menu use the D-pad to change aircraft and flight type.
 
@@ -40,5 +44,6 @@ You can also hold and drag the left button for a temporary stick. Right-drag to 
 - **Landing practice** begins on a stable final approach. Make small corrections and level the wings. Let the plane flare near the runway, then hold the middle mouse button, Space or Brake until stopped. Try a different airfield from the menu.
 - **Channel Run** starts the timer at the first gold ring. The faint rings show the next turns. Each aircraft stores its best time separately when browser storage is available.
 - **Kestrel J2 jet**: push power to 100% and the afterburner lights — faster, louder and thirstier. Climbing at full power is still an ordinary climb. To hold a cobra, hold **Shift** (L3 on a gamepad, or **Stunt** on touch), keep full power and command full climb (**↑** on the keyboard, stick up on a gamepad, stick up on touch, or the pointer high with the mouse): the nose rises to near vertical while the jet keeps moving forward and bleeds speed. Let go and it drops back into normal flight. Release early if you are low.
+- **Halcyon H1 suit**: neutral controls hover and hold altitude. Point where you want to go — forward/strafe demand accelerates, **W/S** (triggers, or the ALT slider) climbs and sinks. On the ground, hold climb to crouch and lift off vertically. **Space/A/Brake** is a hard stop (airbrake plus flare); it lands softly from a gentle sink. Hold **X** (or pull the trigger / slide ALT fully down on gamepad or touch) to cut the lifters into free fall: gravity takes over, forward input leans into a dive or glide, and pulling climb relights the thrusters and recovers. Hold **S** for a normal powered descent. **Shift/L3/Boost** fires the overdrive — a full burn reaches supersonic speed with a vapour cone and shock ring, then drag slows you back down. Land anywhere on land within the gentle envelope (keep the suit upright and the sink rate low); water is hover-only. It cannot walk — lift off to move.
 
 If you stall, release the climb command and add power. Let the nose lower while the wings regain lift. After a crash, press R to restart. **Settings** lets you change pitch direction, digital units, lighting, sound, graphics quality and the frame-rate display. Analog gauges remain in aviation units.

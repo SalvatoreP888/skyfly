@@ -7,8 +7,10 @@ import { Sky } from './sky'
 import { Terrain } from './terrain'
 import { Aircraft } from './aircraft'
 import { World } from '../simulation/world'
-import { Flight, FLEET, type Flyer } from '../simulation/flight'
-import { damp, DEG, wrapAngle, clamp } from '../simulation/math'
+import { Flight, FLEET, CRAFT, type Flyer } from '../simulation/flight'
+import type { SuitFlight } from '../simulation/suit'
+import { SuitModel, EYE } from './suit'
+import { damp, DEG, wrapAngle, clamp, smooth } from '../simulation/math'
 
 const trailing = new T.Euler(),
   p = new T.Vector3(),
@@ -23,6 +25,7 @@ export class View {
   terrain: Terrain
   cockpit = new Cockpit()
   fleet: Aircraft[]
+  suit: SuitModel
   renderer: T.WebGLRenderer
   software = softwareRasterizer()
   detail = 2
@@ -69,6 +72,8 @@ export class View {
     this.scene.add(...this.fleet.map((a) => a.root))
     for (const model of this.fleet)
       this.cockpit.attachWings(model.wings, model.id === 1, model.wingClip)
+    this.suit = new SuitModel(this.sky, world)
+    this.scene.add(this.suit.root)
   }
   resize(w = innerWidth, h = innerHeight) {
     this.width = w
@@ -79,7 +84,7 @@ export class View {
     this.camera.updateProjectionMatrix()
   }
   reset(f: Flyer) {
-    this.yaw = f.course
+    this.yaw = f.suit ? (f as SuitFlight).yaw : f.course
     this.pitch = f.gamma
     this.bank = f.bank
     this.orbit = this.elevation = 0
@@ -95,19 +100,14 @@ export class View {
   ) {
     const cam = this.camera,
       aspect = cam.aspect,
-      plane = this.fleet[craft],
-      body = plane.root
+      suit = CRAFT[craft].kind === 'suit',
+      plane = suit ? undefined : this.fleet[craft],
+      body = suit ? this.suit.root : plane!.root
     this.sky.uniforms.uTime.value = time
     this.sky.setDetail(this.detail)
-    for (const a of this.fleet) a.root.visible = a === plane
-    body.visible = menu || !cockpit
-    plane.update(
-      time,
-      menu ? 0.65 : f.engine,
-      f.rollInput,
-      this.detail === 0,
-      menu ? 0 : f.burner,
-    )
+    this.suit.root.visible = suit && (menu || !cockpit)
+    for (const a of this.fleet) a.root.visible = !suit && a === plane
+    if (!suit) body.visible = menu || !cockpit
     if (menu) {
       const portrait = aspect < 0.93
       cam.fov = portrait ? 61 : 49
@@ -119,29 +119,80 @@ export class View {
       cam.rotation.set(-0.101, -0.36, 0, 'YXZ')
       const halfHeight = Math.tan((cam.fov * DEG) / 2)
       const distance = Math.max(
-        9.7,
-        FLEET[craft].camera.menu / (halfHeight * aspect * (portrait ? 0.83 : 0.53)),
+        suit ? 2.3 : 9.7,
+        CRAFT[craft].camera.menu / (halfHeight * aspect * (portrait ? 0.83 : 0.53)),
       )
-      const x = portrait ? -0.008 : 0.16
-      const y = portrait ? 0.337 : 0.494
+      const x = portrait ? (suit ? 0.0 : -0.008) : 0.16
+      const y = portrait ? (suit ? 0.42 : 0.337) : suit ? 0.52 : 0.494
       body.position.set(
         2 * x * distance * halfHeight * aspect,
         (1 - 2 * y) * distance * halfHeight,
         -distance,
       )
       body.position.applyQuaternion(cam.quaternion).add(cam.position)
-      body.rotation.set(
-        0.044 + Math.sin(0.48 * time) * 0.018,
-        1.618 + 0.054 * Math.sin(time * 0.19),
-        0.205 + 0.037 * Math.sin(0.39 * time),
-        'YXZ',
-      )
+      if (suit)
+        body.rotation.set(
+          0.03 + Math.sin(0.48 * time) * 0.02,
+          0.52 + 0.08 * Math.sin(time * 0.19),
+          0.03 + 0.03 * Math.sin(0.39 * time),
+          'YXZ',
+        )
+      else
+        body.rotation.set(
+          0.044 + Math.sin(0.48 * time) * 0.018,
+          1.618 + 0.054 * Math.sin(time * 0.19),
+          0.205 + 0.037 * Math.sin(0.39 * time),
+          'YXZ',
+        )
     } else {
       p.lerpVectors(f.previous, f.pos, blend)
       q.slerpQuaternions(f.prevOrientation, f.orientation, blend).normalize()
       body.position.copy(p)
       body.quaternion.copy(q)
-      if (cockpit) {
+      if (suit) {
+        const sf = f as SuitFlight
+        this.yaw += wrapAngle(sf.yaw - this.yaw) * (1 - Math.exp(-dt * 5.5))
+        this.pitch = damp(this.pitch, f.gamma, 4.2, dt)
+        this.bank = damp(this.bank, f.bank, 4.5, dt)
+        if (cockpit) {
+          // Helmet visor: eye socket position, view along the heading/velocity.
+          const fov = aspect > 1 ? 74 : 82
+          cam.fov = fov
+          cam.position.copy(EYE).applyQuaternion(q).add(p)
+          cam.rotation.set(
+            clamp(this.pitch * 0.55, -0.6, 0.6) + this.elevation,
+            -(this.yaw - this.orbit),
+            clamp(this.bank, -0.5, 0.5) * 0.12,
+            'YXZ',
+          )
+        } else {
+          // Suit chase boom: yaw follows suit heading; arm/FOV grow with speed.
+          const speed = f.speed
+          const lowAg = 1 - smooth(1.2, 6, f.agl)
+          const slow = 1 - smooth(6, 16, speed)
+          let arm = 3.4 + 3.2 * smooth(6, 120, speed) + 0.9 * smooth(120, 300, speed)
+          arm = Math.max(3.1, arm - 0.8 * lowAg * slow)
+          const height = 0.95 - 0.3 * smooth(8, 30, speed) + 0.45 * lowAg * slow
+          const yaw = this.yaw - this.orbit
+          const fx = Math.sin(yaw),
+            fz = -Math.cos(yaw),
+            rx = Math.cos(yaw),
+            rz = Math.sin(yaw)
+          cam.position.set(
+            p.x - fx * arm + rx * 0.55,
+            p.y + height + this.elevation * 1.2,
+            p.z - fz * arm + rz * 0.55,
+          )
+          const ground = Math.max(0, f.world.height(cam.position.x, cam.position.z))
+          cam.position.y = Math.max(ground + 0.45, cam.position.y)
+          v.set(p.x, p.y + 0.55, p.z).addScaledVector(f.vel, 0.06)
+          cam.lookAt(v)
+          cam.rotateZ(clamp(-this.bank, -0.45, 0.45) * 0.22)
+          const fov =
+            56 + 8 * smooth(30, 130, speed) + 9 * smooth(140, 340, speed) + 4 * f.burner
+          cam.fov = Math.min(78, fov)
+        }
+      } else if (cockpit) {
         cam.fov = aspect > 1 ? 78 : 87
         cam.position.set(0, 0.812, -0.138).applyQuaternion(q).add(p)
         cam.quaternion.copy(q)
@@ -171,11 +222,30 @@ export class View {
         cam.rotateZ(-this.bank * 0.19)
       }
     }
+    if (suit) this.suit.update(f as SuitFlight, dt, time, menu, this.detail)
+    else
+      plane!.update(
+        time,
+        menu ? 0.65 : f.engine,
+        f.rollInput,
+        this.detail === 0,
+        menu ? 0 : f.burner,
+      )
     this.renderer.shadowMap.enabled = this.detail > 0 && body.visible
     const sun = this.sky.sunlight
     sun.target.position.copy(body.position)
     sun.position.copy(body.position).addScaledVector(this.sky.uniforms.uSun.value, 15)
-    cam.near = menu ? 1.72 : cockpit ? 0.53 : Math.min(3.1, 1 + f.agl * 0.052)
+    cam.near = menu
+      ? suit
+        ? 0.35
+        : 1.72
+      : suit
+        ? cockpit
+          ? 0.14
+          : 0.2
+        : cockpit
+          ? 0.53
+          : Math.min(3.1, 1 + f.agl * 0.052)
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld()
     this.terrain.update(cam, this.detail)
@@ -183,6 +253,7 @@ export class View {
     this.scenery.update(cam, time, f, this.course, menu, this.detail)
     this.renderer.info.reset()
     this.renderer.render(this.scene, cam)
-    if (!menu && cockpit) this.cockpit.render(this.renderer, f as Flight, aspect, this.orbit, this.elevation, time)
+    if (!menu && cockpit && !suit)
+      this.cockpit.render(this.renderer, f as Flight, aspect, this.orbit, this.elevation, time)
   }
 }

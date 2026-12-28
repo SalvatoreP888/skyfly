@@ -1,6 +1,6 @@
 # Sunward · Aster Isles
 
-A civilian flying game built with Three.js and TypeScript. Start above the harbor in the Swift S4, take a Petrel P7 off one of three runways, or light the afterburner in the Kestrel J2 jet racer. The 32.768 km square map wraps at the open ocean. Fly freely, practice landings, race the 14 gates of the Channel Run — or hold a high-alpha cobra in the jet.
+A civilian flying game built with Three.js and TypeScript. Start above the harbor in the Swift S4, take a Petrel P7 off one of three runways, light the afterburner in the Kestrel J2 jet racer, or strap into the Halcyon H1 powered flight suit — hover, free-fall, land anywhere and fire a supersonic boost dash. The 32.768 km square map wraps at the open ocean. Fly freely, practice landings, race the 14 gates of the Channel Run — or hold a high-alpha cobra in the jet.
 
 ![The Swift over the harbor in golden light](docs/flight.png)
 
@@ -57,6 +57,7 @@ For a fresh history, use the plain `sunward` folder instead. Run `git init -b ma
 | Path | What to change |
 | --- | --- |
 | `src/simulation/flight.ts` | Aircraft specifications, air density, lift, drag, trim, throttle, stall behavior, landing checks and the fixed-step clock |
+| `src/simulation/suit.ts` | Halcyon H1 6DOF rigid body, ten-thruster table and allocator, hover/forward assist, free fall, supersonic boost and landing rules |
 | `src/simulation/world.ts` | Terrain decoding, chart wrapping, runway coordinates, ground interpolation and obstacle queries |
 | `src/simulation/course.ts` | Gate locations, swept crossing tests, splits and retry penalties |
 | `src/render/aircraft.ts` | Fuselage stations, wing lofts, paint, trim, transparent canopy, landing gear, propeller or jet nozzle and afterburner |

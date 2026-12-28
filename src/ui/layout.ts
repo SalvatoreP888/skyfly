@@ -103,7 +103,8 @@ const controls = [
     ['B', 'Retry gate (+5 s)'],
     ['Suit ↑ ↓', 'Fly forward / back'],
     ['Suit A D', 'Strafe sideways (mouse lateral)'],
-    ['Suit W S F', 'Climb / sink (hold S fully to free-fall)'],
+    ['Suit W S F', 'Climb / sink / full climb'],
+    ['Suit X', 'Hold to cut the lifters · free-fall'],
     ['Suit Q E', 'Yaw'],
     ['Suit Shift', 'Boost dash'],
     ['Suit Space', 'Brake / hover'],
@@ -150,7 +151,7 @@ export function help(tab: number) {
     <div class="bindings">${controls[tab].map(([cap, label]) => `<div><b>${cap}</b><span>${label}</span></div>`).join('')}</div>
     <p class="explain">${tab === 0 ? 'Click the sky to steer. Move left or right to turn, up to climb or down to dive. Center to level. Click again to release. Scroll for power, hold the wheel to brake and right-drag to look.' : tab === 1 ? 'Use a standard mapped controller. Press any button to connect.' : 'Fly in landscape for a wider view. Use two thumbs to steer and set power.'}</p>
     <p class="explain">Release the stick to level out. Full power gives a gentle climb. If the wing stalls, ease off the climb and add power.</p>
-    <p class="explain">On the Halcyon H1 suit, W S F (or the ALT slider) climb and sink — hold full sink to free-fall — A D strafes, Q E yaws, Space brakes and Shift / L3 / Boost dashes. Release ALT or the stick to hover.</p>`
+    <p class="explain">On the Halcyon H1 suit, W S F (or the ALT slider) climb and sink, X (or full-down sink / LT) cuts the lifters into free fall, A D strafes, Q E yaws, Space brakes and Shift / L3 / Boost dashes. Release ALT or the stick to hover.</p>`
 }
 export const head = (title: string, exit = 'back') =>
   `<div class="dialogHead"><h2>${title}</h2>${btn(exit, 'close', 'Close', 'Esc')}</div>`

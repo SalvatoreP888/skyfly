@@ -64,6 +64,7 @@ export class Controls {
           'KeyQ',
           'KeyE',
           'KeyF',
+          'KeyX',
           'ShiftLeft',
           'ShiftRight',
         ].includes(key)
@@ -338,11 +339,16 @@ export class Controls {
       c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1)
       c.strafe = this.touch ? 0 : clamp(k('KeyD') - k('KeyA') + a(0) + this.mouseX, -1, 1)
       c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4) + (this.touch ? this.mouseX : 0), -1, 1)
-      c.lift = clamp(
-        k('KeyW') + k('KeyF') - k('KeyS') + b(7) - b(6) + this.liftTouch + this.liftNudge,
-        -1,
-        1,
-      )
+      // Keyboard S is a powered sink (binary keys cannot express "partial");
+      // holding X (or a fully pulled analog trigger/slider) cuts the lifters
+      // into idle free fall.
+      c.lift = k('KeyX')
+        ? -1
+        : clamp(
+            k('KeyW') + k('KeyF') - 0.6 * k('KeyS') + b(7) - b(6) + this.liftTouch + this.liftNudge,
+            -1,
+            1,
+          )
       this.liftNudge = Math.abs(this.liftNudge) < 0.0001 ? 0 : this.liftNudge * 0.88
       c.power = 0
     } else {

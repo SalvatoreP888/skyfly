@@ -7,7 +7,7 @@ The release was built from commit `734ad56` with Node 24.24.0, npm 11.21.3, Type
 - A separate check opened the Vite development entry on loopback. Clicking Fly now and steering left and up produced a 48.08° left bank and a 4.21 m/s climb. The browser made no requests beyond the local server.
 - [The harbor screenshot](flight.png) is a 1600 × 960 browser capture with High selected. It uses the flight camera, HUD and golden-hour lighting. The [capture script](../test/ui.mjs) also exercises the menu, runway, cockpit, map, pause and second aircraft.
 
-> **Note added after the Kestrel J2 jet:** the figures on this page were recorded before the third aircraft — the Kestrel J2 jet racer with afterburner and high-alpha cobra — was added. The simulation and browser suites were extended and re-run with the jet; the recorded numbers and evidence files here were not regenerated.
+> **Note added after the Kestrel J2 jet and Halcyon H1 suit:** the figures on this page were recorded before the third aircraft (the Kestrel J2 jet racer with afterburner and high-alpha cobra) and the fourth flyer (the Halcyon H1 powered flight suit) were added. The simulation and browser suites were extended and re-run with the jet and suit; the recorded numbers and evidence files here were not regenerated.
 
 ## Flight model
 
