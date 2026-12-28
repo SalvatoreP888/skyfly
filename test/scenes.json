@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "description": "Deterministic visual-QA scenes for the Rust/wgpu rebuild. Consumed by test/visual-rust.mjs; design contract in docs/rust-rebuild/QA_HARNESS.md. A scene with enabled:false is planned only: the harness logs SKIPPED and never loads it. params values of true are emitted as bare flags (?qa&manual, matching the TS contract); strings/numbers become key=value. actions vocabulary: {type:'key',key}, {type:'wait',ms}, {type:'advance',seconds,hz,paint} (advance needs window.__skyfly and is skipped, not failed, when the hook is absent).",
+  "defaults": {
+    "viewport": { "width": 1280, "height": 720 },
+    "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+    "settleMs": 2000
+  },
+  "scenes": [
+    {
+      "id": "scaffold-orbit",
+      "enabled": true,
+      "description": "Default load of the current scaffold: orbiting showcase camera over terrain, no params, no QA hook. This is today's only enabled scene and doubles as the canary load.",
+      "path": "/",
+      "params": {},
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 2000,
+      "requiresSkyfly": false,
+      "actions": [],
+      "screenshot": "scaffold-orbit.png"
+    },
+    {
+      "id": "craft-swift-s4-cruise",
+      "enabled": false,
+      "description": "PLANNED: Swift S4 prop in free flight, deterministic 8 s advance. Enable when the Rust build honours ?qa&manual&craft=swift-s4 and installs window.__skyfly {read,advance}.",
+      "path": "/",
+      "params": { "qa": true, "manual": true, "craft": "swift-s4", "mode": "free", "seed": 1234 },
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 2000,
+      "requiresSkyfly": true,
+      "actions": [{ "type": "advance", "seconds": 8, "hz": 60, "paint": true }],
+      "screenshot": "craft-swift-s4-cruise.png"
+    },
+    {
+      "id": "craft-petrel-p7-cruise",
+      "enabled": false,
+      "description": "PLANNED: Petrel P7 prop in free flight, deterministic 8 s advance. Enable with the __skyfly QA hook (see craft-swift-s4-cruise).",
+      "path": "/",
+      "params": { "qa": true, "manual": true, "craft": "petrel-p7", "mode": "free", "seed": 1234 },
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 2000,
+      "requiresSkyfly": true,
+      "actions": [{ "type": "advance", "seconds": 8, "hz": 60, "paint": true }],
+      "screenshot": "craft-petrel-p7-cruise.png"
+    },
+    {
+      "id": "craft-kestrel-j2-cruise",
+      "enabled": false,
+      "description": "PLANNED: Kestrel J2 jet in free flight, deterministic 8 s advance. Enable with the __skyfly QA hook (see craft-swift-s4-cruise).",
+      "path": "/",
+      "params": { "qa": true, "manual": true, "craft": "kestrel-j2", "mode": "free", "seed": 1234 },
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 2000,
+      "requiresSkyfly": true,
+      "actions": [{ "type": "advance", "seconds": 8, "hz": 60, "paint": true }],
+      "screenshot": "craft-kestrel-j2-cruise.png"
+    },
+    {
+      "id": "craft-halcyon-h1-cruise",
+      "enabled": false,
+      "description": "PLANNED: Halcyon H1 suit in free flight, deterministic 8 s advance. Enable with the __skyfly QA hook (see craft-swift-s4-cruise); suit is the M3 flagship per ARCHITECTURE.md.",
+      "path": "/",
+      "params": { "qa": true, "manual": true, "craft": "halcyon-h1", "mode": "free", "seed": 1234 },
+      "viewport": { "width": 1280, "height": 720 },
+      "waitFor": { "selector": "body[data-ready=\"true\"]", "timeoutMs": 30000 },
+      "settleMs": 2000,
+      "requiresSkyfly": true,
+      "actions": [{ "type": "advance", "seconds": 8, "hz": 60, "paint": true }],
+      "screenshot": "craft-halcyon-h1-cruise.png"
+    }
+  ]
+}

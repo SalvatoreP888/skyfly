@@ -10,10 +10,13 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+pub mod aircraft_render;
 pub mod course;
 pub mod flight;
 pub mod math;
+pub mod scenery_render;
 pub mod suit;
+pub mod suit_render;
 pub mod terrain_render;
 pub mod world;
 
@@ -50,6 +53,12 @@ struct State {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     terrain: crate::terrain_render::TerrainRenderer,
+    scenery: crate::scenery_render::SceneryRenderer,
+    aircraft: crate::aircraft_render::AircraftRenderer,
+    suit_r: crate::suit_render::SuitRenderer,
+    flight: crate::flight::Flight<'static>,
+    suit: crate::suit::SuitFlight<'static>,
+    ready_sent: bool,
     frames: u64,
     last_log_ms: f64,
 }
@@ -103,6 +112,21 @@ impl State {
             aspect: self.config.width as f32 / self.config.height.max(1) as f32,
         };
         self.terrain.render(&mut encoder, &view, &cam, t as f32);
+        self.scenery.render(&mut encoder, &view, &cam, t as f32);
+        // Fixed-step the suit at 120 Hz (two ticks per 60 fps frame).
+        for _ in 0..2 {
+            self.suit.step(&crate::flight::Command::neutral(), crate::flight::DT);
+        }
+        self.aircraft
+            .render(&mut encoder, &view, &cam, &self.flight, 0, t as f32);
+        self.suit_r
+            .render(&mut encoder, &view, &cam, &self.suit, t as f32, 2);
+        if !self.ready_sent {
+            self.ready_sent = true;
+            if let Some(doc) = web_sys::window().unwrap().document() {
+                let _ = doc.body().unwrap().set_attribute("data-ready", "true");
+            }
+        }
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
     }
@@ -221,9 +245,18 @@ async fn run() -> Result<(), String> {
     };
     surface.configure(&device, &config);
 
-    let world = crate::world::World::load_default();
-    let mut terrain = crate::terrain_render::TerrainRenderer::new(&device, &queue, format, &world);
+    let mut world = crate::world::World::load_default();
+    let mut scenery = crate::scenery_render::SceneryRenderer::new(&device, &queue, format, &mut world);
+    let world_ref: &'static crate::world::World = Box::leak(Box::new(world));
+    let mut terrain = crate::terrain_render::TerrainRenderer::new(&device, &queue, format, world_ref);
     terrain.resize(&device, config.width, config.height);
+    scenery.resize(&device, config.width, config.height);
+    let aircraft = crate::aircraft_render::AircraftRenderer::new(&device, &queue, format);
+    let suit_r = crate::suit_render::SuitRenderer::new(&device, &queue, format, world_ref);
+    let mut flight = crate::flight::Flight::new(world_ref);
+    flight.reset(crate::flight::Mode::Takeoff, 0, 0);
+    let mut suit = crate::suit::SuitFlight::new(world_ref);
+    suit.reset(crate::flight::Mode::Free, 3, 0);
 
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
@@ -232,6 +265,12 @@ async fn run() -> Result<(), String> {
             surface,
             config,
             terrain,
+            scenery,
+            aircraft,
+            suit_r,
+            flight,
+            suit,
+            ready_sent: false,
             frames: 0,
             last_log_ms: 0.0,
         });
@@ -245,6 +284,8 @@ async fn run() -> Result<(), String> {
                 STATE.with(|s| {
                     if let Some(st) = s.borrow_mut().as_mut() {
                         st.terrain.resize(&st.device, w, h);
+                        st.scenery.resize(&st.device, w, h);
+                        st.aircraft.resize(&st.device, w, h);
                         st.resize(w, h);
                     }
                 });

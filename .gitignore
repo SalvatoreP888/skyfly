@@ -8,3 +8,5 @@ preview/
 *.log
 
 target/
+
+verification-rust/

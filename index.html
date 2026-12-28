@@ -1,35 +1,266 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Sunward — Aster Isles (Rust/WebGPU rebuild scaffold)</title>
-<link rel="icon" href="data:,">
-<style>
-  html, body { margin: 0; height: 100%; background: #0a1620; overflow: hidden; }
-  #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #hud {
-    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-    color: #ffe9c4; font: 600 14px system-ui, sans-serif; letter-spacing: .04em;
-    background: rgba(8, 22, 31, .55); padding: 8px 14px; border-radius: 10px;
-    border-left: 3px solid #f5b967; pointer-events: none; white-space: nowrap;
-  }
-</style>
-</head>
-<body>
-<canvas id="world" aria-label="Aster Isles flight simulator (Rust/WebGPU scaffold)"></canvas>
-<div id="hud">SUNWARD · RUST/WEBGPU SCAFFOLD — checking…</div>
-<script type="module">
-  import init from "./pkg/skyfly_rust.js";
-  const hud = document.getElementById("hud");
-  try {
-    await init();
-    hud.textContent = "SUNWARD · RUST/WEBGPU SCAFFOLD — running (open console for fps)";
-    document.body.dataset.ready = "true";
-  } catch (e) {
-    hud.textContent = "WebGPU unavailable in this browser — see console";
-    console.error(e);
-  }
-</script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b2437" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23f5b967'/%3E%3Cpath fill='%23101c24' d='M5 13l7-5 7 5-7 2z'/%3E%3C/svg%3E"
+    />
+    <title>Sunward · Aster Isles</title>
+    <link rel="stylesheet" href="./web/style.css" />
+  </head>
+  <body>
+    <canvas id="world" aria-label="Aster Isles flight simulator"></canvas>
+    <div id="loader"><strong>SUNWARD</strong><span id="loading">Preparing the Aster Isles…</span><i></i></div>
+
+    <!-- Shell mirrors TS src/ui/layout.ts shell() with identical ids/classes.
+         Rust integrator: toggle #home/#flight/[hidden], fill #panel>#dialog
+         (replace innerHTML TS-style, or unhide #dialogPause/#dialogCrash/
+         #dialogFinish/#dialogSettings/#dialogControls/#dialogMap), update
+         HUD via window.__skyflyHud, consume window.__skyflyInput events. -->
+    <main id="app">
+      <div id="home">
+        <div class="bar homebar">
+          <button class="round labelled" type="button" data-action="controls" title="Controls (?)" aria-label="Controls (?)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h6c4-2 5 2 6 6s1 7-1 7c-1.4 0-2-1.2-4-3H8c-2 1.8-2.6 3-4 3-2 0-2-3-1-7s2-8 6-6ZM6 11h4m-2-2v4m7-1h.15M18 10h.15"/></svg><span>Controls</span>
+          </button>
+          <button class="round" type="button" data-action="light" title="Change daylight" aria-label="Change daylight">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>
+          </button>
+          <button class="round sound" type="button" data-action="sound" title="Sound (V)" aria-label="Sound (V)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3Zm13 0q2.5 3 0 6m3-9q5 6 0 12"/></svg>
+          </button>
+          <button class="round" type="button" data-action="settings" title="Settings" aria-label="Settings">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2.4"/><circle cx="9" cy="17" r="2.4"/></svg>
+          </button>
+        </div>
+        <div class="menu">
+          <div class="brand">
+            <div class="overline">
+              <svg class="crest" viewBox="0 0 96 35" fill="currentColor" aria-hidden="true"><path d="M31 20a17 17 0 1 1 34 0H31ZM33 23h30l-3 4H36Zm5 7h20l-4 4H42ZM1 9h26l-1 5H7Zm8 8h17l1 5h-12Zm8 8h11l3 5h-8ZM95 9H69l1 5h19Zm-8 8H70l-1 5h12Zm-8 8H68l-3 5h8Z"/></svg>
+              <span>ASTER ISLES</span>
+            </div>
+            <h1>SUNWARD</h1>
+          </div>
+          <div class="selection" aria-live="polite">
+            <div class="picker" id="craftPicker">
+              <button type="button" data-action="craftNext" class="pickName" aria-label="Change Craft">
+                <span class="pickIcon" id="craftSymbol"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="none" d="M12 1c1 0 1.65.88 1.65 2.25V9l8.79 5.1v2.43l-8.79-2.8v5.22l3 2v1.74l-4.65-1.2-4.65 1.2v-1.74l3-2.1v-5.12l-8.79 2.8v-2.43L10.35 9V3.25C10.35 1.88 11 1 12 1Z"/></svg></span>
+                <span><span class="cap">Craft</span><strong id="craftName">Swift S4</strong></span>
+              </button>
+              <div class="steppers">
+                <button class="step" type="button" data-action="craftPrev" title="Previous Craft" aria-label="Previous Craft"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg></button>
+                <button class="step" type="button" data-action="craftNext" title="Next Craft" aria-label="Next Craft"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></svg></button>
+              </div>
+            </div>
+            <div class="picker" id="modePicker">
+              <button type="button" data-action="modeNext" class="pickName" aria-label="Change Flight">
+                <span class="pickIcon" id="modeSymbol"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.1"/><path d="m16 8-2.2 5.8L8 16l2.2-5.8Z"/></svg></span>
+                <span><span class="cap">Flight</span><strong id="modeName">Free flight</strong></span>
+              </button>
+              <div class="steppers">
+                <button class="step" type="button" data-action="modePrev" title="Previous Flight" aria-label="Previous Flight"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg></button>
+                <button class="step" type="button" data-action="modeNext" title="Next Flight" aria-label="Next Flight"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></svg></button>
+              </div>
+            </div>
+            <div class="picker" id="fieldPicker">
+              <button type="button" data-action="fieldNext" class="pickName" aria-label="Change Airfield">
+                <span class="pickIcon" id="fieldSymbol"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 10c0 5.2-7.5 12-7.5 12S4.5 15.2 4.5 10a7.5 7.5 0 1 1 15 0Z"/><circle cx="12" cy="10" r="2.4"/></svg></span>
+                <span><span class="cap">Airfield</span><strong id="fieldName">Port Sol</strong></span>
+              </button>
+              <div class="steppers">
+                <button class="step" type="button" data-action="fieldPrev" title="Previous Airfield" aria-label="Previous Airfield"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg></button>
+                <button class="step" type="button" data-action="fieldNext" title="Next Airfield" aria-label="Next Airfield"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 6 6 6-6 6"/></svg></button>
+              </div>
+            </div>
+            <button class="primary" data-action="fly" id="fly">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="none" d="m2 13 1.2-.6 3.4 2.1 5-2.7-7-6.1L7 4.6l10 4.6 3-1.5c2.6-1.2 3.4 1.2 1 2.5L5 18.5 2 13Zm1 7h18v1.8H3Z"/></svg><span>Fly now</span><kbd>Enter</kbd>
+            </button>
+            <div class="details" id="description">Sport · 126 kt cruise · Start airborne</div>
+          </div>
+        </div>
+      </div>
+
+      <section id="flight" hidden aria-label="Flight instruments">
+        <div id="grade"><i></i></div>
+        <div id="visor" hidden><i class="rush"></i><i class="ring"></i><i class="reticle"></i><i class="marker"></i></div>
+        <div id="instruments">
+          <div id="compass"><canvas id="tape" width="760" height="100"></canvas><b id="heading"></b></div>
+          <div class="bar flightbar">
+            <button class="round" type="button" data-action="steer" title="Toggle mouse steering (T)" aria-label="Toggle mouse steering (T)" aria-pressed="false">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2.2" width="14" height="19.6" rx="7"/><path d="M12 6v4M5 11.7h14"/></svg>
+            </button>
+            <button class="round" type="button" data-action="map" title="Flight map (M)" aria-label="Flight map (M)">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2Zm6-2v16m6-14v16"/></svg>
+            </button>
+            <button class="round" type="button" data-action="camera" title="Switch camera (C)" aria-label="Switch camera (C)">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h4l2-3h6l2 3h4v11H3Z"/><circle cx="12" cy="13" r="3.2"/></svg>
+            </button>
+            <button class="round" type="button" data-action="pause" title="Pause (Esc)" aria-label="Pause (Esc)">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="3.5" d="M8.5 5.5v13m7-13v13"/></svg>
+            </button>
+          </div>
+          <div class="stats">
+            <div class="gauges">
+              <div><div class="cap">Airspeed</div><strong id="speed">0</strong><span class="unit" id="spdUnit">KT</span><span id="glideHint" hidden></span></div>
+              <div><div class="cap">Altitude</div><strong id="alt">0</strong><span class="unit" id="altUnit">FT</span></div>
+            </div>
+            <div class="substats"><span class="thrust">THR <b id="throttle">0%</b><em><i id="powerFill"></i></em></span><span class="thrust boost" id="suitBoost" hidden>BST <b id="boost">0%</b><em><i id="boostFill"></i></em></span><span id="stabChip" hidden>STAB <b>ON</b></span><span id="gload" hidden>+1.0 G</span><span id="altMsl" hidden></span><span id="vsi">0 FPM</span></div>
+          </div>
+          <div id="objective" hidden><div class="cap" id="modeBadge">Channel Run</div><div id="status"></div></div>
+          <button class="mini" id="mini" type="button" data-action="map" title="Flight map (M)" aria-label="Flight map"><canvas id="radar" width="384" height="384"></canvas></button>
+          <div class="context" id="hint" hidden></div>
+          <div id="bearing" hidden><i></i><span></span></div>
+          <div id="glidepoint" hidden><i></i></div>
+        </div>
+        <div id="touch">
+          <div id="stick" aria-label="Flight stick"><i></i><span></span><b></b></div>
+          <div id="slider" aria-label="Throttle" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><b></b><span>THR</span></div>
+          <button id="stunt" type="button" hidden>Stunt</button>
+          <button id="brake" type="button">Brake</button>
+          <button id="stab" type="button" hidden aria-label="Toggle stabilizer" aria-pressed="true" title="Stabilizer (Z)">Stab</button>
+        </div>
+        <div id="mouse" hidden><i></i></div>
+        <div class="notice" id="notice" role="status" hidden></div>
+      </section>
+
+      <div id="panel" hidden>
+        <section class="dialog" id="dialog" role="dialog" aria-modal="true" aria-label="Dialog">
+          <div id="dialogPause" hidden>
+            <div class="dialogHead"><h2>Paused</h2>
+              <button class="round" type="button" data-action="back" title="Close (Esc)" aria-label="Close (Esc)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            </div>
+            <p class="summary" id="pauseSummary">Swift S4 · Free flight</p>
+            <button class="option primary" type="button" data-action="resume"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" d="m7 4 13 8-13 8Z"/></svg><span>Resume</span><kbd>P</kbd></button>
+            <button class="option" type="button" id="pauseRetry" data-action="retry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V3m0 1q4-3 8 0t8 0v10q-4 3-8 0t-8 0"/><path fill="currentColor" stroke="none" d="M5 8q4-2 8 1v5q-4-3-8 0Zm8 1V4q4 3 8 0v5q-4 3-8 0Z"/></svg><span>Retry gate&nbsp; +5s</span><kbd>B</kbd></button>
+            <button class="option" type="button" data-action="reset"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a8 8 0 1 1 1 5M4 5v6h6"/></svg><span>Restart flight</span><kbd>R</kbd></button>
+            <button class="option" type="button" data-action="home"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10H3Zm4 10v-6h10v6"/></svg><span>Choose flight</span></button>
+            <div class="bar">
+              <button class="round labelled" type="button" data-action="controls" title="Controls (?)" aria-label="Controls (?)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h6c4-2 5 2 6 6s1 7-1 7c-1.4 0-2-1.2-4-3H8c-2 1.8-2.6 3-4 3-2 0-2-3-1-7s2-8 6-6ZM6 11h4m-2-2v4m7-1h.15M18 10h.15"/></svg><span>Controls</span></button>
+              <button class="round" type="button" data-action="map" title="Flight map (M)" aria-label="Flight map (M)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2Zm6-2v16m6-14v16"/></svg></button>
+              <button class="round" type="button" data-action="settings" title="Settings" aria-label="Settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2.4"/><circle cx="9" cy="17" r="2.4"/></svg></button>
+              <button class="round sound" type="button" data-action="sound" title="Sound (V)" aria-label="Sound (V)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3Zm13 0q2.5 3 0 6m3-9q5 6 0 12"/></svg></button>
+            </div>
+          </div>
+
+          <div id="dialogCrash" hidden>
+            <div class="dialogHead"><h2>Flight ended</h2></div>
+            <p class="summary"><b id="crashReason"></b> <span id="crashSuggestion"></span></p>
+            <button class="option" type="button" id="crashRetry" data-action="retry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V3m0 1q4-3 8 0t8 0v10q-4 3-8 0t-8 0"/><path fill="currentColor" stroke="none" d="M5 8q4-2 8 1v5q-4-3-8 0Zm8 1V4q4 3 8 0v5q-4 3-8 0Z"/></svg><span>Retry gate&nbsp; +5s</span><kbd>B</kbd></button>
+            <button class="option primary" type="button" data-action="reset"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a8 8 0 1 1 1 5M4 5v6h6"/></svg><span>Try again</span><kbd>R</kbd></button>
+            <button class="option" type="button" data-action="home"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10H3Zm4 10v-6h10v6"/></svg><span>Choose flight</span><kbd>Esc</kbd></button>
+          </div>
+
+          <div id="dialogFinish" hidden>
+            <div class="dialogHead"><h2>Course clear</h2></div>
+            <p class="summary" id="finishSummary">14 gates</p>
+            <button class="option primary" type="button" data-action="resume"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" d="m7 4 13 8-13 8Z"/></svg><span>Keep flying</span><kbd>Enter</kbd></button>
+            <button class="option" type="button" data-action="reset"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a8 8 0 1 1 1 5M4 5v6h6"/></svg><span>Run again</span><kbd>R</kbd></button>
+            <button class="option" type="button" data-action="home"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10H3Zm4 10v-6h10v6"/></svg><span>Choose flight</span></button>
+          </div>
+
+          <div id="dialogSettings" hidden>
+            <div class="dialogHead"><h2>Settings</h2>
+              <button class="round" type="button" data-action="back" title="Close (Esc)" aria-label="Close (Esc)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            </div>
+            <button class="setting" type="button" id="settingRowQuality" data-action="quality"><span>Graphics</span><b id="settingQuality">Auto</b></button>
+            <button class="setting" type="button" id="settingRowLight" data-action="light"><span>Light</span><b id="settingLight">Golden hour</b></button>
+            <button class="setting" type="button" id="settingRowSound" data-action="sound"><span>Engine sound</span><b id="settingSound">On</b></button>
+            <button class="setting" type="button" id="settingRowInvert" data-action="invert"><span>Pitch input</span><b id="settingInvert">Up to climb</b></button>
+            <button class="setting" type="button" id="settingRowUnits" data-action="units"><span>Digital units</span><b id="settingUnits">Knots / feet</b></button>
+            <button class="setting" type="button" id="settingRowFps" data-action="fps"><span>Show frame rate</span><b id="settingFps">Off</b></button>
+            <button class="setting" type="button" id="settingRowFullscreen" data-action="fullscreen"><span>Full screen</span><b id="settingFullscreen">Enter</b></button>
+          </div>
+
+          <div id="dialogControls" hidden>
+            <div class="dialogHead"><h2>Controls</h2>
+              <button class="round" type="button" data-action="back" title="Close (Esc)" aria-label="Close (Esc)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            </div>
+            <div class="tabs">
+              <button type="button" data-action="tab0" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></svg>Keys / mouse</button>
+              <button type="button" data-action="tab1" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h6c4-2 5 2 6 6s1 7-1 7c-1.4 0-2-1.2-4-3H8c-2 1.8-2.6 3-4 3-2 0-2-3-1-7s2-8 6-6ZM6 11h4m-2-2v4m7-1h.15M18 10h.15"/></svg>Gamepad</button>
+              <button type="button" data-action="tab2" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V5a2 2 0 1 1 4 0v7-3q2-2 4 0v3-2q2-2 4 .4v3.7c0 8.4-10 10-14 3L2 12q1-3 5 1Z"/></svg>Touch</button>
+            </div>
+            <div class="bindings" id="controlsBindings">
+              <div><b>↑ ↓</b><span>Climb / dive</span></div>
+              <div><b>← →  or  A D</b><span>Bank and turn</span></div>
+              <div><b>W S</b><span>More / less power</span></div>
+              <div><b>Q E</b><span>Rudder and taxi</span></div>
+              <div><b>F</b><span>Full power</span></div>
+              <div><b>Shift</b><span>Stunt / high-alpha (jet)</span></div>
+              <div><b>Space</b><span>Brake / airbrake</span></div>
+              <div><b>C</b><span>Change view</span></div>
+              <div><b>M</b><span>Flight map</span></div>
+              <div><b>R</b><span>Restart flight</span></div>
+              <div><b>P  or  Esc</b><span>Pause / resume</span></div>
+              <div><b>T</b><span>Mouse steering</span></div>
+              <div><b>H</b><span>Hide instruments</span></div>
+              <div><b>V</b><span>Sound</span></div>
+              <div><b>L</b><span>Change light</span></div>
+              <div><b>B</b><span>Retry gate (+5 s)</span></div>
+              <div><b>Suit ↑ ↓</b><span>Fly forward / back</span></div>
+              <div><b>Suit A D</b><span>Strafe sideways (mouse lateral)</span></div>
+              <div><b>Suit W S F</b><span>Climb / sink / full climb</span></div>
+              <div><b>Suit X</b><span>Hold to cut the lifters · free-fall</span></div>
+              <div><b>Suit Q E</b><span>Yaw</span></div>
+              <div><b>Suit Shift</b><span>Boost dash</span></div>
+              <div><b>Suit Space</b><span>Brake / hover</span></div>
+              <div><b>Suit Z</b><span>Stabilizer on / off (manual)</span></div>
+            </div>
+            <p class="explain" id="controlsExplain">Click the sky to steer. Move left or right to turn, up to climb or down to dive. Center to level. Click again to release. Scroll for power, hold the wheel to brake and right-drag to look.</p>
+            <p class="explain">Release the stick to level out. Full power gives a gentle climb. If the wing stalls, ease off the climb and add power.</p>
+            <p class="explain">On the Halcyon H1 suit, W S F (or the ALT slider) climb and sink, X (or full-down sink / LT) cuts the lifters into free fall, A D strafes, Q E yaws, Space brakes and Shift / L3 / Boost dashes. Release ALT or the stick to hover. Turning with Q E carves a smooth banked turn. Z (or D-pad down / STAB) switches the stabilizer off for manual flight — then the stick commands body rotation and the climb stick is the main engine; press again to hand control back to the assist.</p>
+          </div>
+
+          <div id="dialogMap" class="map" hidden>
+            <div class="dialogHead"><h2>Aster Isles</h2>
+              <button class="round" type="button" data-action="back" title="Close (Esc)" aria-label="Close (Esc)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            </div>
+            <canvas id="chart" width="1024" height="1024" aria-label="Map of the Aster Isles"></canvas>
+            <div class="foot"><span id="pinLabel"></span><button type="button" data-action="clearPin" id="clearPin">Clear</button></div>
+          </div>
+        </section>
+      </div>
+      <div id="fps" hidden></div>
+      <!-- Legacy sink for the Rust scaffold error path; glue mirrors errors to #notice. -->
+      <div id="hud" hidden></div>
+    </main>
+
+    <script type="module" src="./web/glue.js"></script>
+    <script type="module">
+      // Glue is loaded first (separate module tag above) so the fallback
+      // __skyfly/__skyflyHud/__skyflyInput exist even if the pkg fails.
+      // Rust ready contract (unchanged): canvas#world + body[data-ready].
+      const loader = document.getElementById('loader')
+      const loading = document.getElementById('loading')
+      try {
+        const { default: init } = await import('./pkg/skyfly_rust.js')
+        await init()
+        // body[data-ready] is set by Rust after its first GPU frame
+        // (init() returns before async GPU bring-up completes).
+        const rs = setInterval(() => {
+          if (document.body.dataset.ready === 'true') {
+            clearInterval(rs)
+            if (loader) loader.hidden = true
+          }
+        }, 100)
+        setTimeout(() => clearInterval(rs), 30000)
+      } catch (e) {
+        console.error(e)
+        const msg = 'WebGPU unavailable in this browser — see console (Chrome/Edge WebGPU required in this milestone)'
+        if (loading) loading.textContent = msg
+        const legacy = document.getElementById('hud')
+        if (legacy) legacy.textContent = msg
+        if (loader) loader.hidden = true
+        try {
+          window.__skyflyHud?.notice('WebGPU unavailable — see console', true, 8000)
+        } catch {}
+      }
+    </script>
+  </body>
 </html>
