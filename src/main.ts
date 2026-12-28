@@ -55,6 +55,7 @@ const cyclic = (v: number, count: number) => (v + count) % count
 const hoverHold = (fl: Flyer) =>
   !!fl.suit &&
   !fl.ground &&
+  fl.suit.stabilizer &&
   !fl.suit.idle &&
   Math.hypot(fl.vel.x, fl.vel.z) < 1.5 &&
   Math.abs(fl.vel.y) < 1.5 &&
@@ -320,10 +321,26 @@ async function boot() {
     sound.init()
     change('flying')
   }
+  // Switch the suit's stabilizer on or off mid-flight (Z / D-pad down / STAB).
+  function toggleStabilizer() {
+    if (state !== 'flying' || !(flight instanceof SuitFlight)) return
+    flight.toggleStabilizer()
+    hud.inform(
+      flight,
+      flight.stabilizer ? 'Stabilizer on · Assisted flight' : 'Stabilizer off · Manual control',
+      2,
+    )
+    hud.nextStats = 0
+    needsPaint = true
+  }
   function action(id: string) {
     if (blocked || !id) return
     const home = state === 'home',
       flying = state === 'flying'
+    if (flying && (id === 'stabilizer' || (id === 'down' && flight.plane.kind === 'suit'))) {
+      toggleStabilizer()
+      return
+    }
     if (
       id === 'sound' ||
       id === 'light' ||
@@ -636,18 +653,22 @@ async function boot() {
                 omegaX: flight.suit.omegaX,
                 omegaY: flight.suit.omegaY,
                 omegaZ: flight.suit.omegaZ,
+                stabilizer: flight.suit.stabilizer,
+                stabilizerRecovering: flight.suit.stabilizerRecovering,
                 liftVy: flight.vel.y,
-                assist: flight.suit.idle
-                  ? 'freefall'
-                  : flight.ground
-                    ? 'ground'
-                    : flight.suit.boosting
-                      ? 'boost'
-                      : flight.brake > 0.5
-                        ? 'brake'
-                        : hoverHold(flight)
-                          ? 'hover'
-                          : 'flight',
+                assist: !flight.suit.stabilizer
+                  ? 'manual'
+                  : flight.suit.idle
+                    ? 'freefall'
+                    : flight.ground
+                      ? 'ground'
+                      : flight.suit.boosting
+                        ? 'boost'
+                        : flight.brake > 0.5
+                          ? 'brake'
+                          : hoverHold(flight)
+                            ? 'hover'
+                            : 'flight',
                 hover: hoverHold(flight),
                 thruster: [...flight.suit.thruster],
               }
@@ -667,6 +688,15 @@ async function boot() {
           course: flight.course,
           bank: flight.bank,
           alpha: flight.alpha,
+          tilt: Math.acos(
+            clamp(
+              1 -
+                2 *
+                  (flight.orientation.x * flight.orientation.x + flight.orientation.z * flight.orientation.z),
+              -1,
+              1,
+            ),
+          ),
           heading: flight.heading,
           ground: flight.ground,
           landed: flight.landed,

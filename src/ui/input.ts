@@ -97,6 +97,7 @@ export class Controls {
           ArrowDown: 'down',
           KeyL: 'light',
           KeyB: 'retry',
+          KeyZ: 'stabilizer',
         }
         if (events[key]) {
           e.preventDefault()
@@ -161,6 +162,10 @@ export class Controls {
           r: Math.max(125, innerWidth * 0.28),
           touch: e.pointerType === 'touch',
         }
+      } else if (mode === 'stab') {
+        // Stabilizer is a tap toggle, not a hold button.
+        this.action('stabilizer')
+        return
       } else if (mode === 'brake') {
         this.brake = true
         $('brake').classList.add('on')
@@ -243,7 +248,7 @@ export class Controls {
     world.addEventListener('pointerleave', () => {
       if (this.steering) this.flyMouse(innerWidth / 2, innerHeight / 2)
     })
-    for (const name of ['world', 'stick', 'slider', 'brake', 'stunt']) {
+    for (const name of ['world', 'stick', 'slider', 'brake', 'stunt', 'stab']) {
       const el = $(name)
       el.addEventListener('pointerdown', (e) => start(e, name))
       el.addEventListener('pointermove', move)

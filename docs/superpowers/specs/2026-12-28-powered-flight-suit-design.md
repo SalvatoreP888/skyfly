@@ -203,8 +203,10 @@ chase/visor camera, and deterministic tests.
 
 ### Free fall, dives and glides (design call)
 
-- Under Approach A there is no raw mode button, but controlled free fall and aerial
-  recovery are player-reachable with no extra binding: **holding the sink demand fully
+- Under Approach A there is no raw mode button (a switchable stabilizer/manual mode was
+  added later — see the addendum and `2026-12-28-suit-stabilizer-design.md`), but
+  controlled free fall and aerial recovery are player-reachable with no extra binding:
+  **holding the sink demand fully
   down** (keyboard **X** — keyboard **S** is a binary 60 % powered sink, gamepad LT,
   touch altitude slider fully down) **cuts the main lifters to idle** while the small
   stabiliser thrusters keep attitude tidy.
@@ -531,3 +533,13 @@ Contact and crash rules:
 - [ ] Existing simulation and browser tests pass unchanged for all three aircraft; new
       suit simulation + browser tests pass; typecheck and build pass; performance
       budgets respected.
+
+## Addendum (2026-12-28): stabilizer, coordinated turns and manual mode
+
+Delivered after v1 in response to flight-feel feedback ("turning can feel rough"). The
+stabilizer remains on by default; **Z** / **D-pad Down** / touch **STAB** switches it
+off for a direct-rate manual thruster-suit and back on. Yaw at speed now carves a
+coordinated banked turn (heading rate capped by lateral thrust), normal-flight tilt is
+capped by speed, and a recovery guard rights the suit if it is ever knocked past its
+envelope. State shows as `STAB ON` / `STAB OFF` / `STAB RECOVER` on the HUD. Full details,
+tunables and measurements: `2026-12-28-suit-stabilizer-design.md`.

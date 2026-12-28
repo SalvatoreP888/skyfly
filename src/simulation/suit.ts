@@ -24,7 +24,7 @@ const BOOST_DRAIN = 8 // seconds of continuous boost
 const BOOST_RECHARGE = 10 // seconds to refill
 const V_DRY = 150 // dry forward target speed (m/s)
 const V_BOOST = 430 // boost target speed (m/s, physics-limited below this)
-const V_STRAFE = 35 // strafe target speed (m/s)
+const V_STRAFE = 24 // strafe target speed (m/s)
 const A_H = 12 // normal horizontal accel cap (m/s^2)
 const A_H_BOOST = 37 // boost accel cap (m/s^2); tuned so an ~8 s cruise burn peaks at Mach ~1.05–1.15
 const A_H_BRAKE = 20 // regulated brake deceleration target (m/s^2)
@@ -35,9 +35,30 @@ const V_CLIMB = 9 // climb rate target at full lift (m/s)
 const V_SINK = 4.2 // powered-sink rate target at full S (m/s)
 const F_CAP_DRY = 3200 // cap on the linear force demand in dry flight (N)
 const F_CAP_BOOST = 30000 // cap while boosting (N)
-const YAW_RATE = 1.6 // commanded yaw rate (rad/s)
+const YAW_RATE = 1.6 // commanded yaw rate at rest (rad/s)
+const A_LAT = 18 // lateral / turn acceleration cap (m/s²)
+const A_STRAFE = 6 // lateral acceleration cap for pure sideways strafing (m/s²)
+const V_TURN = A_LAT / YAW_RATE // above this speed yaw becomes a coordinated banked turn (m/s)
+const K_F = 3.2 // forward velocity error gain (1/s)
+const K_R = 2.2 // lateral velocity error gain: strafe and turn tracking (1/s)
+const K_HOLD = 2.6 // lateral velocity damping gain when stopping / holding (1/s)
 const TILT_MAX = 1.535 // rad (~88 deg): lets the boost dash tilt the lifters near-horizontal
+const TILT_LOW = 0.98 // rad (~56 deg): comfortable lean cap when slow
+const TILT_CRUISE = 1.27 // rad (~73 deg): normal-flight lean cap at cruise (enough for 150 m/s drag)
 const IDLE_LEAN = 1.15 // rad free-fall dive lean at full forward demand
+// Stabilizer guard: right the suit if rates or tilt ever leave the envelope.
+const GUARD_RATE = 2.6 // rad/s body rate that trips the recovery guard
+const GUARD_TILT = 1.72 // rad (~98.5°): tilt from upright that trips the guard
+const GUARD_EXIT_TILT = 0.52 // rad: calm tilt needed to release the guard
+const GUARD_EXIT_RATE = 0.45 // rad/s: calm rate needed to release the guard
+const GUARD_HOLD = 0.12 // s the suit must stay calm before the guard releases
+// Manual mode (stabilizer off): direct rate control and main-engine throttle.
+const MANUAL_THRUST = 2800 // N main-engine thrust at full climb demand (≈2.6 g gross)
+const MANUAL_BOOST = 3 // overdrive multiplier on manual thrust
+const MANUAL_PITCH_RATE = 1.8 // rad/s commanded body pitch rate at full stick
+const MANUAL_ROLL_RATE = 2.2 // rad/s commanded body roll rate at full stick
+const MANUAL_YAW_RATE = 1.4 // rad/s commanded body yaw rate at full stick
+const MANUAL_RATE_K = 9 // rate error → angular acceleration gain (1/s)
 const GE_BONUS = 0.12 // ground-effect lift-thrust bonus at the surface (<= 15 %)
 const GE_RANGE = 2.5 // m AGL over which the ground effect fades out
 // Pose drag areas (CdA, m²) per body axis: x lateral, y long axis, z frontal.
@@ -73,10 +94,10 @@ export const SUIT_THRUSTERS: Thruster[] = [
 ]
 const NT = SUIT_THRUSTERS.length
 // rows Fx,Fy,Fz,τx/L,τy/L,τz/L. Vertical thrust (Fy) and attitude torque outrank
-// lateral force and yaw demand; pitch torque is weighted highest because the
-// pitch thrusters (hips/palms) also push along the body −z axis, so pitching
-// while holding cruise thrust is the most constrained direction.
-const W_FORCE = [0.9, 1.35, 0.6, 8.0, 1.5, 1.5]
+// lateral force and yaw demand; pitch and yaw torque share top weight (yaw
+// authority keeps turns and hover yaw crisp; pitch thrusters, hips/palms, also
+// push along body −z, so pitching under cruise thrust is tightly constrained).
+const W_FORCE = [0.9, 1.35, 0.6, 8.0, 8.0, 1.5]
 const SUIT_DRY_TOTAL = SUIT_THRUSTERS.reduce((s, t) => s + t.max, 0)
 
 // Allocation matrix B (6 rows × 10 thrusters): force rows n_i, torque rows (r×n)/L.
@@ -352,7 +373,6 @@ const vFb = new Vector3(),
   vW = new Vector3(),
   vDrag = new Vector3()
 const vH = new Vector3(),
-  vDes = new Vector3(),
   vTmp = new Vector3(),
   vAb = new Vector3()
 const wDes = new Float64Array(6),
@@ -416,6 +436,8 @@ export class SuitFlight implements Flyer {
     omegaX: 0,
     omegaY: 0,
     omegaZ: 0,
+    stabilizer: true,
+    stabilizerRecovering: false,
     thruster: new Array<number>(NT).fill(0),
   }
   // Internal state.
@@ -432,6 +454,11 @@ export class SuitFlight implements Flyer {
   idle = false
   landing: Landing = 'air'
   sat = 0
+  // Stabilizer: on = assisted flight + anti-tumble recovery guard, off = manual
+  // rate control with direct main-engine throttle. `guard` is the guard state.
+  stabilizer = true
+  guard = false
+  private guardHold = 0
   private boostLock = false
   private anchorX = 0
   private anchorZ = 0
@@ -481,6 +508,53 @@ export class SuitFlight implements Flyer {
     this.altAnchor = this.pos.y
   }
 
+  // Turn the stabilizer on or off. Switching it back on hands the suit to the
+  // assist wherever the manual pilot left it: the heading frame adopts the
+  // body's horizontal nose direction and the hover anchors reset to the current
+  // spot, so the assist levels and holds from the present state.
+  setStabilizer(on: boolean) {
+    if (this.stabilizer === on) return
+    this.stabilizer = on
+    this.guard = false
+    this.guardHold = 0
+    this.suit.stabilizer = on
+    this.suit.stabilizerRecovering = false
+    if (on) {
+      vFwd.set(0, 0, -1).applyQuaternion(this.orientation)
+      if (Math.hypot(vFwd.x, vFwd.z) > 0.2) this.yaw = Math.atan2(vFwd.x, -vFwd.z)
+      this.anchorX = this.pos.x
+      this.anchorZ = this.pos.z
+      this.altAnchor = this.pos.y
+      this.hoverAnchor = true
+    }
+  }
+  toggleStabilizer() {
+    this.setStabilizer(!this.stabilizer)
+  }
+
+  // Stability guard (stabilizer on only): if the suit ever leaves its normal
+  // flight envelope — spinning faster than any commanded manoeuvre or tipped
+  // far past the steepest allowed lean — the guard takes over and rights it.
+  private updateGuard(dt: number) {
+    if (!this.stabilizer || this.ground) {
+      this.guard = false
+      this.guardHold = 0
+      return
+    }
+    const upY = vUp.set(0, 1, 0).applyQuaternion(this.orientation).y
+    const tilt = Math.acos(clamp(upY, -1, 1))
+    const rate = this.omega.length()
+    if (!this.guard) {
+      if (rate > GUARD_RATE || tilt > GUARD_TILT) {
+        this.guard = true
+        this.guardHold = 0
+      }
+    } else if (tilt < GUARD_EXIT_TILT && rate < GUARD_EXIT_RATE) {
+      this.guardHold += dt
+      if (this.guardHold >= GUARD_HOLD) this.guard = false
+    } else this.guardHold = 0
+  }
+
   // ----- lifecycle ----------------------------------------------------------
   sync() {
     this.previous.copy(this.pos)
@@ -520,6 +594,9 @@ export class SuitFlight implements Flyer {
     this.idle = false
     this.landing = 'air'
     this.sat = 0
+    this.stabilizer = true
+    this.guard = false
+    this.guardHold = 0
     this.bounceUntil = -1
     this._bounced = false
     this.thrust.fill(0)
@@ -615,6 +692,8 @@ export class SuitFlight implements Flyer {
     s.omegaX = this.omega.x
     s.omegaY = this.omega.y
     s.omegaZ = this.omega.z
+    s.stabilizer = this.stabilizer
+    s.stabilizerRecovering = this.guard
     s.speedOfSound = speedOfSound(this.pos.y)
     s.mach = this.speed / s.speedOfSound
     // Load factor along the body up-axis from the non-gravity specific force:
@@ -666,7 +745,10 @@ export class SuitFlight implements Flyer {
           // Lift direction: perpendicular to velocity, in the vertical plane
           // through the heading (forward/up for a forward-leaning body).
           vA.copy(this.vel).multiplyScalar(1 / vmag) // vhat (world)
-          vAb.crossVectors(vRight, vA).normalize()
+          // Body right axis: heading-right in the assisted cruise pose, and it
+          // follows the body in manual flight where there is no heading frame.
+          vB.set(1, 0, 0).applyQuaternion(this.orientation)
+          vAb.crossVectors(vB, vA).normalize()
           force.addScaledVector(vAb, lift)
         }
       }
@@ -685,21 +767,26 @@ export class SuitFlight implements Flyer {
     this.yawIn = damp(this.yawIn, clamp(input.yaw ?? 0, -1, 1), 10, dt)
     this.brakeIn = damp(this.brakeIn, input.brake ? 1 : 0, 12, dt)
     this.rollInput = this.strafeIn
+    // Stabilizer guard: tripped by wild rates or a far-tipped body, released
+    // once the suit has been calm and near upright for a moment.
+    this.updateGuard(dt)
     // Boost capacitor with a depleted latch: a burn that empties the capacitor
     // stays off — even while the button is held through the recharge — until
     // the pilot releases it with at least 20 % charge back, so holding Boost
     // cannot duty-cycle on the recharge.
     if (this.charge <= 0.001) this.boostLock = true
     else if (this.boostLock && !input.stunt && this.charge >= 0.2) this.boostLock = false
-    // Overdrive only engages under forward demand — holding Boost while
-    // hovering must not drain the capacitor.
+    // Overdrive only engages under thrust demand — assisted flight needs
+    // forward demand, manual mode needs the main engine (climb stick) lit — and
+    // never while the stabilizer guard is recovering the suit.
     this.boostingActive =
       !!input.stunt &&
       !this.ground &&
+      !this.guard &&
       !this.boostLock &&
       this.charge > 0 &&
       this.liftIn > -0.9 &&
-      this.fwdIn > 0.15
+      (this.stabilizer ? this.fwdIn : this.liftIn) > 0.15
     if (this.boostingActive) this.charge = Math.max(0, this.charge - dt / BOOST_DRAIN)
     else this.charge = Math.min(1, this.charge + dt / BOOST_RECHARGE)
     this.boostVis = damp(this.boostVis, this.boostingActive ? 1 : 0, 9, dt)
@@ -783,214 +870,302 @@ export class SuitFlight implements Flyer {
       this.bounceUntil = -1
       if (this.landing === 'bounce') this.landing = 'air'
     }
-    this.headingVectors()
-    // Yaw.
-    this.yaw = wrapAngle(this.yaw + this.yawIn * YAW_RATE * dt)
-
+    const assist = this.stabilizer
+    const guard = this.guard && assist
     // --- idle free-fall mode (set before aero so lift/drag use it this tick) ---
-    this.idle = this.liftIn <= -0.9 && !this.ground
+    // Assisted: full-down sink cuts the lifters. Manual: engine off whenever the
+    // throttle stick is not commanding thrust (the stable idle pose reads as
+    // free fall). The guard relights the lifters to catch a wild suit.
+    this.idle = assist ? this.liftIn <= -0.9 && !guard : this.liftIn <= 0.05
     // --- aerodynamic forces (used as feed-forward) ---
     this.aerodynamic(vDrag)
-
     const hsp = Math.hypot(this.vel.x, this.vel.z)
-
     // Precision blend near the ground at low speed (fades with altitude and speed).
     const precision = (1 - smooth(6, 14, agl)) * (1 - smooth(6, 16, hsp))
-    // --- desired acceleration (assist) ---
-    const aDes = vTmp.set(0, 0, 0)
-    const braking = this.brakeIn > 0.5
-    if (this.idle) {
-      // Lifters idle: attitude stabilisers only, gravity rules.
-    } else {
-      const hCap = this.boostingActive ? A_H_BOOST : braking ? A_H_BRAKE : A_H
-      const vMax = (this.boostingActive && this.fwdIn > 0.05 ? V_BOOST : V_DRY) * (1 - precision * 0.85)
-      // Brake overrides horizontal stick demand: it is always a hard stop.
-      const neutralH = braking || (Math.abs(this.fwdIn) < 0.05 && Math.abs(this.strafeIn) < 0.05)
-      let ax = 0,
-        az = 0
-      if (neutralH) {
-        if (hsp > 1.5) {
-          // Stopping: velocity damping only, the hold point follows until nearly still.
-          this.anchorX = this.pos.x
-          this.anchorZ = this.pos.z
-          if (braking) {
-            // Regulated stop: target a capped deceleration straight along −v̂;
-            // the thrust demand below supplies whatever the airbrake drag does not.
-            const decel = Math.min(hsp * K_BRAKE, A_H_BRAKE)
-            ax = (-this.vel.x / hsp) * decel
-            az = (-this.vel.z / hsp) * decel
-          } else {
-            ax = clamp(-this.vel.x * 3.4, -hCap, hCap)
-            az = clamp(-this.vel.z * 3.4, -hCap, hCap)
-          }
-        } else {
-          // Position anchor hold, wrap-aware.
-          const dx = wrap(this.anchorX - this.pos.x)
-          const dz = wrap(this.anchorZ - this.pos.z)
-          ax = clamp(dx * 1.4 - this.vel.x * 3.4, -hCap, hCap)
-          az = clamp(dz * 1.4 - this.vel.z * 3.4, -hCap, hCap)
-        }
-      } else {
-        // Velocity/direction command.
+
+    let ax2 = 0,
+      ay2 = 0,
+      az2 = 0
+    let mat: number[][] = P_NORMAL
+    if (assist) {
+      // --- yaw / coordinated turns ---
+      // Yawing rotates the heading frame the assist flies in. At speed the
+      // heading may only rotate as fast as the lateral thrust can carry the
+      // velocity around (A_LAT / v), so holding yaw carves a smooth banked turn
+      // instead of whipping the nose sideways while the suit skids on its old
+      // course. Hover, braking and free fall keep the full in-place yaw rate.
+      let yawRate = 0
+      if (!guard) {
+        const free = this.idle || this.brakeIn > 0.5
+        const cap = free ? 1 : Math.min(1, V_TURN / Math.max(hsp, V_TURN))
+        yawRate = this.yawIn * YAW_RATE * cap * (1 - 0.56 * precision)
+        this.yaw = wrapAngle(this.yaw + yawRate * dt)
+      }
+      this.headingVectors()
+      // Velocity in the heading frame: forward along the nose heading, lateral right.
+      const vFh = this.vel.x * vH.x + this.vel.z * vH.z
+      const vRh = this.vel.x * vRight.x + this.vel.z * vRight.z
+      // --- desired acceleration (assist) ---
+      const aDes = vTmp.set(0, 0, 0)
+      const braking = this.brakeIn > 0.5 && !guard
+      if (this.idle) {
+        // Lifters idle: attitude stabilisers only, gravity rules.
+      } else if (guard) {
+        // Stabilizer recovery: arrest drift and sink, then right the body.
+        const aF = clamp(-vFh * 3.4, -A_H, A_H)
+        const aR = clamp(-vRh * K_HOLD, -A_LAT, A_LAT)
+        aDes.set(
+          aF * vH.x + aR * vRight.x,
+          clamp(-this.vel.y * 4.6, -A_DOWN, A_UP),
+          aF * vH.z + aR * vRight.z,
+        )
         this.anchorX = this.pos.x
         this.anchorZ = this.pos.z
-        vDes
-          .copy(vH)
-          .multiplyScalar(this.fwdIn * vMax)
-          .addScaledVector(vRight, this.strafeIn * V_STRAFE * (1 - precision * 0.7))
-        ax = clamp((vDes.x - this.vel.x) * 3.2, -hCap, hCap)
-        az = clamp((vDes.z - this.vel.z) * 3.2, -hCap, hCap)
-      }
-      aDes.x = ax
-      aDes.z = az
-      // Vertical channel.
-      if (Math.abs(this.liftIn) < 0.08) {
-        if (!this.hoverAnchor) {
-          this.altAnchor = this.pos.y
-          this.hoverAnchor = true
-        }
-        aDes.y = clamp((this.altAnchor - this.pos.y) * 1.6 - this.vel.y * 4.6, -A_DOWN, A_UP)
-      } else {
-        // Vertical stick commands a climb/sink rate target (weighty, capped and
-        // always recoverable), not an open-ended acceleration.
-        this.hoverAnchor = false
         this.altAnchor = this.pos.y
-        const vyTarget = this.liftIn > 0 ? this.liftIn * V_CLIMB : this.liftIn * V_SINK
-        aDes.y = clamp((vyTarget - this.vel.y) * 3.2, -A_DOWN, A_UP)
-      }
-      // Precision descent governor near the ground at low speed: caps the sink
-      // rate along a gentle curve and auto-flares so slow landings settle
-      // softly while fast passes stay the pilot's responsibility.
-      if (precision > 0.05 && this.liftIn <= 0.05) {
-        const vyFloor = -(0.55 + 0.28 * Math.max(0, agl))
-        if (this.vel.y < vyFloor) {
-          const assist = Math.min(A_UP * 1.2, (vyFloor - this.vel.y) * 4.5)
-          aDes.y = Math.max(aDes.y, assist)
+        this.hoverAnchor = true
+      } else {
+        const capF = this.boostingActive ? A_H_BOOST : braking ? A_H_BRAKE : A_H
+        // Lateral authority: full turn tracking while yawing, gentler for pure strafing.
+        const capR = Math.max(A_STRAFE, Math.min(A_LAT, Math.abs(this.yawIn) * A_LAT))
+        const vMax = (this.boostingActive && this.fwdIn > 0.05 ? V_BOOST : V_DRY) * (1 - precision * 0.85)
+        // Brake overrides horizontal stick demand: it is always a hard stop.
+        const neutralH = braking || (Math.abs(this.fwdIn) < 0.05 && Math.abs(this.strafeIn) < 0.05)
+        let aF = 0,
+          aR = 0
+        if (neutralH) {
+          if (hsp > 1.5) {
+            // Stopping: velocity damping only, the hold point follows until nearly still.
+            this.anchorX = this.pos.x
+            this.anchorZ = this.pos.z
+            if (braking) {
+              // Regulated stop: target a capped deceleration straight along −v̂;
+              // the thrust demand below supplies whatever the airbrake drag does not.
+              const decel = Math.min(hsp * K_BRAKE, A_H_BRAKE)
+              aF = (-vFh / hsp) * decel
+              aR = (-vRh / hsp) * decel
+            } else {
+              aF = clamp(-vFh * 3.4, -capF, capF)
+              aR = clamp(-vRh * K_HOLD, -capR, capR)
+            }
+          } else {
+            // Position anchor hold, wrap-aware, in the heading frame.
+            const dx = wrap(this.anchorX - this.pos.x)
+            const dz = wrap(this.anchorZ - this.pos.z)
+            const dF = dx * vH.x + dz * vH.z
+            const dR = dx * vRight.x + dz * vRight.z
+            aF = clamp(dF * 1.4 - vFh * 3.4, -capF, capF)
+            aR = clamp(dR * 1.4 - vRh * 3.4, -capR, capR)
+          }
+        } else {
+          // Velocity/direction command: forward speed along the heading and
+          // strafe sideways. Turning comes from the heading frame rotating above.
+          this.anchorX = this.pos.x
+          this.anchorZ = this.pos.z
+          const vDesF = this.fwdIn * vMax
+          const vDesR = this.strafeIn * V_STRAFE * (1 - precision * 0.7)
+          aF = clamp((vDesF - vFh) * K_F, -capF, capF)
+          aR = clamp((vDesR - vRh) * K_R, -capR, capR)
+        }
+        aDes.x = aF * vH.x + aR * vRight.x
+        aDes.z = aF * vH.z + aR * vRight.z
+        // Vertical channel.
+        if (Math.abs(this.liftIn) < 0.08) {
+          if (!this.hoverAnchor) {
+            this.altAnchor = this.pos.y
+            this.hoverAnchor = true
+          }
+          aDes.y = clamp((this.altAnchor - this.pos.y) * 1.6 - this.vel.y * 4.6, -A_DOWN, A_UP)
+        } else {
+          // Vertical stick commands a climb/sink rate target (weighty, capped and
+          // always recoverable), not an open-ended acceleration.
+          this.hoverAnchor = false
+          this.altAnchor = this.pos.y
+          const vyTarget = this.liftIn > 0 ? this.liftIn * V_CLIMB : this.liftIn * V_SINK
+          aDes.y = clamp((vyTarget - this.vel.y) * 3.2, -A_DOWN, A_UP)
+        }
+        // Precision descent governor near the ground at low speed: caps the sink
+        // rate along a gentle curve and auto-flares so slow landings settle
+        // softly while fast passes stay the pilot's responsibility.
+        if (precision > 0.05 && this.liftIn <= 0.05) {
+          const vyFloor = -(0.55 + 0.28 * Math.max(0, agl))
+          if (this.vel.y < vyFloor) {
+            const flare = Math.min(A_UP * 1.2, (vyFloor - this.vel.y) * 4.5)
+            aDes.y = Math.max(aDes.y, flare)
+          }
+        }
+        // Ceiling.
+        if (this.pos.y > 4900) {
+          const cap = mixNum(0.5, -0.6, smooth(4900, 5400, this.pos.y))
+          if (aDes.y > cap * A_UP) aDes.y = cap * A_UP
         }
       }
-      // Ceiling.
-      if (this.pos.y > 4900) {
-        const cap = mixNum(0.5, -0.6, smooth(4900, 5400, this.pos.y))
-        if (aDes.y > cap * A_UP) aDes.y = cap * A_UP
-      }
-    }
 
-    // --- desired thrust force (world) ---
-    // F_thrust = m*(aDes - g) - F_drag. Drag is compensated in feed-forward so
-    // the net acceleration is exactly the commanded aDes (brake included).
-    vF.set(0, 0, 0)
-    if (!this.idle) {
-      vF.set(aDes.x * MASS - vDrag.x, (aDes.y + G) * MASS - vDrag.y, aDes.z * MASS - vDrag.z)
-      // Never ask the thrusters for more force than they can plausibly make:
-      // a saturated demand would corrupt attitude control.
-      const fcap = this.boostingActive ? F_CAP_BOOST : F_CAP_DRY
-      const fmag = vF.length()
-      if (fmag > fcap) vF.multiplyScalar(fcap / fmag)
-    }
-    // --- attitude target ---
-    let lean = 0,
-      bank = 0
-    if (this.idle) {
-      lean = this.fwdIn * IDLE_LEAN
-      bank = this.strafeIn * 0.7
-      const lim = 1.2
-      const m = Math.hypot(lean, bank)
-      if (m > lim) {
-        lean *= lim / m
-        bank *= lim / m
+      // --- desired thrust force (world) ---
+      // F_thrust = m*(aDes - g) - F_drag. Drag is compensated in feed-forward so
+      // the net acceleration is exactly the commanded aDes (brake included).
+      vF.set(0, 0, 0)
+      if (!this.idle) {
+        vF.set(aDes.x * MASS - vDrag.x, (aDes.y + G) * MASS - vDrag.y, aDes.z * MASS - vDrag.z)
+        // Never ask the thrusters for more force than they can plausibly make:
+        // a saturated demand would corrupt attitude control.
+        const fcap = this.boostingActive ? F_CAP_BOOST : F_CAP_DRY
+        const fmag = vF.length()
+        if (fmag > fcap) vF.multiplyScalar(fcap / fmag)
       }
-    } else if (braking && !this.boostingActive) {
-      // Brake attitude is aimed from the acceleration command itself. Aiming it
-      // from the drag-perturbed force demand would close a positive-feedback
-      // loop at high speed (more lean -> more drag -> more lean command).
-      // At speed the suit also lies flat with the thrusters reversed (streamlined
-      // long axis into the airflow); the upright flare takes over as it slows.
-      const ahF = aDes.x * vH.x + aDes.z * vH.z
-      const ahR = aDes.x * vRight.x + aDes.z * vRight.z
-      const aMag = Math.hypot(ahF, ahR)
-      const want = Math.atan2(aMag, G)
-      const fast = smooth(35, 90, hsp)
-      const maxTilt = TILT_MAX * (1 - 0.72 * precision)
-      const mag = Math.min(maxTilt, want + (maxTilt - want) * fast)
-      if (want > 1e-4) {
-        lean = Math.atan2(ahF, G) * (mag / want)
-        bank = Math.atan2(ahR, G) * (mag / want)
+      // --- attitude target ---
+      let lean = 0,
+        bank = 0
+      if (this.idle) {
+        lean = this.fwdIn * IDLE_LEAN
+        bank = this.strafeIn * 0.7
+        const lim = 1.2
+        const m = Math.hypot(lean, bank)
+        if (m > lim) {
+          lean *= lim / m
+          bank *= lim / m
+        }
+      } else if (guard) {
+        // Upright recovery: the stabilizer owns the attitude until it is calm.
+        lean = 0
+        bank = 0
+      } else if (braking && !this.boostingActive) {
+        // Brake attitude is aimed from the acceleration command itself. Aiming it
+        // from the drag-perturbed force demand would close a positive-feedback
+        // loop at high speed (more lean -> more drag -> more lean command).
+        // At speed the suit also lies flat with the thrusters reversed (streamlined
+        // long axis into the airflow); the upright flare takes over as it slows.
+        const ahF = aDes.x * vH.x + aDes.z * vH.z
+        const ahR = aDes.x * vRight.x + aDes.z * vRight.z
+        const aMag = Math.hypot(ahF, ahR)
+        const want = Math.atan2(aMag, G)
+        const fast = smooth(35, 90, hsp)
+        const maxTilt = TILT_MAX * (1 - 0.72 * precision)
+        const mag = Math.min(maxTilt, want + (maxTilt - want) * fast)
+        if (want > 1e-4) {
+          lean = Math.atan2(ahF, G) * (mag / want)
+          bank = Math.atan2(ahR, G) * (mag / want)
+        }
+      } else {
+        // Normal flight: point the lifters along the demanded force, but cap the
+        // horizontal part to the allowed lean for the current speed. Capping the
+        // horizontal force (rather than scaling the angles) keeps the demanded
+        // vertical thrust intact, so a hard lateral stop or a wild re-engage can
+        // never tip the suit nearly horizontal with its lifters starved.
+        const maxTilt =
+          (this.boostingActive ? TILT_MAX : TILT_LOW + (TILT_CRUISE - TILT_LOW) * smooth(18, 70, hsp)) *
+          (1 - 0.72 * precision)
+        const fy = Math.max(vF.y, 0.2 * MASS * G)
+        const hcap = Math.tan(maxTilt) * fy
+        const fh = Math.hypot(vF.x, vF.z)
+        if (fh > hcap) {
+          const k = hcap / fh
+          vF.x *= k
+          vF.z *= k
+        }
+        lean = Math.atan2(vF.dot(vH), fy)
+        bank = Math.atan2(vF.dot(vRight), fy)
       }
+      qYaw.setFromAxisAngle(AY, -this.yaw)
+      qLean.setFromAxisAngle(AX, -lean)
+      qBank.setFromAxisAngle(AZ, -bank)
+      qDes.copy(qYaw).multiply(qLean).multiply(qBank)
+      // Attitude error in body frame.
+      qInv.copy(this.orientation).invert()
+      qErr.copy(qInv).multiply(qDes)
+      if (qErr.w < 0) qErr.set(-qErr.x, -qErr.y, -qErr.z, -qErr.w)
+      const vlen = Math.hypot(qErr.x, qErr.y, qErr.z)
+      const ang = 2 * Math.atan2(vlen, qErr.w)
+      const kScale = vlen > 1e-9 ? ang / vlen : 2
+      const errX = qErr.x * kScale,
+        errY = qErr.y * kScale,
+        errZ = qErr.z * kScale
+      // Attitude gains sized to stay well inside the thruster spool lag and
+      // torque authority (loop bandwidth ~4 rad/s, damping ratio ~0.7). The
+      // recovery guard uses stiffer gains and faster rates to right the suit.
+      const kAx = guard ? 4.5 : 2.8,
+        kAy = guard ? 4.5 : 2.4,
+        kAz = guard ? 4.5 : 3.4
+      let wx = errX * kAx,
+        wy = errY * kAy,
+        wz = errZ * kAz
+      // Feed-forward the heading rotation: the target frame turns about +Y at
+      // −yawRate, so the body tracks a turning target without steady lag.
+      if (yawRate !== 0) {
+        vC.set(0, -yawRate, 0).applyQuaternion(qInv)
+        wx += vC.x
+        wy += vC.y
+        wz += vC.z
+      }
+      const wMax = guard ? 3.2 : precision > 0.5 ? 0.7 : 1.9
+      const wm = Math.hypot(wx, wy, wz)
+      if (wm > wMax) {
+        const k = wMax / wm
+        wx *= k
+        wy *= k
+        wz *= k
+      }
+      // Rate controller, with per-axis acceleration limits sized to the available
+      // torque authority (pitch nose-down is stronger than nose-up).
+      const kRx = guard ? 11 : 8.0,
+        kRy = guard ? 11 : 7.5,
+        kRz = guard ? 11 : 9.0
+      ax2 = kRx * (wx - this.omega.x)
+      ay2 = kRy * (wy - this.omega.y)
+      az2 = kRz * (wz - this.omega.z)
+      const lim = guard ? 1.3 : precision > 0.5 ? 0.35 : 1
+      ax2 = clamp(ax2, -14 * lim, 9 * lim)
+      ay2 = clamp(ay2, -12 * lim, 12 * lim)
+      az2 = clamp(az2, -14 * lim, 14 * lim)
+      // τ = I α + ω × (I ω)
+      const gx = (IZ - IY) * this.omega.y * this.omega.z
+      const gy = (IX - IZ) * this.omega.z * this.omega.x
+      const gz = (IY - IX) * this.omega.x * this.omega.y
+      const tx = IX * ax2 + gx,
+        ty = IY * ay2 + gy,
+        tz = IZ * az2 + gz
+
+      // --- wrench to body frame & allocate ---
+      if (this.idle) vF.set(0, 0, 0)
+      vFb.copy(vF).applyQuaternion(qInv)
+      // Keep the force demand feasible while the attitude is still slewing: when
+      // the body is far from its commanded attitude, push only along the body
+      // up-axis (the direction the main lifters can actually deliver) and let the
+      // vectoring thrusters blend in the lateral component as the body aligns.
+      const alignW = 1 - smooth(0.3, 0.7, ang)
+      const alongUp = Math.max(0, vFb.y)
+      wDes[0] = vFb.x * alignW
+      wDes[1] = alongUp + (vFb.y - alongUp) * alignW
+      wDes[2] = vFb.z * alignW
+      wDes[3] = tx / L
+      wDes[4] = ty / L
+      wDes[5] = tz / L
+      mat = ang > 0.45 ? P_TORQUE : P_NORMAL
     } else {
-      const ff = vF.dot(vH),
-        fr = vF.dot(vRight)
-      const fy = Math.max(vF.y, 0.2 * MASS * G)
-      lean = Math.atan2(ff, fy)
-      bank = Math.atan2(fr, fy)
-      const maxTilt = TILT_MAX * (1 - 0.72 * precision)
-      const mt = Math.hypot(lean, bank)
-      if (mt > maxTilt) {
-        lean *= maxTilt / mt
-        bank *= maxTilt / mt
-      }
+      // --- manual mode (stabilizer off) ---------------------------------------
+      // Direct control: the stick commands body rotation rates and the climb
+      // stick is the main-engine throttle along the suit's long axis. Nothing
+      // levels the body, holds altitude or brakes for the pilot. `yaw` is left
+      // untouched and is re-adopted from the body when the stabilizer returns.
+      const wxc = -this.fwdIn * MANUAL_PITCH_RATE
+      const wyc = -this.yawIn * MANUAL_YAW_RATE
+      const wzc = -this.strafeIn * MANUAL_ROLL_RATE
+      ax2 = clamp(MANUAL_RATE_K * (wxc - this.omega.x), -16, 16)
+      ay2 = clamp(MANUAL_RATE_K * (wyc - this.omega.y), -14, 14)
+      az2 = clamp(MANUAL_RATE_K * (wzc - this.omega.z), -16, 16)
+      const gx = (IZ - IY) * this.omega.y * this.omega.z
+      const gy = (IX - IZ) * this.omega.z * this.omega.x
+      const gz = (IY - IX) * this.omega.x * this.omega.y
+      wDes[0] = 0
+      wDes[1] = clamp(this.liftIn, 0, 1) * MANUAL_THRUST * (this.boostingActive ? MANUAL_BOOST : 1)
+      wDes[2] = 0
+      wDes[3] = (IX * ax2 + gx) / L
+      wDes[4] = (IY * ay2 + gy) / L
+      wDes[5] = (IZ * az2 + gz) / L
+      mat = P_NORMAL
     }
-    qYaw.setFromAxisAngle(AY, -this.yaw)
-    qLean.setFromAxisAngle(AX, -lean)
-    qBank.setFromAxisAngle(AZ, -bank)
-    qDes.copy(qYaw).multiply(qLean).multiply(qBank)
-    // Attitude error in body frame.
-    qInv.copy(this.orientation).invert()
-    qErr.copy(qInv).multiply(qDes)
-    if (qErr.w < 0) qErr.set(-qErr.x, -qErr.y, -qErr.z, -qErr.w)
-    const vlen = Math.hypot(qErr.x, qErr.y, qErr.z)
-    const ang = 2 * Math.atan2(vlen, qErr.w)
-    const kScale = vlen > 1e-9 ? ang / vlen : 2
-    const errX = qErr.x * kScale,
-      errY = qErr.y * kScale,
-      errZ = qErr.z * kScale
-    // Attitude gains sized to stay well inside the thruster spool lag and
-    // torque authority (loop bandwidth ~4 rad/s, damping ratio ~0.7).
-    let wx = errX * 2.8,
-      wy = errY * 2.4,
-      wz = errZ * 3.4
-    const wMax = precision > 0.5 ? 0.7 : 1.9
-    const wm = Math.hypot(wx, wy, wz)
-    if (wm > wMax) {
-      const k = wMax / wm
-      wx *= k
-      wy *= k
-      wz *= k
-    }
-    // Rate controller, with per-axis acceleration limits sized to the available
-    // torque authority (pitch nose-down is stronger than nose-up).
-    let ax2 = 8.0 * (wx - this.omega.x),
-      ay2 = 7.5 * (wy - this.omega.y),
-      az2 = 9.0 * (wz - this.omega.z)
-    const lim = precision > 0.5 ? 0.35 : 1
-    ax2 = clamp(ax2, -14 * lim, 9 * lim)
-    ay2 = clamp(ay2, -12 * lim, 12 * lim)
-    az2 = clamp(az2, -14 * lim, 14 * lim)
-    // τ = I α + ω × (I ω)
-    const gx = (IZ - IY) * this.omega.y * this.omega.z
-    const gy = (IX - IZ) * this.omega.z * this.omega.x
-    const gz = (IY - IX) * this.omega.x * this.omega.y
-    const tx = IX * ax2 + gx,
-      ty = IY * ay2 + gy,
-      tz = IZ * az2 + gz
-
-    // --- wrench to body frame & allocate ---
-    if (this.idle) vF.set(0, 0, 0)
-    vFb.copy(vF).applyQuaternion(qInv)
-    // Keep the force demand feasible while the attitude is still slewing: when
-    // the body is far from its commanded attitude, push only along the body
-    // up-axis (the direction the main lifters can actually deliver) and let the
-    // vectoring thrusters blend in the lateral component as the body aligns.
-    const alignW = 1 - smooth(0.3, 0.7, ang)
-    const alongUp = Math.max(0, vFb.y)
-    wDes[0] = vFb.x * alignW
-    wDes[1] = alongUp + (vFb.y - alongUp) * alignW
-    wDes[2] = vFb.z * alignW
-    wDes[3] = tx / L
-    wDes[4] = ty / L
-    wDes[5] = tz / L
     const cap = this.boostingActive ? BOOST_MULT : 1
     for (let i = 0; i < NT; i++) capsScratch[i] = SUIT_THRUSTERS[i].max * cap
-    this.sat = allocate(wDes, capsScratch, allocOut, ang > 0.45 ? P_TORQUE : P_NORMAL)
+    this.sat = allocate(wDes, capsScratch, allocOut, mat)
     this.spool(allocOut, dt)
 
     // --- actual wrench from spooled thrusters ---

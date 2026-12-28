@@ -882,6 +882,31 @@ h1 {
 #stunt {
   right: calc(var(--padX) + 76px);
 }
+#stab {
+  position: absolute;
+  right: calc(var(--padX) + 76px);
+  bottom: calc(var(--padY) + 50px);
+  width: 68px;
+  height: 32px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--white);
+  background: #071d318f;
+  border: 1px solid #ffffff5e;
+  border-radius: 10px;
+}
+#stab.off {
+  color: #ffd08a;
+  border-color: #ffcf7a99;
+  background: #3a24128f;
+}
+#stab.rec {
+  color: #fff0a8;
+  border-color: #ffe08aaa;
+}
 #brake.on,
 #stunt.on {
   color: var(--ink);
@@ -1175,6 +1200,9 @@ h1 {
     font-size: 13px;
     height: 39px;
   }
+  #stab {
+    height: 30px;
+  }
   #chart {
     max-width: 61vh;
   }
@@ -1328,6 +1356,10 @@ h1 {
     top: 28%;
     font-size: 14px;
     padding: 10px 16px;
+  }
+  /* The suit's wrapped substats reach ~padY + 170px; keep the notice below them. */
+  .suit .notice {
+    top: calc(var(--padY) + 184px);
   }
   .context,
   .touch .context,
@@ -1582,6 +1614,22 @@ h1 {
 #stunt,
 #brake {
   white-space: nowrap;
+}
+#stabChip {
+  white-space: nowrap;
+  letter-spacing: 0.03em;
+}
+#stabChip b {
+  margin-left: 0.3em;
+  color: var(--gold);
+  letter-spacing: 0.06em;
+}
+#stabChip.off b {
+  color: #ffb36b;
+}
+#stabChip.rec b {
+  color: #fff0a8;
+  text-shadow: 0 0 8px #ffd76a99;
 }
 @media (max-aspect-ratio: 93/100) {
   /* Portrait phones: the suit adds boost, G-load and MSL to the substats row.

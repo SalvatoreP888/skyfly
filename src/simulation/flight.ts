@@ -129,6 +129,10 @@ export interface SuitTelemetry {
   omegaX: number
   omegaY: number
   omegaZ: number
+  // Stabilizer on (assisted flight + anti-tumble guard) or off (manual control);
+  // stabilizerRecovering is true while the guard is actively righting the suit.
+  stabilizer: boolean
+  stabilizerRecovering: boolean
   thruster: number[]
 }
 export type Mode = 'free' | 'takeoff' | 'approach' | 'course'

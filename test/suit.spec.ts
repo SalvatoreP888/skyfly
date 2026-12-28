@@ -61,7 +61,7 @@ function place(x: number, y: number, z: number, yaw = 0) {
   const out = new Float64Array(SUIT_THRUSTERS.length)
   const B = SUIT_CONSTANTS.B
   // Mirrors W_FORCE in suit.ts (force rows Fx, Fy, Fz; torque rows τx/L, τy/L, τz/L).
-  const W = [0.9, 1.35, 0.6, 8.0, 1.5, 1.5]
+  const W = [0.9, 1.35, 0.6, 8.0, 8.0, 1.5]
   const LAM = 1e-4
   const rnd = rng(9152)
   // Bounded weighted least squares must satisfy the KKT conditions of the box
@@ -82,7 +82,7 @@ function place(x: number, y: number, z: number, yaw = 0) {
     }
     return worst
   }
-  const W_TORQUE = [0.9 * 0.12, 1.35 * 0.12, 0.6 * 0.12, 8.0, 1.5, 1.5]
+  const W_TORQUE = [0.9 * 0.12, 1.35 * 0.12, 0.6 * 0.12, 8.0, 8.0, 1.5]
   let worstRes = 0
   let worstKkt = 0
   for (let t = 0; t < 2500; t++) {
@@ -980,6 +980,336 @@ place(0, 4950, 3000)
   f.anchor()
   run(1, { lift: 1 })
   assert.ok(f.pos.y < 5410, `hard ceiling ${f.pos.y}`)
+}
+
+// ---- stabilizer: coordinated turns, strafe feel, guard, manual mode ------------
+const wrapDeg = (a: number, b: number) => {
+  let d = (a - b) / DEG
+  while (d > 180) d -= 360
+  while (d < -180) d += 360
+  return d
+}
+// Coordinated turns at cruising speed: the heading rotates only as fast as the
+// lateral thrust can carry the velocity around (course follows with a small
+// lag), bank is assertive but bounded, and releasing yaw settles straight ahead.
+{
+  const turnRun = (pre: number, dir: number) => {
+    place(0, 800, 4000)
+    run(pre, { pitch: 1 })
+    const yaw0 = f.yaw
+    let maxLag = 0,
+      maxBank = 0,
+      maxW = 0,
+      maxSat = 0
+    for (let i = 0; i < Math.round(1.5 / DT) && !f.crash; i++) {
+      integrate({ ...neutral(), pitch: 1, yaw: dir })
+      maxLag = Math.max(maxLag, Math.abs(wrapDeg(f.course, f.yaw)))
+      maxBank = Math.max(maxBank, Math.abs(f.bank))
+      maxW = Math.max(maxW, f.omega.length())
+      maxSat = Math.max(maxSat, f.suit.saturation)
+    }
+    const turned = Math.abs(wrapDeg(f.yaw, yaw0))
+    const vTurn = f.speed
+    run(1.5, { pitch: 1 })
+    return {
+      turned,
+      maxLag,
+      maxBank,
+      maxW,
+      maxSat,
+      vTurn,
+      releaseLag: Math.abs(wrapDeg(f.course, f.yaw)),
+      releaseBank: Math.abs(f.bank),
+      releaseW: f.omega.length(),
+    }
+  }
+  const hi = turnRun(2.5, 1)
+  assert.equal(f.crash, '')
+  assert.ok(hi.turned > 30 && hi.turned < 52, `turn heading ${hi.turned}`)
+  assert.ok(hi.maxLag < 18, `turn course lag ${hi.maxLag}`)
+  assert.ok(hi.maxBank > 35 * DEG && hi.maxBank < 72 * DEG, `turn bank ${hi.maxBank / DEG}`)
+  assert.ok(hi.maxW < 2.25, `turn omega ${hi.maxW}`)
+  assert.ok(hi.maxSat < 0.6, `turn saturation ${hi.maxSat}`)
+  assert.ok(hi.vTurn > 32, `turn keeps speed ${hi.vTurn}`)
+  assert.ok(hi.releaseLag < 5, `turn release lag ${hi.releaseLag}`)
+  assert.ok(hi.releaseBank < 8 * DEG, `turn release bank ${hi.releaseBank / DEG}`)
+  assert.ok(hi.releaseW < 0.35, `turn release omega ${hi.releaseW}`)
+  const fast = turnRun(5, 1)
+  assert.equal(f.crash, '')
+  assert.ok(fast.turned > 12 && fast.turned < 30, `fast turn heading ${fast.turned}`)
+  assert.ok(fast.maxLag < 12, `fast turn lag ${fast.maxLag}`)
+  assert.ok(
+    fast.maxBank < 68 * DEG && fast.maxW < 2.25,
+    `fast turn bank ${fast.maxBank / DEG} omega ${fast.maxW}`,
+  )
+  assert.ok(
+    fast.releaseLag < 4 && fast.releaseBank < 6 * DEG,
+    `fast turn release ${fast.releaseLag} ${fast.releaseBank / DEG}`,
+  )
+  // Left and right turns mirror each other.
+  const right = turnRun(2.5, 1)
+  const left = turnRun(2.5, -1)
+  assert.equal(f.crash, '')
+  near(left.turned, right.turned, 2.5, 'turn mirror heading')
+  near(left.maxBank, right.maxBank, 3 * DEG, 'turn mirror bank')
+  near(left.maxLag, right.maxLag, 2, 'turn mirror lag')
+  report.turns = { hi, fast, left: { turned: left.turned, maxBank: left.maxBank, maxLag: left.maxLag } }
+}
+// Hover yaw in place keeps the full in-place rate and settles without drift.
+{
+  place(0, 800, 4000)
+  run(1.5, { yaw: 1 })
+  const yawAfter = f.yaw
+  assert.ok(yawAfter > 120 * DEG && yawAfter < 145 * DEG, `hover yaw ${yawAfter / DEG}`)
+  assert.ok(Math.abs(f.bank) < 6 * DEG && f.speed < 0.6, `hover yaw stays put ${f.bank / DEG} ${f.speed}`)
+  run(1)
+  const drift = Math.abs(wrapDeg(f.yaw, yawAfter))
+  assert.ok(drift < 10, `hover yaw release drift ${drift}`)
+}
+// Strafe pulse and release: the bank swing stays gentle and the suit stops close.
+{
+  place(0, 800, 4000)
+  let maxBankHold = 0,
+    maxWHold = 0
+  for (let i = 0; i < Math.round(1.5 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), strafe: 1 })
+    maxBankHold = Math.max(maxBankHold, Math.abs(f.bank))
+    maxWHold = Math.max(maxWHold, f.omega.length())
+  }
+  const vHold = f.speed
+  const wEndHold = f.omega.length()
+  const xRel = f.pos.x
+  let maxBankRel = 0,
+    maxWRel = 0,
+    drift = 0
+  for (let i = 0; i < Math.round(4 / DT) && !f.crash; i++) {
+    integrate(neutral())
+    maxBankRel = Math.max(maxBankRel, Math.abs(f.bank))
+    maxWRel = Math.max(maxWRel, f.omega.length())
+    drift = Math.max(drift, Math.hypot(f.pos.x - xRel, f.pos.z - 4000))
+  }
+  assert.equal(f.crash, '')
+  assert.ok(maxBankHold > 20 * DEG && maxBankHold < 45 * DEG, `strafe hold bank ${maxBankHold / DEG}`)
+  assert.ok(maxWHold < 1.7 && wEndHold < 0.15, `strafe hold omega ${maxWHold} ${wEndHold}`)
+  assert.ok(maxBankRel < 55 * DEG, `strafe release bank ${maxBankRel / DEG}`)
+  assert.ok(maxWRel < 2.2, `strafe release omega ${maxWRel}`)
+  assert.ok(drift < 25, `strafe release drift ${drift}`)
+  assert.ok(f.speed < 0.4 && Math.abs(f.bank) < 2 * DEG, `strafe settles ${f.speed} ${f.bank / DEG}`)
+  report.strafeFeel = {
+    bankHoldDeg: maxBankHold / DEG,
+    releaseBankDeg: maxBankRel / DEG,
+    maxWHold,
+    maxWRel,
+    drift,
+    vHold,
+  }
+}
+// The recovery guard rights a wild tumble and hands back a station-keeping hover.
+{
+  place(0, 1500, 4000)
+  f.orientation.setFromAxisAngle(new Vector3(1, 0, 0), 2.4)
+  f.orientation.multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.6))
+  f.omega.set(4.5, -2.5, 3.0)
+  f.sync()
+  const tiltStart = tilt()
+  let guardTicks = 0,
+    exitT = -1
+  for (let i = 0; i < Math.round(8 / DT) && !f.crash; i++) {
+    integrate(neutral())
+    if (f.suit.stabilizerRecovering) guardTicks++
+    else if (guardTicks > 0 && exitT < 0) exitT = f.time
+  }
+  assert.equal(f.crash, '')
+  assert.ok(tiltStart > 120 * DEG, `injected tilt ${tiltStart / DEG}`)
+  assert.ok(guardTicks > Math.round(0.5 / DT), `guard ticks ${guardTicks}`)
+  assert.ok(exitT > 0 && exitT < 3, `guard exit ${exitT}`)
+  assert.equal(f.suit.stabilizer, true)
+  assert.equal(f.suit.stabilizerRecovering, false)
+  assert.ok(tilt() < 2 * DEG, `guard final tilt ${tilt() / DEG}`)
+  assert.ok(f.speed < 0.5 && Math.abs(f.vel.y) < 0.5, `guard final speed ${f.speed} vy ${f.vel.y}`)
+  assert.ok(f.omega.length() < 0.05, `guard final omega ${f.omega.length()}`)
+  assert.ok(Math.abs(f.pos.y - 1500) < 15, `guard altitude ${f.pos.y}`)
+  report.guard = { guardTicks, exitT, tiltStartDeg: tiltStart / DEG, dy: f.pos.y - 1500 }
+}
+// 60 s of chaotic full-deflection flying stays inside the assisted envelope and
+// never needs the recovery guard; releasing the stick returns to a hover.
+{
+  const rnd = rng(424242)
+  place(0, 3000, 4000)
+  let maxW = 0,
+    maxTilt = 0,
+    guardTicks = 0
+  for (let seg = 0; seg < 360 && !f.crash; seg++) {
+    const cmd = {
+      ...neutral(),
+      pitch: rnd() < 0.5 ? rnd() * 2 - 1 : 0,
+      strafe: rnd() < 0.5 ? rnd() * 2 - 1 : 0,
+      yaw: rnd() < 0.4 ? rnd() * 2 - 1 : 0,
+      lift: rnd() < 0.2 ? -1 : rnd() < 0.3 ? 0 : rnd() * 2 - 1,
+      brake: rnd() < 0.15,
+      stunt: rnd() < 0.25,
+    }
+    const dur = 0.05 + rnd() * 0.25
+    for (let i = 0; i < Math.round(dur / DT) && !f.crash; i++) {
+      integrate(cmd)
+      maxW = Math.max(maxW, f.omega.length())
+      maxTilt = Math.max(maxTilt, tilt())
+      if (f.suit.stabilizerRecovering) guardTicks++
+    }
+  }
+  assert.equal(f.crash, '')
+  assert.ok(maxW < 2.45, `chaos omega ${maxW}`)
+  assert.ok(maxTilt < 92 * DEG, `chaos tilt ${maxTilt / DEG}`)
+  assert.equal(guardTicks, 0, 'guard stays idle during assisted chaos')
+  run(5)
+  assert.ok(
+    tilt() < 2 * DEG && f.speed < 0.5 && Math.abs(f.vel.y) < 0.5 && f.omega.length() < 0.05,
+    `chaos settles ${tilt() / DEG} ${f.speed} ${f.vel.y} ${f.omega.length()}`,
+  )
+  report.chaos = { maxW, maxTiltDeg: maxTilt / DEG, guardTicks }
+}
+// Manual mode (stabilizer off): direct body rates, main-engine throttle, gravity.
+{
+  place(0, 1200, 4000)
+  f.setStabilizer(false)
+  assert.equal(f.suit.stabilizer, false, 'telemetry toggles immediately')
+  // Tilted, engine off: falls freely and keeps its attitude (no auto-level).
+  f.orientation.setFromAxisAngle(new Vector3(1, 0, 0), 0.7)
+  f.sync()
+  const tilt0 = tilt()
+  run(2)
+  assert.equal(f.crash, '')
+  assert.ok(Math.abs(tilt() - tilt0) < 3 * DEG, `manual holds tilt ${tilt() / DEG}`)
+  assert.ok(f.vel.y < -15, `manual free fall vy ${f.vel.y}`)
+  assert.ok(f.suit.idle && f.suit.thrust < 0.01, 'engine off when stick neutral')
+  assert.ok(Math.hypot(f.vel.x, f.vel.z) < 1, `manual drift ${Math.hypot(f.vel.x, f.vel.z)}`)
+
+  // Upright, full main engine: direct thrust along body +y, cuts on release.
+  place(0, 800, 4000)
+  f.setStabilizer(false)
+  run(1, { lift: 1 })
+  const vy1 = f.vel.y
+  assert.ok(vy1 > 8 && vy1 < 20, `manual climb vy ${vy1}`)
+  assert.ok(!f.suit.idle && f.suit.thrust > 0.35, `manual thrust ${f.suit.thrust}`)
+  assert.ok(f.pos.y > 804, `manual climbs ${f.pos.y}`)
+  run(0.6)
+  assert.ok(f.vel.y < vy1 - 2 && f.suit.thrust < 0.05, `engine cut after release ${f.vel.y} vs ${vy1}`)
+
+  // Pitch / roll / yaw sticks hold commanded body rates and stop on release;
+  // attitude stays where the pilot left it.
+  place(0, 1500, 4000)
+  f.setStabilizer(false)
+  run(0.6, { pitch: 1, lift: 0.6 })
+  near(f.omega.x, -1.8, 0.25, 'manual pitch rate')
+  const pitchHeld = f.pitch
+  run(0.35, { pitch: 1, lift: 0.6 })
+  near(f.omega.x, -1.8, 0.25, 'manual pitch rate hold')
+  assert.ok(Math.abs(f.pitch - pitchHeld) > 0.3, 'manual pitch keeps rotating')
+  run(0.6, { lift: 0.6 })
+  assert.ok(f.omega.length() < 0.05, `manual rate damp ${f.omega.length()}`)
+  assert.ok(Math.abs(f.pitch) > 50 * DEG, `manual attitude holds ${f.pitch / DEG}`)
+  place(0, 1500, 4000)
+  f.setStabilizer(false)
+  run(0.6, { strafe: 1, lift: 0.6 })
+  near(f.omega.z, -2.2, 0.25, 'manual roll rate')
+  run(0.5, { lift: 0.6 })
+  assert.ok(Math.abs(f.omega.z) < 0.05 && Math.abs(f.bank) > 30 * DEG, `manual bank holds ${f.bank / DEG}`)
+  run(0.6, { yaw: 1, lift: 0.6 })
+  near(f.omega.y, -1.4, 0.2, 'manual yaw rate')
+
+  // Manual overdrive needs throttle; throttle + Boost multiplies main thrust.
+  place(0, 1500, 4000)
+  f.setStabilizer(false)
+  run(0.5, { stunt: true })
+  assert.equal(f.suit.boosting, false, 'manual boost needs throttle')
+  assert.equal(f.suit.charge, 1)
+  place(0, 1500, 4000)
+  f.setStabilizer(false)
+  run(0.5, { lift: 1, stunt: true })
+  assert.ok(f.suit.boosting && f.suit.charge < 0.97, 'manual boost engages with throttle')
+  assert.ok(f.vel.y > 20, `manual boost vy ${f.vel.y}`)
+
+  // Turning the stabilizer back on adopts the body heading and settles: pure yaw
+  // first, then a tilted, fast manual state with the guard taking over.
+  place(0, 1500, 4000)
+  f.setStabilizer(false)
+  run(0.9, { yaw: 1, lift: 0.5 })
+  const bodyHeading = f.heading
+  assert.ok(f.yaw === 0 && Math.abs(bodyHeading) > 30 * DEG, `manual body yaw ${bodyHeading / DEG}`)
+  const vFwd = new Vector3(0, 0, -1).applyQuaternion(f.orientation)
+  const expectYaw = Math.atan2(vFwd.x, -vFwd.z)
+  f.setStabilizer(true)
+  assert.equal(f.suit.stabilizer, true)
+  near(wrapDeg(f.yaw, expectYaw), 0, 1, 're-enable adopts body heading')
+  run(4)
+  assert.equal(f.crash, '')
+  assert.ok(
+    tilt() < 2 * DEG &&
+      f.speed < 0.5 &&
+      Math.abs(f.vel.y) < 0.5 &&
+      f.omega.length() < 0.05 &&
+      !f.suit.stabilizerRecovering,
+    `re-enable settles ${tilt() / DEG} ${f.speed} ${f.vel.y}`,
+  )
+  place(0, 1500, 4000)
+  f.setStabilizer(false)
+  run(0.8, { pitch: 1, strafe: 0.5, lift: 0.7 })
+  const tiltM = tilt()
+  assert.ok(tiltM > 45 * DEG, `manual extreme tilt ${tiltM / DEG}`)
+  f.setStabilizer(true)
+  run(8)
+  assert.equal(f.crash, '')
+  assert.ok(
+    tilt() < 2 * DEG &&
+      f.speed < 0.5 &&
+      Math.abs(f.vel.y) < 0.5 &&
+      f.omega.length() < 0.05 &&
+      !f.suit.stabilizerRecovering,
+    `tilted re-enable settles ${tilt() / DEG} ${f.speed} ${f.vel.y} ${f.omega.length()}`,
+  )
+  // A fresh flight always starts with the stabilizer on.
+  place(0, 1500, 4000)
+  assert.equal(f.suit.stabilizer, true, 'reset re-enables the stabilizer')
+  report.manual = { vy1, tiltM: tiltM / DEG }
+}
+// Toggling the stabilizer mid-flight is tick-deterministic across frame rates.
+{
+  const atRate = (hz: number) => {
+    const clock = new FixedClock()
+    place(0, 1500, 4000)
+    let tick = 0
+    const c = neutral()
+    for (let frame = 0; frame < hz * 8; frame++) {
+      clock.step(1 / hz, () => {
+        if (tick === 90) f.setStabilizer(false)
+        if (tick === 330) f.setStabilizer(true)
+        c.pitch = tick < 90 ? 0.8 : tick < 240 ? 1 : tick < 330 ? 0.3 : 0
+        c.strafe = tick >= 160 && tick < 250 ? 0.7 : 0
+        c.yaw = tick >= 360 && tick < 420 ? 0.8 : 0
+        c.lift = tick >= 90 && tick < 330 ? (tick < 220 ? 1 : 0.35) : 0
+        c.stunt = tick >= 120 && tick < 180
+        f.step(c)
+        tick++
+      })
+    }
+    return {
+      tick,
+      pos: f.pos.toArray(),
+      vel: f.vel.toArray(),
+      q: f.orientation.toArray(),
+      w: f.omega.toArray(),
+      yaw: f.yaw,
+      charge: f.charge,
+      stab: f.suit.stabilizer,
+      guard: f.suit.stabilizerRecovering,
+      crash: f.crash,
+    }
+  }
+  const base = atRate(60)
+  assert.equal(base.crash, '')
+  assert.equal(base.stab, true)
+  for (const hz of [30, 120]) assert.deepEqual(atRate(hz), base, `toggle determinism rate ${hz}`)
+  report.toggleDeterminism = { rates: [30, 60, 120], ticks: base.tick }
 }
 
 // ---- determinism across frame rates -------------------------------------------

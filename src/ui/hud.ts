@@ -172,6 +172,18 @@ export class HUD {
         text('boost', Math.round(charge * 100) + '%')
         $('boostFill').style.transform = 'scaleX(' + charge + ')'
         $('suitBoost').classList.toggle('on', s.boosting)
+        // Stabilizer state chip: STAB ON / OFF / RECOVER (guard righting the suit).
+        const stab = s.stabilizer ? (s.stabilizerRecovering ? 'RECOVER' : 'ON') : 'OFF'
+        const chip = $('stabChip')
+        chip.hidden = false
+        if (chip.dataset.state !== stab) {
+          chip.dataset.state = stab
+          chip.querySelector('b')!.textContent = stab
+          chip.classList.toggle('off', stab === 'OFF')
+          chip.classList.toggle('rec', stab === 'RECOVER')
+          $('stab').classList.toggle('off', stab === 'OFF')
+          $('stab').classList.toggle('rec', stab === 'RECOVER')
+        }
         text('gload', (s.gLoad < 0 ? '' : '+') + s.gLoad.toFixed(1) + ' G')
         text('altMsl', 'MSL ' + Math.round(f.pos.y * (metric ? 1 : 3.28084)).toLocaleString('en-US'))
         $('suitBoost').hidden = false
@@ -181,10 +193,12 @@ export class HUD {
         text('throttle', Math.round(f.throttle * 100) + '%' + (f.burner > 0.5 ? ' AB' : ''))
         $('powerFill').style.transform = 'scaleX(' + f.throttle + ')'
         $('suitBoost').hidden = true
+        $('stabChip').hidden = true
         $('gload').hidden = true
         $('altMsl').hidden = true
       }
       $('stunt').hidden = !(f.plane.kind === 'jet' || suit)
+      $('stab').hidden = !suit
       text('stunt', suit ? 'Boost' : 'Stunt')
       if (touch) {
         const el = $('slider')
@@ -233,9 +247,14 @@ export class HUD {
         warn = false
       if (suit) {
         // The suit never stalls and has no wings or airbrake; its warnings are
-        // free fall, terrain, overspeed, thruster saturation and ceiling.
+        // guard recovery, free fall, terrain, overspeed, thruster saturation and
+        // ceiling. With the stabilizer off, low thrust is normal manual coasting,
+        // so the assist's free-fall notice stays off.
         const s = f.suit!
-        if (s.idle) {
+        if (s.stabilizerRecovering) {
+          message = 'Stabilizer recovering · Hands off'
+          warn = true
+        } else if (s.stabilizer && s.idle) {
           message = 'FREE FALL · CLIMB TO RECOVER'
           warn = true
         } else if (!f.ground && f.agl < 55 && f.vel.y < -6.5 && !f.world.airfield(f.pos.x, f.pos.z, 55)) {
@@ -274,6 +293,7 @@ export class HUD {
           warn = true
         } else if (f.brake > 0.64) message = 'Braking'
         else if (
+          s.stabilizer &&
           !f.ground &&
           Math.hypot(f.vel.x, f.vel.z) < 1.5 &&
           Math.abs(f.vel.y) < 1.5 &&

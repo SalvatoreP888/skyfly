@@ -6,7 +6,7 @@ A civilian flying game built with Three.js and TypeScript. Start above the harbo
 
 ## Play
 
-Open the standalone **Sunward.html** in a current desktop browser with WebGL 2. The build also sits at the top of the source archive and works offline. Click **Fly now**, then click the sky once to enable mouse steering. Move right or left to bank, move up or down to pitch, and return to the center to level out. Scroll for power and hold the wheel button to brake. Click again to release the mouse. In the Kestrel J2 jet, full throttle lights the afterburner; hold **Shift** with full power and full climb to hold a high-alpha cobra, then release to recover. In the Halcyon H1 suit, steering with the mouse flies where you point; **W/S** climbs and sinks, **↑/↓** and **←/→** fly and strafe, **Space** brakes, **Shift** (with forward input) fires the supersonic boost dash, and **X** cuts the lifters into free fall. The full suit bindings are in [PILOT.md](PILOT.md).
+Open the standalone **Sunward.html** in a current desktop browser with WebGL 2. The build also sits at the top of the source archive and works offline. Click **Fly now**, then click the sky once to enable mouse steering. Move right or left to bank, move up or down to pitch, and return to the center to level out. Scroll for power and hold the wheel button to brake. Click again to release the mouse. In the Kestrel J2 jet, full throttle lights the afterburner; hold **Shift** with full power and full climb to hold a high-alpha cobra, then release to recover. In the Halcyon H1 suit, steering with the mouse flies where you point; **W/S** climbs and sinks, **↑/↓** and **←/→** fly and strafe, **Space** brakes, **Shift** (with forward input) fires the supersonic boost dash, **X** cuts the lifters into free fall, and **Z** switches the stabilizer off for manual flight and back on. The full suit bindings are in [PILOT.md](PILOT.md).
 
 [Flight controls and landing tips](PILOT.md) · [Verification notes](docs/VERIFICATION.md)
 
@@ -57,7 +57,7 @@ For a fresh history, use the plain `sunward` folder instead. Run `git init -b ma
 | Path | What to change |
 | --- | --- |
 | `src/simulation/flight.ts` | Aircraft specifications, air density, lift, drag, trim, throttle, stall behavior, landing checks and the fixed-step clock |
-| `src/simulation/suit.ts` | Halcyon H1 6DOF rigid body, ten-thruster table and allocator, hover/forward assist, free fall, supersonic boost and landing rules |
+| `src/simulation/suit.ts` | Halcyon H1 6DOF rigid body, ten-thruster table and allocator, stabilizer-assisted flight (coordinated turns, hover/forward assist, anti-tumble guard), manual mode, free fall, supersonic boost and landing rules |
 | `src/simulation/world.ts` | Terrain decoding, chart wrapping, runway coordinates, ground interpolation and obstacle queries |
 | `src/simulation/course.ts` | Gate locations, swept crossing tests, splits and retry penalties |
 | `src/render/aircraft.ts` | Fuselage stations, wing lofts, paint, trim, transparent canopy, landing gear, propeller or jet nozzle and afterburner |
@@ -81,7 +81,7 @@ npm run benchmark
 
 The Playwright installation downloads a development browser. An existing Chromium executable can be selected with `CHROME_BIN`. Set `HEADED=1` to run in a visible window or `SWIFT_SHADER=1` for a local software-rendering comparison. Outputs are written to `verification/`. The browser tests launch the self-contained build directly. Build it before running any of them.
 
-The optional `?qa` query exposes read-only telemetry. Combining it with `&manual` enables deterministic stepping for the tests. Both paths use the same flight model and collision checks. The mouse route test flies through all 14 gates with Playwright mouse movements. The controller test uses a simulated standard gamepad to fly the Channel Run with both aircraft and the suit. The touch test sends simultaneous contact points through Chromium's input protocol; `test/suit.mjs` exercises the suit's keyboard, mouse-steering, touch, visor and supersonic-dash paths.
+The optional `?qa` query exposes read-only telemetry. Combining it with `&manual` enables deterministic stepping for the tests. Both paths use the same flight model and collision checks. The mouse route test flies through all 14 gates with Playwright mouse movements. The controller test uses a simulated standard gamepad to fly the Channel Run with both aircraft and the suit. The touch test sends simultaneous contact points through Chromium's input protocol; `test/suit.mjs` exercises the suit's keyboard, mouse-steering, touch, visor, supersonic-dash and stabilizer-toggle paths.
 
 ## Simulation and rendering
 

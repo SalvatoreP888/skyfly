@@ -69,6 +69,14 @@ try {
     while ((await press(15)).craft !== craft) {} // D-pad right cycles to the target craft
     const start = await press(0)
     assert.equal(start.mode, 'course')
+    if (craft === 3) {
+      // D-pad down toggles the suit stabilizer off (manual) and back on.
+      const off = await press(13)
+      assert.equal(off.suit.stabilizer, false, 'D-pad down disengages the stabilizer')
+      assert.equal(off.suit.assist, 'manual')
+      const on = await press(13)
+      assert.equal(on.suit.stabilizer, true, 'D-pad down re-engages the stabilizer')
+    }
     await p.evaluate(() => window.sunward.advance(2))
     if (!craft) await p.screenshot({ path: 'verification/channel-start.png' })
     const result = await p.evaluate((isSuit) => {
@@ -174,7 +182,7 @@ try {
     assert.equal(record[slot], result.final.elapsed)
   }
   console.log(
-    'PASS controller courses for both aircraft and the suit (4 best-time slots) and automatic disconnect pause',
+    'PASS controller courses for both aircraft and the suit (4 best-time slots), suit stabilizer D-pad toggle and automatic disconnect pause',
   )
 } finally {
   await browser.close()

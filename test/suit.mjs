@@ -66,7 +66,9 @@ try {
     typeof s.suit.omegaX === 'number' &&
       typeof s.suit.gLoad === 'number' &&
       typeof s.suit.hover === 'boolean' &&
-      typeof s.suit.assist === 'string',
+      typeof s.suit.assist === 'string' &&
+      s.suit.stabilizer === true &&
+      s.suit.stabilizerRecovering === false,
     'suit QA telemetry complete',
   )
   const startAgl = s.agl
@@ -153,6 +155,59 @@ try {
   }
   await p.keyboard.up('w')
   assert.ok(recovered, 'recovered from free fall')
+
+  // Stabilizer toggle (Z): off = manual thruster-suit, no auto-level or hover;
+  // on = the assist levels out and returns to a hover. The HUD chip tracks it.
+  await step(0.6)
+  await p.keyboard.press('z')
+  s = await step(0.05, 60, true)
+  assert.equal(s.suit.stabilizer, false)
+  assert.equal(s.suit.assist, 'manual')
+  assert.equal(s.suit.hover, false)
+  const chip = p.locator('#stabChip')
+  const chipText = async () => (await chip.textContent()).replace(/\s+/g, ' ').trim()
+  assert.equal(await chipText(), 'STAB OFF')
+  assert.equal(await chip.evaluate((el) => el.classList.contains('off')), true)
+  assert.equal(await p.locator('#notice').textContent(), 'Stabilizer off · Manual control')
+  // Manual stick commands body pitch rate and the attitude stays put on release.
+  await p.keyboard.down('ArrowUp')
+  await p.keyboard.down('w')
+  s = await step(0.6)
+  assert.ok(s.suit.omegaX < -1 && s.tilt > 0.35, `manual pitch ${s.suit.omegaX} tilt ${s.tilt}`)
+  const manualTilt = s.tilt
+  await p.keyboard.up('ArrowUp')
+  await p.keyboard.up('w')
+  s = await step(0.8)
+  assert.equal(s.crash, '', 'manual stays airborne')
+  const coastTilt = s.tilt
+  assert.ok(coastTilt > 0.4, `manual holds attitude ${coastTilt} vs ${manualTilt}`)
+  assert.ok(Math.abs(s.suit.omegaX) < 0.05, `manual rate damp ${s.suit.omegaX}`)
+  // Still no auto-level after coasting: attitude stays where the pilot left it.
+  s = await step(1.0)
+  assert.equal(s.crash, '', 'manual coast stays airborne')
+  assert.ok(
+    Math.abs(s.tilt - coastTilt) < 0.08 && s.tilt > 0.4,
+    `manual no auto-level ${s.tilt} vs ${coastTilt}`,
+  )
+  // Hand control back: the assist levels out and settles to a hover.
+  await p.keyboard.press('z')
+  s = await step(0.05, 60, true)
+  assert.equal(s.suit.stabilizer, true)
+  assert.equal(await p.locator('#notice').textContent(), 'Stabilizer on · Assisted flight')
+  assert.ok((await chipText()).startsWith('STAB'))
+  assert.equal(await chip.evaluate((el) => el.classList.contains('off')), false)
+  let recoveredHover = false
+  for (let i = 0; i < 20 && !recoveredHover; i++) {
+    s = await step(0.5, 60, true)
+    assert.equal(s.crash, '', `stabilizer re-engage crash at ${s.time}`)
+    recoveredHover = s.suit.hover && s.tilt < 0.06
+  }
+  assert.ok(
+    recoveredHover,
+    `re-engaged stabilizer settles: ${JSON.stringify({ tilt: s.tilt, hover: s.suit.hover, v: s.v, vy: s.vy, guard: s.suit.stabilizerRecovering })}`,
+  )
+  assert.equal(await chipText(), 'STAB ON')
+  report.manual = { tilt: manualTilt, agl: s.agl }
 
   // Ground start -> lift off vertically.
   await home()
@@ -313,11 +368,15 @@ try {
       }
       const s = document.getElementById('stunt')
       const b = document.getElementById('brake')
+      const sb = document.getElementById('stab')
+      const chip = document.getElementById('stabChip')
       const sr = s.getBoundingClientRect()
       const br = b.getBoundingClientRect()
+      const sbr = sb.getBoundingClientRect()
       const hint = document.getElementById('hint')
       const hr = hint.getBoundingClientRect()
       const sl = document.getElementById('slider').getBoundingClientRect()
+      const st = document.getElementById('stick').getBoundingClientRect()
       const overlaps = (a, b) =>
         !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom)
       return {
@@ -330,8 +389,24 @@ try {
         hintInside:
           hr.left >= -0.5 && hr.right <= innerWidth + 0.5 && hr.top >= -0.5 && hr.bottom <= innerHeight + 0.5,
         hintCoversSlider: !hint.hidden && overlaps(hr, sl),
+        noticeCoversStats:
+          !document.getElementById('notice').hidden &&
+          overlaps(
+            document.getElementById('notice').getBoundingClientRect(),
+            document.querySelector('.stats').getBoundingClientRect(),
+          ),
         thumbTop: document.querySelector('#slider b').style.top,
         aria: document.getElementById('slider').getAttribute('aria-valuenow'),
+        chipText: chip.hidden ? '' : chip.textContent.replace(/\s+/g, ' ').trim(),
+        stabVisible: !sb.hidden && sbr.width > 0,
+        stabLabel: sb.textContent,
+        stabInside:
+          sbr.left >= -0.5 &&
+          sbr.right <= innerWidth + 0.5 &&
+          sbr.top >= -0.5 &&
+          sbr.bottom <= innerHeight + 0.5,
+        stabClear: !overlaps(sbr, sr) && !overlaps(sbr, br) && !overlaps(sbr, sl) && !overlaps(sbr, st),
+        stabClass: sb.className,
       }
     })
   const l1 = await layout()
@@ -340,7 +415,11 @@ try {
   assert.equal(l1.stuntLabel, 'Boost')
   assert.equal(l1.sliderLabel, 'ALT')
   assert.equal(l1.aria, '50')
+  assert.ok(l1.stabVisible && l1.stabInside && l1.stabClear, `STAB layout ${JSON.stringify(l1)}`)
+  assert.equal(l1.stabLabel, 'Stab')
+  assert.equal(l1.chipText, 'STAB ON')
   assert.ok(!l1.hintCoversSlider && l1.hintInside, `hint layout ${JSON.stringify(l1)}`)
+  assert.ok(!l1.noticeCoversStats, `notice layout ${JSON.stringify(l1)}`)
   assert.ok(!/lift off/i.test(l1.hintText), `free-flight hint copy "${l1.hintText}"`)
   await tp.screenshot({ path: 'verification/suit-touch-landscape.png' })
   for (const [w, h] of [
@@ -353,6 +432,8 @@ try {
     assert.deepEqual(l.out, [], `overflow at ${w}x${h}`)
     assert.ok(l.stuntVisible && !l.overlap, `touch controls at ${w}x${h}: ${JSON.stringify(l)}`)
     assert.ok(!l.hintCoversSlider && l.hintInside, `hint layout at ${w}x${h}: ${JSON.stringify(l)}`)
+    assert.ok(!l.noticeCoversStats, `notice layout at ${w}x${h}: ${JSON.stringify(l)}`)
+    assert.ok(l.stabVisible && l.stabInside && l.stabClear, `STAB layout at ${w}x${h}: ${JSON.stringify(l)}`)
     if (w === 320) await tp.screenshot({ path: `verification/suit-touch-${w}x${h}.png` })
   }
   // Touch flight at 852x393: ALT slider -> climb with live thumb feedback.
@@ -404,14 +485,33 @@ try {
   await frames()
   ts = await tadv(0.3, false)
   assert.equal(ts.suit.boosting, false, 'touch boost released')
-  report.touch = { ...l1, altAria: lUp.aria, bottomAria: lRel.aria, touchSpeed: ts.v }
+  // Tap STAB: stabilizer off shows on the button and chip; tap again restores it.
+  await tp.locator('#stab').tap()
+  ts = await tadv(0.2, true)
+  assert.equal(ts.suit.stabilizer, false, 'touch STAB toggles stabilizer off')
+  const ltOff = await layout()
+  assert.equal(ltOff.chipText, 'STAB OFF')
+  assert.ok(ltOff.stabClass.includes('off'), `STAB off class ${ltOff.stabClass}`)
+  await tp.locator('#stab').tap()
+  ts = await tadv(0.2, true)
+  assert.equal(ts.suit.stabilizer, true, 'touch STAB toggles stabilizer back on')
+  const ltOn = await layout()
+  assert.ok(/^STAB (ON|RECOVER)$/.test(ltOn.chipText), `STAB on chip ${ltOn.chipText}`)
+  assert.ok(!ltOn.stabClass.includes('off'), `STAB on class ${ltOn.stabClass}`)
+  report.touch = {
+    ...l1,
+    altAria: lUp.aria,
+    bottomAria: lRel.aria,
+    touchSpeed: ts.v,
+    stab: [ltOff.chipText, ltOn.chipText],
+  }
   assert.deepEqual(touchErrors, [])
 
   assert.deepEqual(errors, [])
   assert.deepEqual(requests, [])
   writeFileSync('verification/suit-browser.json', JSON.stringify({ ...report, errors, touchErrors }, null, 2))
   console.log(
-    'PASS suit browser: craft cycle, hover, strafe, forward, boost, brake, visor, freefall recovery, launch, pad landing, mouse steering, supersonic dash, touch layouts and flight',
+    'PASS suit browser: craft cycle, hover, strafe, forward, boost, brake, visor, freefall recovery, stabilizer manual mode, launch, pad landing, mouse steering, supersonic dash, touch layouts, STAB and flight',
   )
 } finally {
   await browser.close()
