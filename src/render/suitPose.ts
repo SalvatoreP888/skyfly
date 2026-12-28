@@ -275,7 +275,7 @@ const POSE_Q = new Float32Array(POSE_COUNT * N_JOINTS * 4)
 // the fixed 1/60 s sub-step (omega*h <= ~0.18).
 const SPRING_LIMIT = [0.32, 0.28, 0.32, 0.28, 0.22, 0.2, 0.22, 0.2, 0.2, 0.18]
 const SPRING_K = [45, 45, 45, 45, 75, 75, 75, 75, 110, 110]
-const SPRING_C = [7.5, 7.5, 7.5, 7.5, 11, 11, 11, 11, 12.5, 12.5]
+const SPRING_C = [10, 10, 10, 10, 13.5, 13.5, 13.5, 13.5, 16, 16] // zeta ~0.75 per group
 
 // Procedural pose evaluator for the Halcyon H1. Pure state machine: evaluates
 // once per rendered frame, springs on a fixed 1/60 s sub-step, deterministic.
@@ -318,6 +318,13 @@ export class SuitAnimator {
   private landDip = 0
   private landVel = 0
   private landTimer = 0
+  private prevBank = 0
+  private bankAnt = 0
+  private prevDBrake = 0
+  private brakeDip = 0
+  private prevBoosting = false
+  private boostAntT = 0
+  private boostAntActive = false
   // Scratch (zero allocations in update/blend).
   private qInv = new Quaternion()
   private vB = new Vector3()
@@ -352,6 +359,13 @@ export class SuitAnimator {
     this.landDip = 0
     this.landVel = 0
     this.landTimer = 0
+    this.prevBank = 0
+    this.bankAnt = 0
+    this.prevDBrake = 0
+    this.brakeDip = 0
+    this.prevBoosting = false
+    this.boostAntT = 0
+    this.boostAntActive = false
     this.rigY = 0
     this.ikFade = 0
     this.crouch = 0
@@ -376,6 +390,13 @@ export class SuitAnimator {
     this.landDip = 0
     this.landVel = 0
     this.landTimer = 0
+    this.prevBank = 0
+    this.bankAnt = 0
+    this.prevDBrake = 0
+    this.brakeDip = 0
+    this.prevBoosting = false
+    this.boostAntT = 0
+    this.boostAntActive = false
   }
 
   // Direction-aware exponential smoothing: poses can snap in fast and relax slowly.
@@ -395,6 +416,13 @@ export class SuitAnimator {
     this.dBrake = damp(this.dBrake, 0, 8, adt)
     this.dGlide = damp(this.dGlide, 0, 8, adt)
     this.turnW = damp(this.turnW, 0, 8, adt)
+    this.bankAnt = damp(this.bankAnt, 0, 8, adt)
+    this.brakeDip = damp(this.brakeDip, 0, 8, adt)
+    this.prevBank = this.dBank
+    this.prevDBrake = this.dBrake
+    this.prevBoosting = false
+    this.boostAntActive = false
+    this.boostAntT = 0
     this.composeWeights()
     this.brakeW = this.weights[POSE_BRAKE]
     this.glideW = this.dGlide
@@ -487,10 +515,31 @@ export class SuitAnimator {
     )
     // Banking is roll-led, with yaw-rate added so flat heading turns carve too.
     this.dBank = this.dampDir(this.dBank, clamp(roll / 0.55 + s.omegaY * 0.3, -1, 1) * air, 10, 6, adt)
+    // Bank counter-roll anticipation: dBank<0 blends BANK_R, whose CHEST z is
+    // +0.10, so -bankRate leads that counter-roll (opposite the dBank sign).
+    const bankRate = adt > 1e-4 ? clamp((this.dBank - this.prevBank) / adt, -4, 4) : 0
+    this.bankAnt = damp(this.bankAnt, clamp(-bankRate * 0.06, -0.14, 0.14), 10, adt)
+    this.prevBank = this.dBank
+    // Brake-release settle dip: only while dBrake is falling, decays with it.
+    this.brakeDip = damp(this.brakeDip, clamp((this.prevDBrake - this.dBrake) * 8, 0, 0.25), 12, adt)
+    this.prevDBrake = this.dBrake
     this.dCrouch = this.dampDir(this.dCrouch, grounded ? 0.18 + 0.77 * smooth(0.05, 0.55, pk) : 0, 10, 7, adt)
     // Streamline envelope: arms/legs tuck progressively with speed and overdrive.
     this.speedSm = damp(this.speedSm, speed, 6, adt)
     this.boostSm = damp(this.boostSm, s.boosting ? 1 : 0, 5, adt)
+    // Boost open-out pulse: one 0.45 s sine envelope per boost rising edge.
+    if (s.boosting && !this.prevBoosting) {
+      this.boostAntT = 0
+      this.boostAntActive = true
+    }
+    this.prevBoosting = s.boosting
+    if (this.boostAntActive) {
+      this.boostAntT += adt
+      if (this.boostAntT >= 0.45) {
+        this.boostAntT = 0
+        this.boostAntActive = false
+      }
+    }
     const streamT =
       clamp(smooth(24, 140, speed) * 0.72 + clamp(s.boost, 0, 1) * 0.45, 0, 1) * air * (s.idle ? 0.15 : 1)
     this.dStream = damp(this.dStream, streamT, 6, adt)
@@ -726,28 +775,40 @@ export class SuitAnimator {
       (1 - this.brakeW * 0.85) *
       (1 - this.glideW * 0.8)
     const flutter = idle * (0.35 + 0.65 * smooth(8, 55, this.speedSm))
+    const brakeDip = this.brakeDip
+    const boostEnv =
+      (this.boostAntActive ? Math.sin(Math.PI * Math.min(this.boostAntT / 0.45, 1)) : 0) * (1 - this.brakeW)
+    const boostArm = boostEnv * (1 - idle)
     // Arms trail/brace and float in free fall.
     this.addEuler(
       J.UPPER_L,
-      sp[0] + flutter * 0.06 * Math.sin(time * 1.3 + 0.4) - 0.2 * tuck,
+      sp[0] + flutter * 0.06 * Math.sin(time * 1.3 + 0.4) - 0.2 * tuck - brakeDip * 0.5,
       0,
-      sp[1] + flutter * (-0.07 + 0.05 * Math.sin(time * 1.8)) + 0.22 * tuck,
+      sp[1] + flutter * (-0.07 + 0.05 * Math.sin(time * 1.8)) + 0.22 * tuck - 0.35 * boostArm,
     )
     this.addEuler(
       J.UPPER_R,
-      sp[2] + flutter * 0.06 * Math.sin(time * 1.3 + 2.1) - 0.2 * tuck,
+      sp[2] + flutter * 0.06 * Math.sin(time * 1.3 + 2.1) - 0.2 * tuck - brakeDip * 0.5,
       0,
-      sp[3] + flutter * (0.07 + 0.05 * Math.sin(time * 1.8 + 1.1)) - 0.22 * tuck,
+      sp[3] + flutter * (0.07 + 0.05 * Math.sin(time * 1.8 + 1.1)) - 0.22 * tuck + 0.35 * boostArm,
     )
     this.addEuler(
       J.FOREARM_L,
-      sp[0] * 0.35 + flutter * 0.08 * Math.sin(time * 2.1 + 0.7) - 0.18 * tuck,
+      sp[0] * 0.35 +
+        flutter * 0.08 * Math.sin(time * 2.1 + 0.7) -
+        0.18 * tuck +
+        0.15 * boostEnv -
+        brakeDip * 0.3,
       0,
       sp[1] * 0.25,
     )
     this.addEuler(
       J.FOREARM_R,
-      sp[2] * 0.35 + flutter * 0.08 * Math.sin(time * 2.1 + 2.8) - 0.18 * tuck,
+      sp[2] * 0.35 +
+        flutter * 0.08 * Math.sin(time * 2.1 + 2.8) -
+        0.18 * tuck +
+        0.15 * boostEnv -
+        brakeDip * 0.3,
       0,
       sp[3] * 0.25,
     )
@@ -811,8 +872,8 @@ export class SuitAnimator {
     this.addEuler(J.SHOULDER_R, 0, 0, shrug)
     const chestPitch = (sp[0] + sp[2]) * 0.11 + tuck * 0.03
     const chestRoll = (sp[1] + sp[3]) * 0.09
-    this.addEuler(J.CHEST, chestPitch, this.chestYaw, chestRoll)
-    this.addEuler(J.SPINE, chestPitch * 0.5, this.chestYaw * 0.5, chestRoll * 0.5)
+    this.addEuler(J.CHEST, chestPitch - 0.08 * boostEnv, this.chestYaw, chestRoll + this.bankAnt)
+    this.addEuler(J.SPINE, chestPitch * 0.5, this.chestYaw * 0.5, chestRoll * 0.5 + this.bankAnt * 0.5)
     const landFlare = clamp(-this.landDip * 1.4, 0, 0.18)
     if (landFlare > 0.001) {
       this.addEuler(J.UPPER_L, 0, 0, -landFlare)

@@ -61,7 +61,7 @@ export function shell() {
       <div class="bar flightbar">${btn('steer', 'steer', 'Toggle mouse steering', 'T')}${btn('map', 'map', 'Flight map', 'M')}${btn('camera', 'camera', 'Switch camera', 'C')}${btn('pause', 'pause', 'Pause', 'Esc')}</div>
       <div class="stats">
         <div class="gauges">
-          <div><div class="cap">Airspeed</div><strong id="speed">0</strong><span class="unit" id="spdUnit">KT</span></div>
+          <div><div class="cap">Airspeed</div><strong id="speed">0</strong><span class="unit" id="spdUnit">KT</span><span id="glideHint" hidden></span></div>
           <div><div class="cap">Altitude</div><strong id="alt">0</strong><span class="unit" id="altUnit">FT</span></div>
         </div>
         <div class="substats"><span class="thrust">THR <b id="throttle">0%</b><em><i id="powerFill"></i></em></span><span class="thrust boost" id="suitBoost" hidden>BST <b id="boost">0%</b><em><i id="boostFill"></i></em></span><span id="stabChip" hidden>STAB <b>ON</b></span><span id="gload" hidden>+1.0 G</span><span id="altMsl" hidden></span><span id="vsi">0 FPM</span></div>
@@ -70,6 +70,7 @@ export function shell() {
       <button class="mini" id="mini" data-action="map" title="Flight map (M)" aria-label="Flight map"><canvas id="radar" width="384" height="384"></canvas></button>
       <div class="context" id="hint" hidden></div>
       <div id="bearing" hidden><i></i><span></span></div>
+      <div id="glidepoint" hidden><i></i></div>
     </div>
     <div id="touch">
       <div id="stick" aria-label="Flight stick"><i></i><span></span><b></b></div>

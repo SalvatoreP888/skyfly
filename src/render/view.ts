@@ -38,6 +38,9 @@ export class View {
   orbit = 0
   private landEase = 0 // suit near-ground camera ease (hysteresis state)
   private boom = -1 // suit chase arm after terrain shortening (m)
+  private speedFeel = 0 // suit chase FOV: smoothed speed 0..1 (attack/release damped)
+  private boostKick = 0 // suit chase FOV: boost-entry impulse (deg, decays in ~0.5 s)
+  private boostLatch = false // suit chase FOV: previous-frame boost-active latch
   elevation = 0
   constructor(el: HTMLCanvasElement, world: World, clouds: T.Texture, relief: T.Texture[]) {
     this.renderer = new T.WebGLRenderer({
@@ -113,6 +116,9 @@ export class View {
     this.orbit = this.elevation = 0
     this.landEase = 0
     this.boom = -1
+    this.speedFeel = 0
+    this.boostKick = 0
+    this.boostLatch = false
   }
   render(
     f: Flyer,
@@ -180,7 +186,9 @@ export class View {
       body.quaternion.copy(q)
       if (suit) {
         const sf = f as SuitFlight
-        this.yaw += wrapAngle(sf.yaw - this.yaw) * (1 - Math.exp(-dt * 5.5))
+        // Yaw follow ~25% slower to cut jerk; camera position has no separate
+        // damp (it derives from the interpolated body position), so it is left as-is.
+        this.yaw += wrapAngle(sf.yaw - this.yaw) * (1 - Math.exp(-dt * 4.1))
         this.pitch = damp(this.pitch, f.gamma, 4.2, dt)
         this.bank = damp(this.bank, f.bank, 4.5, dt)
         if (cockpit) {
@@ -274,9 +282,17 @@ export class View {
           if (la > 1.9) v.multiplyScalar(1.9 / la)
           v.set(p.x + v.x, p.y + 0.58 + v.y * 0.35, p.z + v.z)
           cam.lookAt(v)
-          cam.rotateZ(clamp(-this.bank, -0.5, 0.5) * 0.3)
-          const fov = 54 + 6.5 * smooth(30, 130, speed) + 8 * smooth(140, 340, speed) + 5 * f.burner
-          cam.fov = Math.min(78, fov + (aspect < 0.8 ? 5 : 0))
+          // Roll coupling at 0.35x, hard-capped at ±0.31 rad so the horizon stays mostly level.
+          cam.rotateZ(clamp(clamp(-this.bank, -0.5, 0.5) * 0.3 * 0.35, -0.31, 0.31))
+          // Smoothed FOV feel: attack/release damping avoids step-driven widening.
+          const feelWanted = smooth(100, 350, speed)
+          this.speedFeel = damp(this.speedFeel, feelWanted, feelWanted > this.speedFeel ? 3.5 : 2.5, dt)
+          const boosting = f.burner > 0.5
+          if (boosting && !this.boostLatch) this.boostKick = 3
+          this.boostLatch = boosting
+          this.boostKick = Math.max(0, this.boostKick - dt * 6)
+          const baseFov = 54 + (aspect < 0.8 ? 5 : 0)
+          cam.fov = baseFov + Math.min(15, 12 * this.speedFeel + 3 * clamp(f.burner) + this.boostKick)
         }
       } else if (cockpit) {
         cam.fov = aspect > 1 ? 78 : 87

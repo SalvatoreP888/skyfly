@@ -17,7 +17,12 @@ import type { Flyer } from '../simulation/flight'
 //     cutoff 280 + 4200·e, gain ∝ e^1.5–1.6, stereo pan ±0.6 scaled by thrust.
 //     Boots are warmer and louder (they carry most of the hover thrust);
 //     palms are brighter and thinner.
-//   - Wind noise cutoff and gain rise with speed² (shared noise bed).
+//   - Wind noise cutoff and gain rise with speed² (shared noise bed); the
+//     gain also follows a 20→160 m/s smoothstep floor so coasting at speed
+//     with thrusters idle still roars (no throttle term anywhere in wind).
+//   - Brake blast (low bandpass noise) tracks measured deceleration while
+//     braking; boost starts and abrupt thrust jumps fire a short filtered
+//     noise swell (debounced ≥120 ms) that masks spool lag.
 //   - Buffeting rumble (30–80 Hz lowpass) follows |gLoad − 1|, boost, and the
 //     transonic bump in Mach.
 //   - Boost overdrive roar = bandpass noise + low growl oscillator, gated by
@@ -95,6 +100,10 @@ interface Rig {
   groundGain: GainNode
   sprayBP: BiquadFilterNode
   sprayGain: GainNode
+  brakeBP: BiquadFilterNode
+  brakeGain: GainNode
+  edgeBP: BiquadFilterNode
+  edgeGain: GainNode
   thuds: ThudSlot[]
   splashHP: BiquadFilterNode
   splashGain: GainNode
@@ -112,6 +121,16 @@ export class SuitAudio {
   // Accumulator clock from f.time (no wall clock): params refresh at ~25 Hz.
   private lastTime: number | null = null
   private acc = 0
+  // Previous-sample state for apply(): edge detection (boost rise, mean
+  // thrust jumps) and the smoothed deceleration (m/s², + when slowing) that
+  // drives the brake blast. Reset whenever the suit goes silent/re-inits so
+  // a stale sample can never fire a spurious edge or blast.
+  private prevBoosting = false
+  private prevMeanThrust: number | null = null
+  private prevSpeed: number | null = null
+  private prevApplySimTime: number | null = null
+  private decelSmooth = 0
+  private lastEdgeAt = Number.NEGATIVE_INFINITY
 
   constructor(
     private ctx: AudioContext,
@@ -285,6 +304,33 @@ export class SuitAudio {
     sprayBP.connect(sprayGain)
     sprayGain.connect(bus)
 
+    // Brake blast: low bandpass noise (well below wind) whose gain tracks
+    // measured deceleration while braking — see apply().
+    const brakeSrc = noise(1.05)
+    const brakeBP = track(ac.createBiquadFilter())
+    brakeBP.type = 'bandpass'
+    brakeBP.frequency.value = 260
+    brakeBP.Q.value = 0.9
+    const brakeGain = track(ac.createGain())
+    brakeGain.gain.value = 0
+    brakeSrc.connect(brakeBP)
+    brakeBP.connect(brakeGain)
+    brakeGain.connect(bus)
+
+    // Edge swell: bandpass noise transient for boost starts / thrust jumps.
+    // Source loops silently at zero gain; apply() fires gain envelopes only,
+    // debounced ≥120 ms, so nothing is created or leaked during flight.
+    const edgeSrc = noise(1.71)
+    const edgeBP = track(ac.createBiquadFilter())
+    edgeBP.type = 'bandpass'
+    edgeBP.frequency.value = 920
+    edgeBP.Q.value = 1.0
+    const edgeGain = track(ac.createGain())
+    edgeGain.gain.value = 0
+    edgeSrc.connect(edgeBP)
+    edgeBP.connect(edgeGain)
+    edgeGain.connect(bus)
+
     // --- 3. Pre-built one-shot pool ------------------------------------------
     // Thud slots (land / bounce): sine thump + short lowpassed noise burst.
     // Sources run continuously with zero gain; events only rewrite envelopes.
@@ -360,6 +406,10 @@ export class SuitAudio {
       groundGain,
       sprayBP,
       sprayGain,
+      brakeBP,
+      brakeGain,
+      edgeBP,
+      edgeGain,
       thuds,
       splashHP,
       splashGain,
@@ -372,6 +422,16 @@ export class SuitAudio {
     }
     this.lastTime = null
     this.acc = UPDATE_DT
+    this.resetTransientState()
+  }
+
+  private resetTransientState() {
+    this.prevBoosting = false
+    this.prevMeanThrust = null
+    this.prevSpeed = null
+    this.prevApplySimTime = null
+    this.decelSmooth = 0
+    this.lastEdgeAt = Number.NEGATIVE_INFINITY
   }
 
   // Called every frame; cheap scalar accumulation and an early return until
@@ -403,6 +463,7 @@ export class SuitAudio {
     this.silence(rig, this.ctx.currentTime)
     this.lastTime = null
     this.acc = 0
+    this.resetTransientState()
   }
 
   // One-shot hook. `strength` 1 = normal (soft landing, full water contact,
@@ -440,6 +501,7 @@ export class SuitAudio {
     }
     this.lastTime = null
     this.acc = 0
+    this.resetTransientState()
   }
 
   private silence(r: Rig, t: number) {
@@ -450,6 +512,10 @@ export class SuitAudio {
     r.roarOscGain.gain.setTargetAtTime(0, t, 0.04)
     r.groundGain.gain.setTargetAtTime(0, t, 0.04)
     r.sprayGain.gain.setTargetAtTime(0, t, 0.04)
+    r.brakeGain.gain.setTargetAtTime(0, t, 0.04)
+    // Cancel any in-flight edge envelope so hush cuts the swell dead.
+    r.edgeGain.gain.cancelScheduledValues(t)
+    r.edgeGain.gain.setTargetAtTime(0, t, 0.04)
   }
 
   // Pure mapping suit telemetry → audio params. No allocations: only scalar
@@ -458,6 +524,7 @@ export class SuitAudio {
     const s = f.suit
     if (!s) {
       this.silence(r, t)
+      this.resetTransientState()
       return
     }
     // Helmet visor / cockpit mode: suit-mounted emitters stay present while
@@ -487,11 +554,46 @@ export class SuitAudio {
     }
 
     // Wind: normalised airspeed v = speed / 150 m/s (≈ dry top speed); cutoff
-    // and gain both grow with v² and exceed 1 during supersonic boost.
-    const v = clamp(Math.max(0, fin(f.speed, 0)) / 150, 0, 2.6)
+    // and gain both grow with v² and exceed 1 during supersonic boost. The
+    // gain takes the max of that law and a 20→160 m/s smoothstep floor
+    // (capped), so wind follows airspeed alone — coasting with thrusters
+    // idle/glide is as loud as powered flight at the same speed.
+    const speedMs = Math.max(0, fin(f.speed, 0))
+    const v = clamp(speedMs / 150, 0, 2.6)
     const v2 = v * v
+    const windBySpeed = smooth(20, 160, speedMs)
     r.windLP.frequency.setTargetAtTime(300 + 5200 * clamp(v2 * 0.32, 0, 1), t, 0.1)
-    r.windGain.gain.setTargetAtTime(0.26 * Math.min(v2, 2.2) * ext, t, 0.09)
+    r.windGain.gain.setTargetAtTime(
+      clamp(Math.max(0.26 * Math.min(v2, 2.2), 0.34 * windBySpeed), 0, 0.58) * ext,
+      t,
+      0.09,
+    )
+
+    // Brake blast: measured deceleration from consecutive apply() samples of
+    // f.speed over f.time (dt-guarded, τ≈0.15 s smoothing), gated by braking
+    // intent (suit.braking / Flyer.brake) so climbs and drag-only slowdowns
+    // stay silent. Fallback floor = brake input × speed smoothstep, in case
+    // decel has not built yet in the first instants of pressing the brake.
+    const simNow = fin(f.time, this.prevApplySimTime ?? 0)
+    if (this.prevApplySimTime !== null && this.prevSpeed !== null) {
+      const dtSim = simNow - this.prevApplySimTime
+      if (dtSim >= 0.005 && dtSim <= 0.5) {
+        const rawDecel = clamp((this.prevSpeed - speedMs) / dtSim, -30, 60)
+        const blend = 1 - Math.exp(-dtSim / 0.15)
+        this.decelSmooth += (rawDecel - this.decelSmooth) * blend
+      } else {
+        // Restart / hitch / teleport: resync instead of spiking the blast.
+        this.decelSmooth = 0
+      }
+    }
+    this.prevApplySimTime = simNow
+    this.prevSpeed = speedMs
+    const brakeAmt = clamp(Math.max(s.braking ? 1 : 0, fin(f.brake, 0)), 0, 1)
+    const measuredBrake = clamp(this.decelSmooth / 18, 0, 1)
+    const fallbackBrake = brakeAmt * smooth(15, 90, speedMs) * 0.35
+    const brakeDrive = clamp(Math.max(brakeAmt * measuredBrake, fallbackBrake), 0, 1)
+    r.brakeBP.frequency.setTargetAtTime(260 + 140 * brakeDrive, t, 0.08)
+    r.brakeGain.gain.setTargetAtTime(0.38 * Math.pow(brakeDrive, 0.85) * ext, t, 0.06)
 
     // Buffeting: |gLoad − 1| (deviation from 1 g), boost and the transonic bump.
     const gLoad = clamp(fin(s.gLoad, 1), -4, 9)
@@ -509,11 +611,7 @@ export class SuitAudio {
     r.roarNoiseGain.gain.setTargetAtTime(0.62 * Math.pow(boostDrive, 1.25) * ext, t, 0.045)
     r.roarOsc.frequency.setTargetAtTime(50 + 58 * boostDrive, t, 0.06)
     r.roarLP.frequency.setTargetAtTime(360 + 520 * boostDrive, t, 0.08)
-    r.roarOscGain.gain.setTargetAtTime(
-      0.09 * Math.pow(boostDrive, 1.3) * (0.7 + 0.3 * ext),
-      t,
-      0.05,
-    )
+    r.roarOscGain.gain.setTargetAtTime(0.09 * Math.pow(boostDrive, 1.3) * (0.7 + 0.3 * ext), t, 0.05)
 
     // Ground / water proximity: fades in below 18 m AGL, scaled by boot
     // downdraft and sink rate. world.height ≤ 0 means sea → water spray.
@@ -528,6 +626,37 @@ export class SuitAudio {
     r.groundGain.gain.setTargetAtTime(0.46 * prox * (1 - waterMix) * ext, t, 0.08)
     r.sprayBP.frequency.setTargetAtTime(1300 + 900 * prox, t, 0.1)
     r.sprayGain.gain.setTargetAtTime(0.24 * prox * waterMix * ext, t, 0.08)
+
+    // Edge transients: boost rising edge (full weight) and abrupt jumps in
+    // mean thruster fraction between apply() samples (|Δ| ≥ 0.18 per ~40 ms,
+    // scaled Δ/0.5). Previous-sample state updates every apply() regardless
+    // of the ≥120 ms debounce, so a held boost/thrust never re-fires late.
+    const meanThrust = (e0 + e1 + e2 + e3) * 0.25
+    let edgeMag = 0
+    if (s.boosting && !this.prevBoosting) edgeMag = 1
+    if (this.prevMeanThrust !== null) {
+      const dThrust = Math.abs(meanThrust - this.prevMeanThrust)
+      if (dThrust >= 0.18) edgeMag = Math.max(edgeMag, clamp(dThrust / 0.5, 0, 1))
+    }
+    this.prevBoosting = s.boosting
+    this.prevMeanThrust = meanThrust
+    if (edgeMag > 0 && t - this.lastEdgeAt >= 0.12) {
+      this.lastEdgeAt = t
+      this.edgeSwell(r, t, edgeMag)
+    }
+  }
+
+  // Edge swell envelope: <30 ms attack to a magnitude-scaled peak, then an
+  // exponential decay over ~0.25 s. Retriggering restarts from the current
+  // value (resetParam), so back-to-back edges layer instead of clicking.
+  private edgeSwell(r: Rig, t: number, mag: number) {
+    const peak = 0.26 * clamp(mag, 0, 1)
+    if (peak <= 0.001) return
+    const g = r.edgeGain.gain
+    resetParam(g, t)
+    g.linearRampToValueAtTime(peak, t + 0.018)
+    g.exponentialRampToValueAtTime(0.0001, t + 0.25)
+    g.setValueAtTime(0, t + 0.26)
   }
 
   // Landing thud (sine ≈ 92 → 37 Hz + lowpassed noise burst) or a softer

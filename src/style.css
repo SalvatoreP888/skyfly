@@ -582,6 +582,32 @@ h1 {
   clip-path: polygon(50% 0%, 100% 100%, 50% 78%, 0% 100%);
   transition: transform 0.15s linear;
 }
+/* Suit glide cues: projected landing ellipse (outer box is positioned and
+   sized by JS; the inner ring carries the scaleY squash) and the
+   best-glide speed hint beside the airspeed readout. */
+#glidepoint {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+#glidepoint i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 2px dashed var(--gold);
+  border-radius: 50%;
+  transform: scaleY(0.55);
+}
+#glideHint {
+  margin-left: 0.5em;
+  font: 500 0.62em/1.2 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--gold);
+  white-space: nowrap;
+}
+.sinkwarn {
+  color: #ff9a3d;
+}
 .cockpit #instruments {
   background: linear-gradient(#0b172633 0%, transparent 18%);
 }

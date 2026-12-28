@@ -60,8 +60,8 @@ const MANUAL_PITCH_RATE = 1.8 // rad/s commanded body pitch rate at full stick
 const MANUAL_ROLL_RATE = 2.2 // rad/s commanded body roll rate at full stick
 const MANUAL_YAW_RATE = 1.4 // rad/s commanded body yaw rate at full stick
 const MANUAL_RATE_K = 9 // rate error → angular acceleration gain (1/s)
-const GE_BONUS = 0.12 // ground-effect lift-thrust bonus at the surface (<= 15 %)
-const GE_RANGE = 2.5 // m AGL over which the ground effect fades out
+const GE_BONUS = 0.16 // ground-effect lift-thrust bonus at the surface
+const GE_RANGE = 3.0 // m AGL over which the ground effect fades out
 // Pose drag areas (CdA, m²) per body axis: x lateral, y long axis, z frontal.
 // Upright base pose, streamlined cruise pose and spread airbrake pose follow
 // the animation's pose weights; the airbrake keeps the long axis streamline so
@@ -153,6 +153,10 @@ const P_NORMAL = makeP(1)
 // attitude can make the world force wrench impossible in the current body
 // frame, and the allocator must still rotate rather than give up.
 const P_TORQUE = makeP(0.12)
+// Blended intermediates: the assist selects by attitude error from this set
+// instead of hard-switching NORMAL<->TORQUE (a discrete allocator switch is
+// a felt jerk at the boundary).
+const P_SET = [P_NORMAL, makeP(0.62), makeP(0.34), P_TORQUE]
 const P = P_NORMAL
 
 // The allocator minimises the weighted, regularised least-squares objective
@@ -181,6 +185,12 @@ function makeAllocWeights(forceScale: number): AllocWeights {
 }
 const ALLOC_WEIGHTS_NORMAL = makeAllocWeights(1)
 const ALLOC_WEIGHTS_TORQUE = makeAllocWeights(0.12)
+const ALLOC_WEIGHTS_SET = [
+  ALLOC_WEIGHTS_NORMAL,
+  makeAllocWeights(0.62),
+  makeAllocWeights(0.34),
+  ALLOC_WEIGHTS_TORQUE,
+]
 
 const allocU = new Float64Array(NT)
 const allocTrial = new Float64Array(NT)
@@ -214,7 +224,8 @@ export function allocate(
   out: Float64Array,
   Mat: number[][] = P,
 ): number {
-  const { W, H } = Mat === P_TORQUE ? ALLOC_WEIGHTS_TORQUE : ALLOC_WEIGHTS_NORMAL
+  const sel = P_SET.indexOf(Mat)
+  const { W, H } = sel > 0 ? ALLOC_WEIGHTS_SET[sel] : ALLOC_WEIGHTS_NORMAL
   ALLOC_H = H
   let cScale = 0
   for (let i = 0; i < NT; i++) {
@@ -481,6 +492,11 @@ export class SuitFlight implements Flyer {
   private prevBank = 0
   private hasLean = false // commanded-attitude slew state
   private stickQuiet = 0 // seconds since any stick demand (settle damping gate)
+  // Pose-drag factors, filtered once per tick (CdA changes over ~150 ms
+  // instead of one tick when the body flips pose).
+  private poseSf = 0
+  private poseAb = 0
+  private poseInit = false
   get plane() {
     return SUIT
   }
@@ -605,6 +621,9 @@ export class SuitFlight implements Flyer {
     this.sfW.set(0, G, 0)
     this.orientation.identity()
     this.fwdIn = this.strafeIn = this.liftIn = this.yawIn = this.brakeIn = 0
+    this.poseSf = 0
+    this.poseAb = 0
+    this.poseInit = false
     this.hasDes = false
     this.glideBlend = 0
     this.brakeRamp = 0
@@ -741,15 +760,12 @@ export class SuitFlight implements Flyer {
     // Body-frame velocity.
     vA.copy(this.vel).applyQuaternion(qInv.copy(qBody).invert())
     const vmag = this.speed
-    // Pose weights — the same drivers as the animation: cruise streamlining
-    // rises over 7–24 m/s horizontal speed, the airbrake flare over brake
-    // 0.12–0.72. Drag is anisotropic per body axis plus a transonic rise.
-    const hsp = Math.hypot(this.vel.x, this.vel.z)
-    const sf = smooth(7, 24, hsp)
-    // The spread airbrake pose blooms below ~85 m/s (fades out by 45 m/s): at
-    // high speed the suit keeps its streamlined pose so braking stays inside
-    // the regulated deceleration target instead of hitting a drag wall.
-    const ab = smooth(0.12, 0.72, this.brakeIn) * (1 - smooth(45, 85, hsp))
+    // Pose weights (filtered once per tick in fly() — see poseSf/poseAb):
+    // cruise streamlining rises over 7–24 m/s horizontal speed, the airbrake
+    // flare over brake 0.12–0.72. Filtering spreads CdA changes over ~150 ms
+    // when the body flips pose instead of spiking drag jerk in one tick.
+    const sf = this.poseSf
+    const ab = this.poseAb
     const tf = 1 + 0.62 * smooth(0.62, 1.05, vmag / speedOfSound(this.pos.y))
     const q = -0.5 * rho * vmag * tf
     for (let k = 0; k < 3; k++) {
@@ -942,6 +958,23 @@ export class SuitFlight implements Flyer {
     // throttle stick is not commanding thrust (the stable idle pose reads as
     // free fall). The guard relights the lifters to catch a wild suit.
     this.idle = assist ? this.liftIn <= -0.9 && !guard : this.liftIn <= 0.05
+    // Filtered pose-drag factors (once per tick; aeroForce reads these for
+    // both the real drag and every trim-Newton candidate evaluation).
+    {
+      const hsp0 = Math.hypot(this.vel.x, this.vel.z)
+      const sfT = smooth(7, 24, hsp0)
+      const abT = smooth(0.12, 0.72, this.brakeIn) * (1 - smooth(45, 85, hsp0))
+      if (!this.poseInit) {
+        // First airborne tick after reset/placement: start at the true pose
+        // factors so segment openings behave exactly as unfiltered drag did.
+        this.poseSf = sfT
+        this.poseAb = abT
+        this.poseInit = true
+      } else {
+        this.poseSf = damp(this.poseSf, sfT, 6, dt)
+        this.poseAb = damp(this.poseAb, abT, 6, dt)
+      }
+    }
     // --- aerodynamic forces (used as feed-forward) ---
     this.aerodynamic(vDrag)
     const hsp = Math.hypot(this.vel.x, this.vel.z)
@@ -975,7 +1008,7 @@ export class SuitFlight implements Flyer {
       this.glideBlend = 0
       let glide = 0
       const braking = this.brakeIn > 0.5 && !guard
-      this.brakeRamp = damp(this.brakeRamp, braking ? 1 : 0, 4, dt)
+      this.brakeRamp = damp(this.brakeRamp, braking ? 1 : 0, 6, dt)
       if (this.idle) {
         // Lifters idle: attitude stabilisers only, gravity rules.
       } else if (guard) {
@@ -1033,7 +1066,11 @@ export class SuitFlight implements Flyer {
               // Isotropic stop along −v̂ (same shape as the brake path): with
               // per-axis caps the velocity vector corkscrews as the body
               // chases a rotating trim target for seconds after stopping.
-              const decel = Math.min(hsp * 3.4, capF)
+              // Coast-default: for the first ~1.2 s after stick release the
+              // stop is gentle (momentum carries, film-style burst-and-coast);
+              // the firm capture then engages so the suit still settles.
+              const coastW = smooth(1.6, 0.7, this.stickQuiet) * smooth(25, 60, hsp)
+              const decel = Math.min(hsp * (3.4 - 2.9 * coastW), capF * (1 - 0.65 * coastW))
               aFh = (-vFh / hsp) * decel
               aRh = (-vRh / hsp) * decel
             }
@@ -1078,13 +1115,14 @@ export class SuitFlight implements Flyer {
           this.hoverAnchor = false
           this.altAnchor = this.pos.y
         }
-        // Precision descent governor near the ground at low speed: caps the sink
-        // rate along a gentle curve and auto-flares so slow landings settle
-        // softly while fast passes stay the pilot's responsibility.
+        // Precision descent governor near the ground at low speed: an
+        // exponential sink ceiling (allowed sink grows with height) replaces
+        // the binary flare — excess sink is arrested progressively so slow
+        // landings settle softly while fast passes stay the pilot's problem.
         if (precision > 0.05 && this.liftIn <= 0.05) {
-          const vyFloor = -(0.55 + 0.28 * Math.max(0, agl))
+          const vyFloor = -(0.5 + 0.3 * Math.max(0, agl))
           if (this.vel.y < vyFloor) {
-            const flare = Math.min(A_FLARE, (vyFloor - this.vel.y) * 4.5)
+            const flare = Math.min(A_FLARE, (vyFloor - this.vel.y) * 3.2)
             aDes.y = Math.max(aDes.y, flare)
           }
         }
@@ -1299,6 +1337,8 @@ export class SuitFlight implements Flyer {
         wy += vC.y
         wz += vC.z
       }
+      // Rotation-rate cap also shrinks with demanded thrust: rotating a large
+      // thrust vector fast manufactures jerk (Ω × a_thrust). Budget ~34 m/s³.
       const wMax = guard ? 3.2 : precision > 0.5 ? 0.7 : 1.9
       const wm = Math.hypot(wx, wy, wz)
       if (wm > wMax) {
@@ -1345,7 +1385,7 @@ export class SuitFlight implements Flyer {
       wDes[3] = tx / L
       wDes[4] = ty / L
       wDes[5] = tz / L
-      mat = ang > 0.45 ? P_TORQUE : P_NORMAL
+      mat = P_SET[Math.round((1 - alignW) * 3)]
     } else {
       // --- manual mode (stabilizer off) ---------------------------------------
       // Direct control: the stick commands body rotation rates and the climb

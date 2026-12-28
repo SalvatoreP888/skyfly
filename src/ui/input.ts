@@ -2,9 +2,31 @@ import { Command, neutral, type CraftKind } from '../simulation/flight'
 import { clamp } from '../simulation/math'
 import { $ } from './layout'
 
+const STICK_DZ = 0.06,
+  STICK_SAT = 0.95,
+  STICK_EDGE = 0.05,
+  STICK_EXPO = 0.35
+// Rescaled stick magnitude curve: a smoothstep edge over the first 0.05 of
+// the rescaled range softens the dead-zone exit, then a blended-cubic expo
+// keeps fine centred control gentle while full deflection still reaches 1.
+const curveMag = (t: number) => {
+  const x = clamp(t),
+    u = clamp(x / STICK_EDGE),
+    shaped = x * (u * u * (3 - 2 * u))
+  return (1 - STICK_EXPO) * shaped + STICK_EXPO * shaped * shaped * shaped
+}
 const axis = (n: number) => {
   const a = Math.abs(n)
-  return a < 0.118 ? 0 : Math.sign(n) * Math.pow(clamp((a - 0.118) / 0.882), 1.34)
+  return a <= STICK_DZ ? 0 : Math.sign(n) * curveMag((a - STICK_DZ) / (STICK_SAT - STICK_DZ))
+}
+// Mouse demand follows the raw pointer demand with an 80ms exponential lag,
+// slew-limited so a snapped pointer cannot jerk the craft. sample() receives
+// no frame dt, so one sample is taken as 1/60s (its once-per-frame cadence).
+const MOUSE_ALPHA = 1 - Math.exp(-(1 / 60) / 0.08),
+  MOUSE_STEP = 3 / 60
+const smoothDemand = (cur: number, raw: number) => {
+  const next = cur + (raw - cur) * MOUSE_ALPHA
+  return cur + clamp(next - cur, -MOUSE_STEP, MOUSE_STEP)
 }
 type Drag = { id: number; x: number; y: number; r: number; touch: boolean }
 export class Controls {
@@ -17,6 +39,10 @@ export class Controls {
   active = false
   mouseX = 0
   mouseY = 0
+  mouseSmX = 0
+  mouseSmY = 0
+  prevStunt = false
+  prevBrake = false
   steering = false
   clickId = -1
   clickX = 0
@@ -105,6 +131,8 @@ export class Controls {
         }
       }
     })
+    window.addEventListener('blur', () => this.stopRumble())
+    window.addEventListener('gamepaddisconnected', () => this.stopRumble())
     window.addEventListener('keyup', (e) => this.keys.delete(e.code))
     const world = $('world')
     world.addEventListener('contextmenu', (e) => e.preventDefault())
@@ -277,6 +305,8 @@ export class Controls {
   private flyMouse(x: number, y: number) {
     // No pointer lock is needed. The centre dead zone releases both axes
     // and the nonlinear response makes a very shallow turn easy to hold.
+    // (|d|-14)/(r-14) is exactly 0 at the dead-zone edge, so demand resumes
+    // continuously there; sample() then smooths and slew-limits it.
     const scale = (d: number, r: number) =>
       Math.sign(d) * Math.pow(clamp((Math.abs(d) - 14) / (r - 14)), 1.34)
     this.mouseX = scale(x - innerWidth * 0.5, Math.max(90, innerWidth * 0.27))
@@ -287,6 +317,7 @@ export class Controls {
   clearStick() {
     this.drag = undefined
     this.mouseX = this.mouseY = 0
+    this.mouseSmX = this.mouseSmY = 0
     $('stick').querySelector('b')!.style.transform = ''
     $('stick').classList.remove('grab')
     $('mouse').hidden = true
@@ -298,6 +329,8 @@ export class Controls {
     this.angle = this.elevation = this.lookX = this.lookY = 0
     this.setSteering(false)
     this.brake = this.stunt = false
+    this.prevBrake = this.prevStunt = false
+    this.stopRumble()
     this.middleBrakeId = -1
     this.throttle = undefined
     this.liftTouch = this.liftNudge = 0
@@ -314,6 +347,7 @@ export class Controls {
         null
     } catch {}
     if (!pad) {
+      this.stopRumble(this.pad)
       if (this.pad && this.active) this.action('pause')
       this.pad = null
       this.lastButtons = []
@@ -338,20 +372,66 @@ export class Controls {
       this.lastButtons[i] = down
     }
   }
+  // Haptics are edge-triggered from sample() demand only (see sample()):
+  // poll()/sample() receive no flight state, so no landing thud is attempted.
+  // Every entry point is feature-guarded and swallows API failures.
+  private rumble(strong: number, weak: number, duration: number) {
+    try {
+      const act = this.pad?.vibrationActuator
+      if (!this.pad?.connected || !act || typeof act.playEffect !== 'function') return
+      void act
+        .playEffect('dual-rumble', {
+          startDelay: 0,
+          duration,
+          // Master cap keeps every pattern gentle.
+          strongMagnitude: clamp(strong, 0, 0.5),
+          weakMagnitude: clamp(weak, 0, 0.5),
+        })
+        .catch(() => {})
+    } catch {}
+  }
+  private stopRumble(pad: Gamepad | null = this.pad) {
+    try {
+      const act = pad?.vibrationActuator
+      if (!act) return
+      if (typeof act.reset === 'function') void act.reset().catch(() => {})
+      else if (typeof act.playEffect === 'function')
+        void act
+          .playEffect('dual-rumble', { startDelay: 0, duration: 0, strongMagnitude: 0, weakMagnitude: 0 })
+          .catch(() => {})
+    } catch {}
+  }
   sample() {
     const k = (n: string) => +this.keys.has(n)
     const a = (n: number) => axis(this.pad?.axes[n] ?? 0)
     const b = (n: number) => this.pad?.buttons[n]?.value || 0
     const c = this.command
+    // Left stick is a paired radial input: shape the magnitude once and
+    // rescale both axes by it, preserving direction (no axial DZ steps).
+    const rawX = this.pad?.axes[0] ?? 0,
+      rawY = this.pad?.axes[1] ?? 0,
+      mag = Math.hypot(rawX, rawY)
+    let padX = 0,
+      padY = 0
+    if (mag > STICK_DZ) {
+      const s = curveMag((mag - STICK_DZ) / (STICK_SAT - STICK_DZ)) / mag
+      padX = rawX * s
+      padY = rawY * s
+    }
+    // Per-sample smoothed mouse demand toward the raw mouseX/mouseY demand.
+    this.mouseSmX = smoothDemand(this.mouseSmX, this.mouseX)
+    this.mouseSmY = smoothDemand(this.mouseSmY, this.mouseY)
+    const mx = this.mouseSmX,
+      my = this.mouseSmY
     if (this.kind === 'suit') {
       // Up always means forward / climb for the suit; the aircraft invert
       // preference only affects fixed-wing pitch.
       c.roll = 0
-      c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1)
+      c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - padY + my, -1, 1)
       c.strafe = this.touch
         ? 0
-        : clamp(k('KeyD') - k('KeyA') + k('ArrowRight') - k('ArrowLeft') + a(0) + this.mouseX, -1, 1)
-      c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4) + (this.touch ? this.mouseX : 0), -1, 1)
+        : clamp(k('KeyD') - k('KeyA') + k('ArrowRight') - k('ArrowLeft') + padX + 1.4 * mx, -1, 1)
+      c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4) + (this.touch ? mx : 0), -1, 1)
       // Keyboard S is a powered sink (binary keys cannot express "partial");
       // holding X (or a fully pulled analog trigger/slider) cuts the lifters
       // into idle free fall.
@@ -365,8 +445,8 @@ export class Controls {
       this.liftNudge = Math.abs(this.liftNudge) < 0.0001 ? 0 : this.liftNudge * 0.88
       c.power = 0
     } else {
-      c.roll = clamp(k('ArrowRight') - k('ArrowLeft') + k('KeyD') - k('KeyA') + a(0) + this.mouseX, -1, 1)
-      c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1) * (this.invert ? -1 : 1)
+      c.roll = clamp(k('ArrowRight') - k('ArrowLeft') + k('KeyD') - k('KeyA') + padX + 1.4 * mx, -1, 1)
+      c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - padY + my, -1, 1) * (this.invert ? -1 : 1)
       c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4), -1, 1)
       c.power = clamp(k('KeyW') - k('KeyS') + b(7) - b(6), -1, 1)
       c.lift = 0
@@ -378,6 +458,12 @@ export class Controls {
     c.brake = this.brake || this.middleBrakeId >= 0 || !!k('Space') || b(0) > 0.5
     this.angle = this.lookX * 2.31 - a(2) * 2.26
     this.elevation = this.lookY * 0.89 - a(3) * 0.83
+    // Haptics on engagement edges only, never retriggered while held; the
+    // boost/stunt thump wins if both engage in the same sample.
+    if (c.stunt && !this.prevStunt) this.rumble(0.35, 0.15, 180)
+    else if (c.brake && !this.prevBrake) this.rumble(0.25, 0.25, 120)
+    this.prevStunt = !!c.stunt
+    this.prevBrake = c.brake
     return c
   }
 }

@@ -102,6 +102,10 @@ export class HUD {
     this.until = this.nextMap = this.nextTape = this.nextStats = 0
     $('notice').hidden = true
     $('bearing').hidden = true
+    $('glidepoint').hidden = true
+    $('glideHint').hidden = true
+    $('glideHint').textContent = ''
+    $('alt').classList.remove('sinkwarn')
     this.lastHint = ''
     this.lastNotice = ''
     $('hint').hidden = true
@@ -216,6 +220,54 @@ export class HUD {
         $('suitBoost').hidden = false
         $('gload').hidden = false
         $('altMsl').hidden = false
+        // Best-glide chevron next to airspeed, and a sink-rate warning on the
+        // altitude readout when descending fast and low.
+        const glideText = s.gliding ? (f.speed < 26 ? '▲ slower' : f.speed > 58 ? '▼ faster' : '') : ''
+        text('glideHint', glideText)
+        $('glideHint').hidden = !glideText
+        $('alt').classList.toggle('sinkwarn', f.agl < 30 && f.vel.y < -(0.5 + f.agl * 0.5))
+        // Landing-point ellipse: ballistic ground point while gliding/idle.
+        // Inside #instruments, so visor/hidden-HUD modes hide it with the rest.
+        const glideEl = $('glidepoint')
+        const showGlide = (s.gliding || s.idle) && f.speed > 15 && f.agl > 3 && f.agl < 500 && !f.ground
+        if (!showGlide) {
+          glideEl.hidden = true
+        } else {
+          let dx = 0,
+            dz = 0
+          if (f.vel.y < -1) {
+            const t = f.agl / Math.max(1.5, -f.vel.y)
+            dx = f.vel.x * t
+            dz = f.vel.z * t
+          } else if (Math.hypot(f.vel.x, f.vel.z) > 0.01) {
+            const k = (f.agl * 2.2) / Math.hypot(f.vel.x, f.vel.z)
+            dx = f.vel.x * k
+            dz = f.vel.z * k
+          }
+          let dist = Math.hypot(dx, dz)
+          if (dist < 0.01) {
+            glideEl.hidden = true
+          } else {
+            if (dist > 1500) {
+              const k = 1500 / dist
+              dx *= k
+              dz *= k
+              dist = 1500
+            }
+            point.set(f.pos.x + wrap(dx), f.pos.y - f.agl, f.pos.z + wrap(dz)).project(cam)
+            if (point.z < 1 && point.z > 0 && Math.abs(point.x) <= 1 && Math.abs(point.y) <= 1) {
+              const size = clamp(64 - (dist / 1500) * 46, 18, 64)
+              glideEl.hidden = false
+              glideEl.style.left = (point.x * 0.5 + 0.5) * innerWidth + 'px'
+              glideEl.style.top = (0.5 - 0.5 * point.y) * innerHeight + 'px'
+              glideEl.style.width = size + 'px'
+              glideEl.style.height = size + 'px'
+              glideEl.style.opacity = String(
+                clamp(0.95 * (1 - (dist / 1500) * 0.5) * (1 - (f.agl / 500) * 0.35), 0.25, 0.95),
+              )
+            } else glideEl.hidden = true
+          }
+        }
       } else {
         text('throttle', Math.round(f.throttle * 100) + '%' + (f.burner > 0.5 ? ' AB' : ''))
         $('powerFill').style.transform = 'scaleX(' + f.throttle + ')'
@@ -223,6 +275,10 @@ export class HUD {
         $('stabChip').hidden = true
         $('gload').hidden = true
         $('altMsl').hidden = true
+        $('glidepoint').hidden = true
+        text('glideHint', '')
+        $('glideHint').hidden = true
+        $('alt').classList.remove('sinkwarn')
       }
       $('stunt').hidden = !(f.plane.kind === 'jet' || suit)
       $('stab').hidden = !suit
