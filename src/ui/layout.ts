@@ -66,6 +66,7 @@ export function shell() {
     <div id="touch">
       <div id="stick" aria-label="Flight stick"><i></i><span></span><b></b></div>
       <div id="slider" aria-label="Throttle" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><b></b><span>THR</span></div>
+      <button id="stunt">Stunt</button>
       <button id="brake">Brake</button>
     </div>
     <div id="mouse" hidden><i></i></div>
@@ -82,6 +83,7 @@ const controls = [
     ['W S', 'More / less power'],
     ['Q E', 'Rudder and taxi'],
     ['F', 'Full power'],
+    ['Shift', 'Stunt / high-alpha (jet)'],
     ['Space', 'Brake / airbrake'],
     ['C', 'Change view'],
     ['M', 'Flight map'],
@@ -98,6 +100,7 @@ const controls = [
     ['RT / LT', 'More / less power'],
     ['LB / RB', 'Rudder and taxi'],
     ['A', 'Brake / fly'],
+    ['L3', 'Stunt / high-alpha (jet)'],
     ['Y', 'Change view'],
     ['Right stick', 'Look around'],
     ['X', 'Restart flight'],
@@ -112,6 +115,7 @@ const controls = [
     ['Left pad', 'Drag up to climb, down to dive'],
     ['Left / right', 'Bank or steer on the runway'],
     ['THR slider', 'Set engine power'],
+    ['Stunt', 'Hold with full back (jet)'],
     ['Brake', 'Hold to slow down'],
     ['Drag sky', 'Look around'],
     ['Camera', 'Switch view'],

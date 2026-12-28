@@ -26,6 +26,7 @@ export class Controls {
   lookY = 0
   throttle: number | undefined
   brake = false
+  stunt = false
   middleBrakeId = -1
   drag?: Drag
   look?: Drag
@@ -60,6 +61,8 @@ export class Controls {
           'KeyQ',
           'KeyE',
           'KeyF',
+          'ShiftLeft',
+          'ShiftRight',
         ].includes(key)
       ) {
         e.preventDefault()
@@ -151,6 +154,9 @@ export class Controls {
       } else if (mode === 'brake') {
         this.brake = true
         $('brake').classList.add('on')
+      } else if (mode === 'stunt') {
+        this.stunt = true
+        $('stunt').classList.add('on')
       } else if (mode === 'slider') {
         this.powerId = e.pointerId
       } else if (!this.drag) {
@@ -212,11 +218,15 @@ export class Controls {
         this.brake = false
         $('brake').classList.remove('on')
       }
+      if (e.currentTarget === $('stunt')) {
+        this.stunt = false
+        $('stunt').classList.remove('on')
+      }
     }
     world.addEventListener('pointerleave', () => {
       if (this.steering) this.flyMouse(innerWidth / 2, innerHeight / 2)
     })
-    for (const name of ['world', 'stick', 'slider', 'brake']) {
+    for (const name of ['world', 'stick', 'slider', 'brake', 'stunt']) {
       const el = $(name)
       el.addEventListener('pointerdown', (e) => start(e, name))
       el.addEventListener('pointermove', move)
@@ -261,10 +271,11 @@ export class Controls {
     this.powerId = -1
     this.angle = this.elevation = this.lookX = this.lookY = 0
     this.setSteering(false)
-    this.brake = false
+    this.brake = this.stunt = false
     this.middleBrakeId = -1
     this.throttle = undefined
     $('brake').classList.remove('on')
+    $('stunt').classList.remove('on')
   }
   poll() {
     let pad: Gamepad | null = null
@@ -307,6 +318,8 @@ export class Controls {
     c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1) * (this.invert ? -1 : 1)
     c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4), -1, 1)
     c.power = clamp(k('KeyW') - k('KeyS') + b(7) - b(6), -1, 1)
+    c.stunt =
+      this.stunt || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || b(10) > 0.5
     c.throttle = this.throttle
     this.throttle = undefined
     c.brake = this.brake || this.middleBrakeId >= 0 || !!k('Space') || b(0) > 0.5

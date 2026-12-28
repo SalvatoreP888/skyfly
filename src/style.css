@@ -866,7 +866,8 @@ h1 {
   font-weight: 700;
   text-shadow: 0 1px 3px #07182dc2;
 }
-#brake {
+#brake,
+#stunt {
   position: absolute;
   right: var(--padX);
   bottom: var(--padY);
@@ -878,7 +879,11 @@ h1 {
   border-radius: 12px;
   height: 43px;
 }
-#brake.on {
+#stunt {
+  right: calc(var(--padX) + 76px);
+}
+#brake.on,
+#stunt.on {
   color: var(--ink);
   background: var(--gold);
 }
@@ -1165,7 +1170,8 @@ h1 {
     width: 48px;
     height: clamp(90px, 32vh, 156px);
   }
-  #brake {
+  #brake,
+  #stunt {
     font-size: 13px;
     height: 39px;
   }
