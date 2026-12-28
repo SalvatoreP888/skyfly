@@ -1939,8 +1939,19 @@ impl SceneryRenderer {
         let (sy, cy) = cam.yaw.sin_cos();
         let (sp, cp) = cam.pitch.sin_cos();
         let fwd = [sy * cp, sp, -cy * cp];
-        let right = [cy, 0.0, sy];
-        let up = cross3(right, fwd);
+        let right0 = [cy, 0.0, sy];
+        let up0 = cross3(right0, fwd);
+        let (sr, cr) = cam.roll.sin_cos();
+        let right = [
+            right0[0] * cr + up0[0] * sr,
+            right0[1] * cr + up0[1] * sr,
+            right0[2] * cr + up0[2] * sr,
+        ];
+        let up = [
+            -right0[0] * sr + up0[0] * cr,
+            -right0[1] * sr + up0[1] * cr,
+            -right0[2] * sr + up0[2] * cr,
+        ];
         let fov_rad = if cam.fov_y > 3.5 {
             cam.fov_y.to_radians()
         } else {

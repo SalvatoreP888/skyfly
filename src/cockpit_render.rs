@@ -12,15 +12,19 @@
 //! Rendering model (per spec): geometry is built in head space
 //! (x right, y up, -z forward, eye at origin), panel ~0.66 m ahead and below
 //! the eye line. The vertex shader applies this pass's own projection
-//! (near 0.05 m) and the per-draw model; the camera *basis* (yaw/pitch only,
-//! no roll — `terrain_render::Camera` has no roll) is passed in the uniform
-//! and used to bring normals into world space for the shared sun/hemisphere
-//! lighting. The whole aircraft panel is then rolled in head space by
-//! `-flight.bank` about the forward axis (panel fixed to the airframe, so a
-//! right bank rolls it clockwise on screen and the horizon effect emerges
-//! against the unrolled outside world); the attitude disc counter-rotates
-//! by `+bank` inside the dial, cancelling the panel roll. The suit visor
-//! rolls by only `-0.35 * suit.bank` (helmet partially counter-rolls).
+//! (near 0.05 m) and the per-draw model; the camera *basis* (yaw/pitch
+//! plus `cam.roll`) is passed in the uniform and used to bring normals
+//! into world space for the shared sun/hemisphere lighting. Panel roll
+//! compensation: the world camera now rolls by `cam.roll` (-bank damped,
+//! cockpit/visor), and this overlay pass has its own head projection, so
+//! the panel's on-screen roll is exactly its head-space model roll.
+//! Setting that to 0 (the old `-bank` head roll minus the bank now
+//! carried by `cam.roll`) keeps the panel screen-fixed to the airframe
+//! while the outside horizon tilts — as in TS, where the panel is a
+//! screen-fixed overlay and the world camera takes the body attitude.
+//! The attitude disc still counter-rotates by `+bank` inside the dial so
+//! its horizon matches the tilted real horizon. The suit visor frame is
+//! likewise screen-fixed (head roll 0; camera carries the full roll).
 //!
 //! Depth: the caller draws the world with its own private depth target, so
 //! this pass opens a colour-only pass (no depth attachment, pipelines with
@@ -704,10 +708,11 @@ fn clip_segment(centre: [f32; 2], right: [f32; 2], hw: f32, r: f32) -> Option<(f
 }
 
 /// Attitude disc in dial-local panel coords (x right, y up, z out of face).
-/// The horizon disc is rotated by +bank relative to the panel (cancelling
-/// the panel's own -bank head roll) and shifted down by pitch along its own
-/// down axis, exactly like the TS canvas rotate/translate, but clipped to
-/// the circular window so it never spills onto the bezel.
+/// The horizon disc is rotated by +bank relative to the (now screen-fixed)
+/// panel, matching the bank-tilted real horizon the rolled cockpit camera
+/// shows, and shifted down by pitch along its own down axis, exactly like
+/// the TS canvas rotate/translate, but clipped to the circular window so
+/// it never spills onto the bezel.
 fn build_attitude_geometry(bank: f32, pitch: f32) -> (Vec<f32>, Vec<u32>) {
     let mut verts: Vec<f32> = Vec::with_capacity(160 * 11);
     let mut indices: Vec<u32> = Vec::with_capacity(384);
@@ -920,8 +925,20 @@ fn head_setup(cam: &Camera) -> (Mat4, Mat4) {
     let (sy, cy) = cam.yaw.sin_cos();
     let (sp, cp) = cam.pitch.sin_cos();
     let fwd = [sy * cp, sp, -cy * cp];
-    let right = [cy, 0.0, sy];
-    let up = vcross(right, fwd);
+    let right0 = [cy, 0.0, sy];
+    let up0 = vcross(right0, fwd);
+    // Lighting basis carries the same camera roll as the world passes.
+    let (sr, cr) = cam.roll.sin_cos();
+    let right = [
+        right0[0] * cr + up0[0] * sr,
+        right0[1] * cr + up0[1] * sr,
+        right0[2] * cr + up0[2] * sr,
+    ];
+    let up = [
+        -right0[0] * sr + up0[0] * cr,
+        -right0[1] * sr + up0[1] * cr,
+        -right0[2] * sr + up0[2] * cr,
+    ];
     let fov_rad = if cam.fov_y > 3.5 { cam.fov_y.to_radians() } else { cam.fov_y }.clamp(0.05, 3.10);
     let aspect = if cam.aspect > 0.0 { cam.aspect } else { 1.0 };
     let f = 1.0 / (0.5 * fov_rad).tan();
@@ -1160,9 +1177,13 @@ impl CockpitRenderer {
         let (proj, basis) = head_setup(cam);
         let pm = panel_matrix();
         let bank = f.bank as f32;
-        // Panel fixed to the airframe: roll the whole head-space panel by
-        // the bank (screen-clockwise for a right bank) about the forward axis.
-        let roll = mat_rot_z(-bank);
+        // Panel fixed to the airframe: the world camera now carries the
+        // bank (`cam.roll` = -bank damped, cockpit mode), and this pass
+        // uses its own head projection, so on-screen panel roll = this
+        // head-space roll. Compensated value = old head roll (-bank)
+        // minus the roll now carried by the camera (-bank) = 0: gauges
+        // stay level on screen while the horizon outside tilts by bank.
+        let roll = mat_rot_z(0.0);
         let place = |u: f32, v: f32, w: f32, local: &Mat4| -> Mat4 {
             mat_mul(&roll, &mat_mul(&panel_place(&pm, u, v, w), local))
         };
@@ -1300,8 +1321,12 @@ impl CockpitRenderer {
         time: f32,
     ) {
         let (proj, basis) = head_setup(cam);
-        // Helmet counter-rolls most of the body bank: visor follows at 35%.
-        let roll = mat_rot_z(-(s.bank as f32) * 0.35);
+        // Helmet/visor frame is fixed to the head: the visor camera now
+        // carries the full damped bank (`cam.roll` = -bank), and this
+        // overlay's on-screen roll is exactly its head-space roll, so the
+        // compensated head roll is 0 (old -0.35*bank roll removed; the
+        // frame stays static on screen while the world tilts by bank).
+        let roll = mat_rot_z(0.0);
         let base = [time, 1.0, 1.0, 0.0];
 
         // Projector brightness from telemetry: mach/boost raise it, a nearly

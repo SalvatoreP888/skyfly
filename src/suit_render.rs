@@ -660,6 +660,10 @@ struct Animator {
     boost_ant_active: bool,
     sf: V3,
     vb: V3,
+    /// Extra visual root pitch (rad, positive = lean forward/prone) on top
+    /// of `flight.orientation`; damped in the fixed-step spring loop.
+    body_pitch: f64,
+    body_pitch_tgt: f64,
 }
 impl Animator {
     fn new() -> Self {
@@ -689,6 +693,7 @@ impl Animator {
             land_dip: 0.0, land_vel: 0.0, land_timer: 0.0, prev_bank: 0.0,
             bank_ant: 0.0, prev_d_brake: 0.0, brake_dip: 0.0, prev_boosting: false,
             boost_ant_t: 0.0, boost_ant_active: false, sf: Vec3::ZERO, vb: Vec3::ZERO,
+            body_pitch: 0.0, body_pitch_tgt: 0.0,
         };
         a.weights[P_HOVER] = 1.0;
         a.blend(0.0);
@@ -711,6 +716,7 @@ impl Animator {
         self.prev_bank = 0.0; self.bank_ant = 0.0;
         self.prev_d_brake = 0.0; self.brake_dip = 0.0;
         self.prev_boosting = false; self.boost_ant_t = 0.0; self.boost_ant_active = false;
+        self.body_pitch = 0.0; self.body_pitch_tgt = 0.0;
     }
     fn compose_weights(&mut self) {
         let (mut wh, mut wc, mut wf, mut wb, mut wt, mut wi) = (1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
@@ -762,6 +768,8 @@ impl Animator {
                 self.springs[i] = nx;
                 self.spring_vel[i] = nv;
             }
+            // Cruise body pitch damped on the same fixed 1/60 step.
+            self.body_pitch = damp(self.body_pitch, self.body_pitch_tgt, 5.0, FIXED_H);
             self.acc -= FIXED_H;
             steps += 1;
         }
@@ -879,6 +887,26 @@ impl Animator {
         tg[7] = leg_z;
         tg[8] = clamp(-0.11 * sfz - 0.1 * gx - 0.025 * gl, -0.2, 0.2);
         tg[9] = clamp(0.1 * sfx - 0.09 * gz, -0.18, 0.18);
+        // Cruise body pitch: desired TOTAL lean from vertical grows with
+        // speed (0 below ~10 m/s -> 1.18 rad / 68deg at >=120 m/s), follows
+        // gamma partially (climb uprights the lean-from-vertical a little,
+        // dive proned more: body axis tracks velocity), halves in manual
+        // (stabilizer off) mode, and fades out grounded / below ~3 m AGL
+        // so leg IK ground contact is untouched. The render root adds only
+        // the top-up over the lean already in flight.orientation (sim lean,
+        // RotX(-lean)), clamped >= 0 so we never un-pitch the sim pose.
+        let up_w = Vec3::new(0.0, 1.0, 0.0).apply_quat(o);
+        let (syaw, cyaw) = f.yaw.sin_cos();
+        let existing_lean = up_w.dot(Vec3::new(syaw, 0.0, -cyaw)).atan2(up_w.y);
+        let speed_lean = 1.18 * smooth(10.0, 120.0, speed);
+        let gamma_lean = -clamp(f.gamma, -0.7, 0.7) * 0.35;
+        let mut desired_lean = (speed_lean + gamma_lean).clamp(0.0, 1.35);
+        if !f.stabilizer {
+            desired_lean *= 0.5;
+        }
+        let ground_fade = if grounded { 0.0 } else { smooth(1.0, 3.0, clearance) };
+        desired_lean *= ground_fade;
+        self.body_pitch_tgt = (desired_lean - existing_lean).clamp(0.0, 1.35);
         self.step_springs(adt);
 
         // Head look toward the airstream (damped + slew-limited) with turn lead.
@@ -2586,16 +2614,22 @@ impl SuitRenderer {
         }
         let warm = smooth(0.3, 0.85, flight.suit.boost);
         // leg IK overlay on FK locals
+        // Cruise body pitch: rotate the whole suit about the body right
+        // axis (RotX(-pitch), the sim lean convention) BEFORE the joint
+        // matrices/FK, preserving yaw/bank from flight.orientation.
+        let root_quat = flight
+            .orientation
+            .multiply(q_axis(Vec3::new(1.0, 0.0, 0.0), -self.anim.body_pitch));
         let mut locals = self.anim.q;
-        let (mut wpos, mut wquat) = compute_fk(flight.pos, flight.orientation, self.anim.rig_y, &locals);
+        let (mut wpos, mut wquat) = compute_fk(flight.pos, root_quat, self.anim.rig_y, &locals);
         if self.anim.ik_fade > 0.002 {
             apply_leg_ik(
                 &mut locals, &self.anim.q,
                 wpos[J_HIPS], wquat[J_HIPS],
-                flight.pos, flight.orientation,
+                flight.pos, root_quat,
                 world, self.anim.ik_fade,
             );
-            let (p2, q2) = compute_fk(flight.pos, flight.orientation, self.anim.rig_y, &locals);
+            let (p2, q2) = compute_fk(flight.pos, root_quat, self.anim.rig_y, &locals);
             wpos = p2;
             wquat = q2;
         }
@@ -2880,8 +2914,19 @@ impl SuitRenderer {
         let (sy, cy) = cam.yaw.sin_cos();
         let (sp, cp) = cam.pitch.sin_cos();
         let fwd = [sy * cp, sp, -cy * cp];
-        let right = [cy, 0.0, sy];
-        let up = cross3(right, fwd);
+        let right0 = [cy, 0.0, sy];
+        let up0 = cross3(right0, fwd);
+        let (sr, cr) = cam.roll.sin_cos();
+        let right = [
+            right0[0] * cr + up0[0] * sr,
+            right0[1] * cr + up0[1] * sr,
+            right0[2] * cr + up0[2] * sr,
+        ];
+        let up = [
+            -right0[0] * sr + up0[0] * cr,
+            -right0[1] * sr + up0[1] * cr,
+            -right0[2] * sr + up0[2] * cr,
+        ];
         let fov_rad = if cam.fov_y > 3.5 { cam.fov_y.to_radians() } else { cam.fov_y }.clamp(0.05, 3.10);
         let aspect = if cam.aspect > 0.0 { cam.aspect } else { 1.0 };
         let tan_half = (0.5 * fov_rad).tan();
@@ -2913,7 +2958,7 @@ impl SuitRenderer {
             let m = mat_from_pos_quat(wpos[j].sub(cam_pos64), wquat[j]);
             put_mat4x4(&mut joint_bytes, j * 64, &m);
         }
-        let root_m = mat_from_pos_quat(flight.pos.sub(cam_pos64), flight.orientation);
+        let root_m = mat_from_pos_quat(flight.pos.sub(cam_pos64), root_quat);
         put_mat4x4(&mut joint_bytes, 19 * 64, &root_m);
         self.queue.write_buffer(&self.joints_buf, 0, &joint_bytes);
 

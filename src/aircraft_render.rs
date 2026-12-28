@@ -216,7 +216,9 @@ struct DiscFragIn {
 @fragment
 fn disc_fs(v: DiscFragIn) -> @location(0) vec4<f32> {
     let t = textureSample(tex, samp, v.uv);
-    return vec4<f32>(t.rgb, t.a * u.params.y);
+    // Extra 0.85 softening on top of the (already halved) texture alpha:
+    // the disc should tint the air, never occlude it like a dark blob.
+    return vec4<f32>(t.rgb, t.a * u.params.y * 0.85);
 }
 "#;
 
@@ -865,15 +867,21 @@ fn prop_disc_texture(device: &wgpu::Device, queue: &wgpu::Queue, blades: usize, 
                 let g = (-(d * d) / (sigma * sigma)).exp();
                 wedge = wedge.max(g);
             }
+            // Softened disc (TS spinnerMap accumulates many ~0.01-alpha
+            // rects): wedge alpha roughly halved (0.85 -> 0.38, clamp
+            // 0.92 -> 0.45), radial profile clearer at the hub and
+            // stronger toward the tips, rim fade kept (TS destination-out
+            // gradient over r 0.75..1.0), colour lightened from near-black
+            // blue (24,41,55) to a grey-blue so it reads as blur, not a blob.
             let fade_r = 1.0 - smoothstepf(0.75, 1.0, r) * 0.85;
-            let core = 0.55 + 0.45 * smoothstepf(0.05, 0.35, r);
+            let core = 0.30 + 0.70 * smoothstepf(0.08, 0.55, r);
             let edge = 1.0 - smoothstepf(0.92, 1.0, r);
-            let alpha = ((wedge * 0.85) * fade_r * core + 0.05 * fade_r) * edge;
-            let alpha = alpha.clamp(0.0, 0.92);
+            let alpha = ((wedge * 0.38) * fade_r * core + 0.02 * fade_r) * edge;
+            let alpha = alpha.clamp(0.0, 0.45);
             let warm = smoothstepf(0.88, 1.0, r) * wedge * 0.35;
-            let cr = mixf(24.0, 255.0, warm);
-            let cg = mixf(41.0, 245.0, warm);
-            let cb = mixf(55.0, 187.0, warm);
+            let cr = mixf(96.0, 178.0, warm);
+            let cg = mixf(112.0, 188.0, warm);
+            let cb = mixf(128.0, 196.0, warm);
             data[i] = cr as u8;
             data[i + 1] = cg as u8;
             data[i + 2] = cb as u8;
@@ -1692,8 +1700,19 @@ fn view_proj_for(cam: &Camera) -> Mat4 {
     let (sy, cy) = cam.yaw.sin_cos();
     let (sp, cp) = cam.pitch.sin_cos();
     let fwd = [sy * cp, sp, -cy * cp];
-    let right = [cy, 0.0, sy];
-    let up = vcross(right, fwd);
+    let right0 = [cy, 0.0, sy];
+    let up0 = vcross(right0, fwd);
+    let (sr, cr) = cam.roll.sin_cos();
+    let right = [
+        right0[0] * cr + up0[0] * sr,
+        right0[1] * cr + up0[1] * sr,
+        right0[2] * cr + up0[2] * sr,
+    ];
+    let up = [
+        -right0[0] * sr + up0[0] * cr,
+        -right0[1] * sr + up0[1] * cr,
+        -right0[2] * sr + up0[2] * cr,
+    ];
     let fov_rad = if cam.fov_y > 3.5 { cam.fov_y.to_radians() } else { cam.fov_y }.clamp(0.05, 3.10);
     let aspect = if cam.aspect > 0.0 { cam.aspect } else { 1.0 };
     let f = 1.0 / (0.5 * fov_rad).tan();

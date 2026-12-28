@@ -10,13 +10,15 @@
 //!   convention (TS suit `yaw` / aircraft `course`, both
 //!   `atan2(dx, -dz)`), `pitch` is the flight-path angle (TS `gamma`,
 //!   positive up), `bank` is TS `bank`.
-//! - roll: `terrain_render::Camera` has NO roll field, so the TS
-//!   `rotateZ` roll couplings (aircraft `-bank * 0.19`, suit chase
-//!   capped at ±0.31 rad, visor `clamp(bank, ±0.5) * 0.12`) cannot be
-//!   represented. Bank therefore affects only the yaw lag: it damps at
-//!   the TS rate (4.5/s) and reduces the yaw follow rate by up to 35%
-//!   in a hard bank, so the (level) horizon lags the turn instead of
-//!   rolling.
+//! - roll: `terrain_render::Camera.roll` carries the TS `rotateZ`
+//!   coupling (positive = camera counter-clockwise on screen, matching
+//!   three.js `rotateZ`): aircraft chase `-bank * 0.19`, suit chase
+//!   `-clamp(bank, ±0.5) * 0.105` (TS: `clamp(-bank,±0.5)*0.3*0.35`
+//!   capped ±0.31), cockpit/visor full `-bank`. All use the bank damped
+//!   at 4.5/s (TS `this.bank`), which also reduces the yaw follow rate
+//!   by up to 35% in a hard bank. Menu roll is 0. (Prompted deviation:
+//!   TS visor roll is only `clamp(bank,±0.5)*0.12`; here visor carries
+//!   the full damped bank like the aircraft cockpit.)
 //!
 //! TS constants mirrored (view.ts):
 //! - yaw follow: aircraft `1-exp(-6.3 dt)`, suit (`4.1`); pitch damp
@@ -274,10 +276,24 @@ impl ChaseCamera {
         // cockpit/visor and is a no-op otherwise.
         push_ground_up(&mut pos, world);
 
+        // Camera roll (TS rotateZ sign: negative = clockwise on screen
+        // for a right bank, horizon tilts CCW). Uses the damped bank.
+        let roll = match t.mode {
+            CamMode::Chase => {
+                if self.suit_rig {
+                    -clamp(self.bank, -0.5, 0.5) * 0.105
+                } else {
+                    -self.bank * 0.19
+                }
+            }
+            CamMode::Cockpit | CamMode::Visor => -self.bank,
+        };
+
         crate::terrain_render::Camera {
             pos: [pos.x as f32, pos.y as f32, pos.z as f32],
             yaw: yaw_out as f32,
             pitch: pitch_out.clamp(-1.53, 1.53) as f32,
+            roll: roll as f32,
             fov_y: fov_y as f32,
             aspect: aspect as f32,
         }
@@ -523,6 +539,7 @@ pub fn menu_camera(t: f32, aspect: f32) -> crate::terrain_render::Camera {
         pos: [cx, cy, cz],
         yaw: dx.atan2(-dz),
         pitch: (dy / dl).asin(),
+        roll: 0.0,
         fov_y: if aspect < 0.93 { 61.0 * DEG as f32 } else { 0.86 },
         aspect,
     }
@@ -694,6 +711,38 @@ mod tests {
         assert!(out.pos[2] as f64 > 2.0, "suit cam not behind");
         assert!((out.pos[0] - 0.45).abs() < 0.2, "suit side offset {}", out.pos[0]);
         assert!((out.fov_y - 1.05).abs() < 0.01, "suit fov {}", out.fov_y);
+    }
+
+    #[test]
+    fn bank_drives_camera_roll() {
+        let world = test_world();
+        let aspect = 16.0f32 / 9.0;
+        let mut banked = |bank: f64, mode: CamMode, suit: bool| {
+            let mut t = tgt([0.0, 500.0, 0.0], 0.3, 0.1, 60.0, mode);
+            t.bank = bank;
+            let mut cam = ChaseCamera::new();
+            cam.set_suit_rig(suit);
+            cam.reset(&t);
+            run(&mut cam, &t, 1.0 / 60.0, 1.0, aspect).roll
+        };
+        // Aircraft chase: -bank*0.19 (right bank >0 => negative roll).
+        let r = banked(1.0, CamMode::Chase, false);
+        assert!((r + 0.19).abs() < 0.02, "aircraft chase roll {r}");
+        // Suit chase: -clamp(bank,±0.5)*0.105.
+        let r = banked(1.0, CamMode::Chase, true);
+        assert!((r + 0.0525).abs() < 0.01, "suit chase roll {r}");
+        let r = banked(-1.0, CamMode::Chase, true);
+        assert!((r - 0.0525).abs() < 0.01, "suit chase left roll {r}");
+        // Cockpit / visor: full -bank (damped; steady here).
+        let r = banked(0.8, CamMode::Cockpit, false);
+        assert!((r + 0.8).abs() < 0.02, "cockpit roll {r}");
+        let r = banked(-0.6, CamMode::Visor, true);
+        assert!((r - 0.6).abs() < 0.02, "visor roll {r}");
+        // Level flight and menu: no roll.
+        let r = banked(0.0, CamMode::Chase, false);
+        assert!(r.abs() < 1e-6, "level roll {r}");
+        assert!(menu_camera(3.0, aspect).roll.abs() < 1e-6);
+        let _ = world;
     }
 
     #[test]

@@ -15,7 +15,8 @@
 //!   `camPos - patchOrigin`, so the same terrain shader works unchanged.
 //! - Relief: day/dusk WebP maps (TS `day.webp`/`dusk.webp`, embedded from
 //!   `src/render/`) decoded + mip-chained CPU-side at construction and mixed
-//!   85% into the terrain albedo by the gold factor.
+//!   62% (pow-0.88 lifted) into the terrain albedo by the gold factor, so
+//!   the vertex colour ramp (greens/snow) still shows through.
 //! - Sea: one 48 km quad at y=0. Wave normals come from a CPU-baked
 //!   128x128 Phillips-spectrum FFT field (see `sea_normal_texture`, a
 //!   documented visual-only deviation from a GPU-compute FFT), sampled at
@@ -49,6 +50,11 @@ pub struct Camera {
     pub pos: [f32; 3],
     pub yaw: f32,
     pub pitch: f32,
+    /// Roll about the view axis (rad), TS `rotateZ` convention: positive
+    /// rotates the camera counter-clockwise on screen (right' =
+    /// right*cos + up*sin, up' = -right*sin + up*cos). Bank-coupled chase
+    /// roll is `-bank * 0.19` (aircraft) — see `camera.rs`.
+    pub roll: f32,
     pub fov_y: f32,
     pub aspect: f32,
 }
@@ -161,8 +167,11 @@ fn terrain_fs(v: TerrainOut) -> @location(0) vec4<f32> {
     let n = normalize(v.normal);
     let sun = u.sun_dir.xyz;
     let diff = max(dot(n, sun), 0.0);
-    let hemi = mix(vec3<f32>(0.36, 0.33, 0.28), vec3<f32>(0.42, 0.52, 0.62), n.y * 0.5 + 0.5);
-    let sun_col = mix(vec3<f32>(1.0, 0.95, 0.88), vec3<f32>(1.0, 0.72, 0.50), u.params.w);
+    let hemi = mix(vec3<f32>(0.37, 0.35, 0.29), vec3<f32>(0.43, 0.56, 0.66), n.y * 0.5 + 0.5);
+    // Terrain-only sun warmth scaled by 0.75: at gold=0.7 the dusk relief
+    // is already ~94% dusk, so full-strength orange sun tint double-warms
+    // (muddy brown, greens lost). Sky/sea keep their own gold tints below.
+    let sun_col = mix(vec3<f32>(1.0, 0.95, 0.88), vec3<f32>(1.0, 0.72, 0.50), u.params.w * 0.75);
     // World XZ for the relief maps. Far mesh: rel + camPos. Near patch:
     // camPos' = camPos - patchOrigin and world_origin = patchOrigin, so
     // rel + camPos' + world_origin is the same true world position
@@ -172,7 +181,10 @@ fn terrain_fs(v: TerrainOut) -> @location(0) vec4<f32> {
     let day_rgb = textureSample(relief_day, relief_smp, uv).rgb;
     let dusk_rgb = textureSample(relief_dusk, relief_smp, uv).rgb;
     let relief = mix(day_rgb, dusk_rgb, smoothstep(0.25, 0.75, u.params.w));
-    let albedo = mix(v.color, relief, 0.85);
+    // Baked relief is dark: pow-0.88 lift before mixing (snow in the
+    // vertex ramp is unaffected and now shows through at 0.62 relief).
+    let relief_lifted = pow(relief, vec3<f32>(0.88));
+    let albedo = mix(v.color, relief_lifted, 0.62);
     var col = albedo * (hemi * 0.85 + sun_col * diff * 1.05);
     col = apply_haze(col, v.rel);
     col += (dither(v.clip.xy) - 0.5) / 255.0;
@@ -1040,8 +1052,22 @@ impl TerrainRenderer {
         let (sy, cy) = cam.yaw.sin_cos();
         let (sp, cp) = cam.pitch.sin_cos();
         let fwd = [sy * cp, sp, -cy * cp];
-        let right = [cy, 0.0, sy];
-        let up = cross(right, fwd);
+        let right0 = [cy, 0.0, sy];
+        let up0 = cross(right0, fwd);
+        // Roll about fwd (TS rotateZ): right' = right*cos(r) + up*sin(r),
+        // up' = -right*sin(r) + up*cos(r). r=-bank*0.19 (bank right, >0)
+        // rolls the camera clockwise, so the horizon tilts CCW.
+        let (sr, cr) = cam.roll.sin_cos();
+        let right = [
+            right0[0] * cr + up0[0] * sr,
+            right0[1] * cr + up0[1] * sr,
+            right0[2] * cr + up0[2] * sr,
+        ];
+        let up = [
+            -right0[0] * sr + up0[0] * cr,
+            -right0[1] * sr + up0[1] * cr,
+            -right0[2] * sr + up0[2] * cr,
+        ];
 
         let fov_rad = if cam.fov_y > 3.5 {
             cam.fov_y.to_radians() // degrees (TS-style), see module docs
@@ -1591,7 +1617,8 @@ impl Lcg {
 /// 364 verts total). Cloud centres are deterministic pseudo-random in a
 /// +/-14000 m ring at y 700-1100 m. Per-vertex data: centre (world),
 /// corner (-0.5..0.5), size (m), (uv rotation angle, alpha scale).
-/// The scale parameter s in 300..900 m gives quad size s*1.9 x s*0.72.
+/// The scale parameter s in 300..900 m gives quad size s*1.45 x s*0.78
+/// (taller, less squashed than the old 1.9 x 0.72 pancake quad).
 fn cloud_geometry() -> (Vec<f32>, Vec<u32>) {
     let mut rng = Lcg(0xC10D_5EED);
     let mut verts: Vec<f32> = Vec::with_capacity(CLOUD_COUNT * 4 * 9);
@@ -1611,12 +1638,12 @@ fn cloud_geometry() -> (Vec<f32>, Vec<u32>) {
         let cz = ang.sin() * r;
         let cy = rng.range(700.0, 1100.0);
         let s = rng.range(300.0, 900.0);
-        let size = [s * 1.9, s * 0.72];
-        // Small tilts mostly; +pi flips the puff upside down for variety.
-        let mut rot = rng.range(-0.5, 0.5);
-        if rng.next_f32() < 0.5 {
-            rot += std::f32::consts::PI;
-        }
+        let size = [s * 1.45, s * 0.78];
+        // Small tilts only. (Iteration: the old +pi flip put half the
+        // clouds dome-down, which reads as a flat disc/jellyfish; the
+        // draw is kept so cloud placement/sizes stay identical.)
+        let rot = rng.range(-0.18, 0.18);
+        let _was_flip = rng.next_f32();
         let alpha = rng.range(0.55, 1.0);
         let base = verts.len() / 9;
         for corner in CORNERS {
@@ -1628,12 +1655,13 @@ fn cloud_geometry() -> (Vec<f32>, Vec<u32>) {
     (verts, indices)
 }
 
-/// CPU-generated soft puff texture. 21 overlapping elliptical gaussians
-/// (weak flat base, a spine of larger blobs low in the frame, turrets
-/// rising in a dome profile, small edge wisps and crown bumps) are summed
-/// into a density field, then multiplicatively eroded by value noise so
-/// the silhouette fringes irregularly instead of closing into an ellipse.
-/// Alpha peaks at 0.85 in the core with a power-curve falloff and is 0 at
+/// CPU-generated soft puff texture. 22 overlapping gaussians (a flatter,
+/// darker-shaded base band low in the frame, a spine of near-circular
+/// blobs, turrets and crown bumps rising in a taller cumulus dome
+/// profile, small edge wisps) are summed into a density field, then
+/// multiplicatively eroded by value noise so the silhouette breaks into
+/// lobes instead of closing into a smooth ellipse.
+/// Alpha peaks at 0.75 in the core with a power-curve falloff and is 0 at
 /// the borders. R=G=B carries luminance (sRGB-encoded linear, matching the
 /// `Rgba8UnormSrgb` sampled by `cloud_fs`, which reads only `tex.r`):
 /// bright sun-facing tops, darker bellies. Deterministic (seeded LCG and
@@ -1672,47 +1700,50 @@ fn cloud_puff_texture() -> (Vec<u8>, u32, u32) {
     }
 
     let mut rng = Lcg(777);
-    let mut blobs: Vec<Blob> = Vec::with_capacity(21);
-    // Weak flat base mass: fills the underside without flattening saddles.
-    blobs.push(Blob { cx: 0.50, cy: 0.42, sx: 0.30, sy: 0.12, w: 0.22 });
-    // Spine: denser/larger centre-bottom.
+    let mut blobs: Vec<Blob> = Vec::with_capacity(22);
+    // Flat-ish base band: wide, low underside mass (shaded dark in the
+    // luminance pass below) so the cloud sits on a flatter cumulus base.
+    blobs.push(Blob { cx: 0.50, cy: 0.34, sx: 0.34, sy: 0.07, w: 0.38 });
+    // Spine: near-circular lobes centre-bottom (more circular than the
+    // old elliptical squash, so saddles between lobes stay visible).
     for i in 0..7 {
         let u = 0.22 + 0.56 * i as f32 / 6.0 + rng.range(-0.025, 0.025);
         let cu = (1.0 - (u - 0.5).abs() * 1.4).max(0.0);
-        let sx = rng.range(0.09, 0.14) * (0.9 + 0.25 * cu);
-        let cy = 0.41 + rng.range(-0.06, 0.06);
-        let sy = sx * rng.range(0.8, 1.15);
-        let w = rng.range(0.5, 0.9);
+        let sx = rng.range(0.08, 0.13) * (0.9 + 0.25 * cu);
+        let cy = 0.40 + rng.range(-0.05, 0.05);
+        let sy = sx * rng.range(1.0, 1.35);
+        let w = rng.range(0.55, 0.95);
         blobs.push(Blob { cx: u, cy, sx, sy, w });
     }
-    // Turrets: smaller lobes rising off the spine, taller near the centre.
+    // Turrets: taller lobes rising well off the spine in a dome profile
+    // (higher centres, taller-than-wide radii), highest near the centre.
     for i in 0..7 {
         let u = 0.26 + 0.48 * i as f32 / 6.0 + rng.range(-0.02, 0.02);
         let peak = (1.0 - (u - 0.5).abs() * 1.7).max(0.15);
-        let sx = rng.range(0.06, 0.10);
-        let cy = 0.52 + rng.range(0.02, 0.20) * peak;
-        let sy = sx * rng.range(0.95, 1.30);
-        let w = rng.range(0.42, 0.72);
+        let sx = rng.range(0.06, 0.105);
+        let cy = 0.57 + rng.range(0.02, 0.28) * peak;
+        let sy = sx * rng.range(1.05, 1.45);
+        let w = rng.range(0.55, 0.88);
         blobs.push(Blob { cx: u, cy, sx, sy, w });
     }
     // Edge wisps: faint lobes extending the silhouette at both ends.
     for side in 0..2 {
         for _ in 0..2 {
-            let u = if side == 0 { rng.range(0.10, 0.20) } else { rng.range(0.80, 0.90) };
+            let u = if side == 0 { rng.range(0.12, 0.20) } else { rng.range(0.80, 0.88) };
             let sx = rng.range(0.07, 0.12);
-            let cy = rng.range(0.36, 0.54);
-            let sy = sx * rng.range(0.6, 0.9);
-            let w = rng.range(0.18, 0.35);
+            let cy = rng.range(0.34, 0.52);
+            let sy = sx * rng.range(0.65, 0.95);
+            let w = rng.range(0.16, 0.32);
             blobs.push(Blob { cx: u, cy, sx, sy, w });
         }
     }
-    // Crown bumps.
-    for _ in 0..2 {
-        let sx = rng.range(0.06, 0.09);
-        let cx = rng.range(0.38, 0.62);
-        let cy = rng.range(0.60, 0.71);
-        let sy = sx * rng.range(0.9, 1.2);
-        let w = rng.range(0.30, 0.48);
+    // Crown bumps: the top of the dome.
+    for _ in 0..3 {
+        let sx = rng.range(0.05, 0.085);
+        let cx = rng.range(0.36, 0.64);
+        let cy = rng.range(0.66, 0.78);
+        let sy = sx * rng.range(1.05, 1.4);
+        let w = rng.range(0.38, 0.58);
         blobs.push(Blob { cx, cy, sx, sy, w });
     }
 
@@ -1746,15 +1777,18 @@ fn cloud_puff_texture() -> (Vec<u8>, u32, u32) {
                 let nl2 = (nnx * nnx + nny * nny + nnz * nnz).sqrt();
                 lit_num += t * ((nnx / nl2) * sun[0] + (nny / nl2) * sun[1] + (nnz / nl2) * sun[2]).max(0.0);
             }
-            // Multiplicative noise erosion (zero where there is no puff).
-            let n = 0.60 * vnoise(u, v, 9.0, 11) + 0.40 * vnoise(u, v, 19.0, 27);
-            let eff = sum * (0.68 + 0.64 * n);
+            // Multiplicative noise erosion (zero where there is no puff):
+            // stronger contrast + a fine octave so the silhouette breaks
+            // into lobes/wisps instead of a smooth ellipse outline.
+            let n = 0.50 * vnoise(u, v, 9.0, 11) + 0.34 * vnoise(u, v, 19.0, 27)
+                + 0.16 * vnoise(u, v, 37.0, 43);
+            let eff = sum * (0.55 + 0.82 * n);
             // Transparent border only (no elliptical silhouette imposed).
             let bd = u.min(1.0 - u).min(v).min(1.0 - v);
             let bt = (bd / 0.07).clamp(0.0, 1.0);
             let border = bt * bt * (3.0 - 2.0 * bt);
             let core = 1.0 - (-eff * 2.6).exp();
-            let alpha = 0.85 * core.powf(1.05) * border;
+            let alpha = 0.75 * core.powf(1.05) * border;
             // Luminance: density + top gradient + sun slope, fine mottling.
             let dens = 1.0 - (-eff * 0.9).exp();
             let (nx, ny, nz) = (-gu * 0.42, -gv * 0.42, 1.0);
@@ -1762,12 +1796,16 @@ fn cloud_puff_texture() -> (Vec<u8>, u32, u32) {
             let lit_g = ((nx / nl) * sun[0] + (ny / nl) * sun[1] + (nz / nl) * sun[2]).clamp(0.0, 1.0);
             let lit_a = if sum > 1e-6 { lit_num / sum } else { 0.6 };
             let lit = 0.5 * lit_g + 0.5 * lit_a;
-            let top_t = ((v - 0.32) / 0.38).clamp(0.0, 1.0);
+            // Stronger top-light gradient + a darker flat base band at
+            // the bottom, so tops read bright and bellies read shaded.
+            let top_t = ((v - 0.30) / 0.44).clamp(0.0, 1.0);
+            let base_t = smoothstep(0.24, 0.40, v as f64) as f32;
             let nf = 0.65 * vnoise(u, v, 23.0, 53) + 0.35 * vnoise(u, v, 11.0, 71);
-            let lum = ((0.34 + 0.62 * dens)
-                * (0.66 + 0.44 * top_t)
-                * (0.62 + 0.62 * lit)
-                * (0.90 + 0.20 * nf))
+            let lum = ((0.30 + 0.66 * dens)
+                * (0.58 + 0.54 * top_t)
+                * (0.72 + 0.28 * base_t)
+                * (0.56 + 0.72 * lit)
+                * (0.88 + 0.24 * nf))
             .clamp(0.0, 1.0);
             let enc = if lum <= 0.0031308 {
                 12.92 * lum
