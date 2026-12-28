@@ -60,9 +60,10 @@ try {
   assert.equal((await press(9)).state, 'pause')
   assert.equal((await press(1)).state, 'home')
   assert.equal((await press(12)).selection, 'course')
-  // The craft selector cycles through all three aircraft and back.
+  // The craft selector cycles through all four craft and back.
   assert.equal((await press(15)).craft, 1)
   assert.equal((await press(15)).craft, 2)
+  assert.equal((await press(15)).craft, 3)
   assert.equal((await press(15)).craft, 0)
   for (const craft of [0, 1]) {
     if (craft) assert.equal((await press(15)).craft, craft)

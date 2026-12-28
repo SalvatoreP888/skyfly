@@ -205,6 +205,8 @@ try {
   report.jet = { hoisted, recovered: jetRecovered }
   await home()
   await key('ArrowRight')
+  assert.equal((await read()).craft, 3)
+  await key('ArrowRight')
   assert.equal((await read()).craft, 0)
   await key('ArrowDown')
   await key('ArrowDown')

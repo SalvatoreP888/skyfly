@@ -129,7 +129,16 @@ try {
   await snap('small-jet-landscape')
   await click('pause')
   await click('home')
-  await click('craftNext')
+  await click('craftNext') // craft 3: the Halcyon H1 suit
+  await click('fly')
+  await advance(0.2)
+  const suitStunt = await controlBox()
+  assert.ok(!suitStunt.hidden && suitStunt.inside, JSON.stringify(suitStunt))
+  assert.equal((await p.locator('#stunt').textContent()).trim(), 'Boost')
+  await snap('small-suit-flight')
+  await click('pause')
+  await click('home')
+  await click('craftNext') // craft 3 wraps back to the Swift
   await click('fly')
   await advance(0.2)
   assert.equal((await controlBox()).hidden, true)
