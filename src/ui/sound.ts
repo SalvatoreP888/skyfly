@@ -1,8 +1,11 @@
 import { clamp, rng } from '../simulation/math'
 import type { Flyer } from '../simulation/flight'
+import { SuitAudio, type SuitSoundEvent } from './suitSound'
 
 // Synthesised propeller pulses and filtered air noise. No audio files or
 // music. The context is created on a user gesture, never during load.
+// The powered suit (kind === 'suit') shares this context and master gain via
+// SuitAudio (src/ui/suitSound.ts); aircraft layers are silenced while it flies.
 export class EngineAudio {
   ctx?: AudioContext
   master?: GainNode
@@ -10,7 +13,10 @@ export class EngineAudio {
   tone?: OscillatorNode
   wind?: GainNode
   filter?: BiquadFilterNode
+  suit?: SuitAudio
   enabled = true
+  // True while the last updated craft was the powered suit (gates suit events).
+  private suitOn = false
   init() {
     if (!this.enabled) return
     if (this.ctx) {
@@ -53,6 +59,12 @@ export class EngineAudio {
       src.start()
       this.wind = wind
       this.filter = filter
+      // Suit synth: same AudioContext, routed into the shared master gain so
+      // volume() and mute cover both aircraft and suit.
+      const suit = new SuitAudio(ac, out)
+      suit.init()
+      this.suit = suit
+      this.suitOn = false
     } catch {
       this.enabled = false
     }
@@ -63,6 +75,22 @@ export class EngineAudio {
   }
   update(f: Flyer, cockpit: boolean) {
     if (!this.ctx || !this.enabled) return
+    if (this.suit && (f.suit || f.plane.kind === 'suit')) {
+      // Powered suit: silence the propeller tone and aircraft wind, then let
+      // the suit synth drive its own emitters, noise bed and transients.
+      const t = this.ctx.currentTime
+      this.suitOn = true
+      this.engine!.gain.setTargetAtTime(0, t, 0.045)
+      this.wind!.gain.setTargetAtTime(0, t, 0.045)
+      this.suit.update(f, cockpit)
+      return
+    }
+    if (this.suitOn) {
+      // Back on an aircraft: hush the suit layers; the aircraft path below
+      // re-targets the propeller/wind gains exactly as before.
+      this.suitOn = false
+      this.suit?.hush()
+    }
     const t = this.ctx.currentTime,
       p = f.engine,
       v = clamp(f.speed / 99),
@@ -80,6 +108,12 @@ export class EngineAudio {
     )
     this.filter!.frequency.setTargetAtTime(386 + v * 886 + b * 900, t, 0.18)
   }
+  // Suit one-shot hook: touchdown, bounce, water contact, boost start.
+  // No-op for aircraft, before audio init, or while muted/disabled.
+  event(type: SuitSoundEvent, strength = 1) {
+    if (!this.enabled || !this.suitOn) return
+    this.suit?.event(type, strength)
+  }
   ping() {
     if (!this.ctx || !this.enabled) return
     const a = this.ctx,
@@ -94,5 +128,24 @@ export class EngineAudio {
     vol.connect(this.master!)
     osc.start()
     osc.stop(t + 0.27)
+  }
+  // Optional teardown (context is owned here; SuitAudio.dispose only unhooks its graph).
+  dispose() {
+    this.suit?.dispose()
+    this.suit = undefined
+    this.suitOn = false
+    try {
+      this.tone?.stop()
+    } catch {
+      // Already stopped.
+    }
+    this.master?.disconnect()
+    this.ctx?.close().catch(() => {})
+    this.ctx = undefined
+    this.master = undefined
+    this.engine = undefined
+    this.tone = undefined
+    this.wind = undefined
+    this.filter = undefined
   }
 }
