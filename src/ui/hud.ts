@@ -1,4 +1,4 @@
-import { Flight, Mode, FLEET } from '../simulation/flight'
+import { type Mode, FLEET, type Flyer } from '../simulation/flight'
 import { Camera, Vector3 } from 'three'
 import { World, wrap, strips } from '../simulation/world'
 import { Course, stamp, GATES } from '../simulation/course'
@@ -81,11 +81,11 @@ export class HUD {
     this.lastHint = ''
     $('hint').hidden = true
   }
-  inform(f: Flight, msg: string, duration = 2.25) {
+  inform(f: Flyer, msg: string, duration = 2.25) {
     this.notice = msg
     this.until = f.time + duration
   }
-  private marker(f: Flight, c: Course, cam: Camera) {
+  private marker(f: Flyer, c: Course, cam: Camera) {
     const el = $('bearing')
     const gate = f.mode === 'course' && !c.complete ? c.target : undefined
     const pin = gate ? null : this.chart.pin
@@ -124,7 +124,7 @@ export class HUD {
     label.textContent = dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'
   }
   update(
-    f: Flight,
+    f: Flyer,
     c: Course,
     cam: Camera,
     touch: boolean,
@@ -144,7 +144,7 @@ export class HUD {
       text('vsi', (vsi > 0 ? '+' : '') + vsi + (metric ? ' M/S' : ' FPM'))
       text('throttle', Math.round(f.throttle * 100) + '%' + (f.burner > 0.5 ? ' AB' : ''))
       $('powerFill').style.transform = 'scaleX(' + f.throttle + ')'
-      $('stunt').hidden = f.plane.vector <= 0
+      $('stunt').hidden = f.plane.kind !== 'jet'
       if (touch) {
         const el = $('slider')
         el.querySelector('b')!.style.top =

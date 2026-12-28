@@ -7,7 +7,7 @@ import { Sky } from './sky'
 import { Terrain } from './terrain'
 import { Aircraft } from './aircraft'
 import { World } from '../simulation/world'
-import { Flight, FLEET } from '../simulation/flight'
+import { Flight, FLEET, type Flyer } from '../simulation/flight'
 import { damp, DEG, wrapAngle, clamp } from '../simulation/math'
 
 const trailing = new T.Euler(),
@@ -78,14 +78,14 @@ export class View {
     this.renderer.setSize(w, h, false)
     this.camera.updateProjectionMatrix()
   }
-  reset(f: Flight) {
+  reset(f: Flyer) {
     this.yaw = f.course
     this.pitch = f.gamma
     this.bank = f.bank
     this.orbit = this.elevation = 0
   }
   render(
-    f: Flight,
+    f: Flyer,
     blend: number,
     dt: number,
     time: number,
@@ -183,6 +183,6 @@ export class View {
     this.scenery.update(cam, time, f, this.course, menu, this.detail)
     this.renderer.info.reset()
     this.renderer.render(this.scene, cam)
-    if (!menu && cockpit) this.cockpit.render(this.renderer, f, aspect, this.orbit, this.elevation, time)
+    if (!menu && cockpit) this.cockpit.render(this.renderer, f as Flight, aspect, this.orbit, this.elevation, time)
   }
 }

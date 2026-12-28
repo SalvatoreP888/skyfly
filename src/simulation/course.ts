@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { Flight, trimThrottle } from './flight'
+import type { Flyer } from './flight'
 import { wrap } from './world'
 
 // Radius is the usable opening. The course starts at the first crossing,
@@ -48,14 +48,14 @@ export class Course {
     this.index = this.start = this.penalty = this.finish = this.split = 0
     this.missed = false
   }
-  elapsed(f: Flight) {
+  elapsed(f: Flyer) {
     return this.finish || (this.index ? f.time - this.start + this.penalty : 0)
   }
-  distance(f: Flight) {
+  distance(f: Flyer) {
     const g = this.target
     return !g ? 0 : Math.hypot(wrap(f.pos.x - g.pos.x), f.pos.y - g.pos.y, wrap(f.pos.z - g.pos.z))
   }
-  tick(f: Flight) {
+  tick(f: Flyer) {
     const g = this.target
     if (!g || f.crash) return false
     const a = delta.subVectors(f.previous, g.pos).dot(g.normal)
@@ -75,23 +75,13 @@ export class Course {
     if (b < -g.r && this.distance(f) < 1030) this.missed = false
     return false
   }
-  retry(f: Flight) {
+  retry(f: Flyer) {
     if (!this.index || this.complete) {
       f.reset('course', f.craft)
       this.reset()
       return
     }
-    const time = f.time
-    const anchor = GATES[this.index - 1].pos
-    const dst = this.target.pos
-    f.reset('course', f.craft)
-    f.pos.copy(anchor)
-    f.course = Math.atan2(dst.x - anchor.x, anchor.z - dst.z)
-    f.vel.set(Math.sin(f.course) * f.speed, 0, -Math.cos(f.course) * f.speed)
-    f.engine = f.throttle = trimThrottle(f.plane, f.speed, f.pos.y)
-    f.time = time
-    f.agl = f.pos.y - f.plane.gear - Math.max(0, f.world.height(f.pos.x, f.pos.z))
-    f.align()
+    f.relaunch(GATES[this.index - 1].pos, this.target.pos)
     this.missed = false
     this.penalty += 5
   }

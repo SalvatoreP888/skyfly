@@ -6,6 +6,7 @@ export const DT = 1 / 120,
   G = 9.80665
 export const FLEET = [
   {
+    kind: 'prop' as const,
     name: 'Swift S4',
     type: 'Sport',
     mass: 920,
@@ -32,6 +33,7 @@ export const FLEET = [
     sound: 1,
   },
   {
+    kind: 'prop' as const,
     name: 'Petrel P7',
     type: 'Bush plane',
     mass: 754,
@@ -58,6 +60,7 @@ export const FLEET = [
     sound: 0.84,
   },
   {
+    kind: 'jet' as const,
     name: 'Kestrel J2',
     type: 'Jet racer',
     mass: 1100,
@@ -85,6 +88,49 @@ export const FLEET = [
   },
 ] as const
 export type Plane = (typeof FLEET)[number]
+
+export type CraftKind = 'prop' | 'jet' | 'suit'
+// Presentation fields shared by every flyable craft (aircraft specs carry more).
+export interface CraftBase {
+  kind: CraftKind
+  name: string
+  type: string
+  paint: string
+  gear: number
+  sound: number
+  dial: number
+  camera: { menu: number; chase: number; rig?: 'suit' }
+}
+// Fourth craft: the powered flight suit. Its simulation lives in suit.ts.
+export const SUIT = {
+  kind: 'suit' as const,
+  name: 'Halcyon H1',
+  type: 'Powered suit',
+  paint: '#1f6f6b',
+  gear: 0.97,
+  sound: 1.4,
+  dial: 0,
+  camera: { menu: 1.05, chase: 1.85, rig: 'suit' as const },
+  blurb: 'Thruster suit · 6DOF hover + supersonic boost',
+} as const
+export const CRAFT = [...FLEET, SUIT] as const
+export type Craft = (typeof CRAFT)[number]
+export interface SuitTelemetry {
+  thrust: number
+  boost: number
+  charge: number
+  boosting: boolean
+  gLoad: number
+  saturation: number
+  landing: 'air' | 'ready' | 'bounce' | 'locked'
+  idle: boolean
+  mach: number
+  speedOfSound: number
+  omegaX: number
+  omegaY: number
+  omegaZ: number
+  thruster: number[]
+}
 export type Mode = 'free' | 'takeoff' | 'approach' | 'course'
 export interface Command {
   roll: number
@@ -94,6 +140,57 @@ export interface Command {
   throttle?: number
   brake: boolean
   stunt?: boolean
+  // Suit channels: +1 climb / -1 sink (full-down <= -0.9 holds the lifters idle),
+  // +1 strafe right. Aircraft leave these at zero.
+  lift?: number
+  strafe?: number
+}
+// Shared contract consumed by main/view/hud/course. Flight (aircraft) and SuitFlight
+// (suit.ts) implement it; aircraft behaviour is unchanged.
+export interface Flyer {
+  readonly world: World
+  readonly plane: CraftBase
+  pos: Vector3
+  vel: Vector3
+  previous: Vector3
+  orientation: Quaternion
+  prevOrientation: Quaternion
+  speed: number
+  course: number
+  gamma: number
+  bank: number
+  alpha: number
+  slip: number
+  throttle: number
+  engine: number
+  brake: number
+  burner: number
+  time: number
+  lastTakeoff: number
+  agl: number
+  load: number
+  ground: boolean
+  landed: boolean
+  landingRate: number
+  landingOffset: number
+  airTime: number
+  crash: string
+  stall: boolean
+  stallCount: number
+  protection: number
+  highAlpha: boolean
+  rollInput: number
+  mode: Mode
+  field: number
+  craft: number
+  readonly heading: number
+  readonly pitch: number
+  readonly suit?: SuitTelemetry
+  reset(mode: Mode, craft?: number, field?: number): void
+  step(input: Command, dt?: number): void
+  sync(): void
+  align(): void
+  relaunch(anchor: Vector3, target: Vector3): void
 }
 export const neutral = (): Command => ({
   roll: 0,
@@ -102,6 +199,8 @@ export const neutral = (): Command => ({
   power: 0,
   brake: false,
   stunt: false,
+  lift: 0,
+  strafe: 0,
 })
 const AX = new Vector3(1, 0, 0),
   AY = new Vector3(0, 1, 0),
@@ -147,7 +246,7 @@ export function trimThrottle(p: Plane, speed: number, y: number) {
 // The integrator uses a coordinated flight-path frame. Attitude is the track
 // basis rotated by bank, wing incidence and slip. Angle of attack and bank
 // have their own second-order inertia. Only the physical forces change velocity.
-export class Flight {
+export class Flight implements Flyer {
   pos = new Vector3()
   vel = new Vector3()
   orientation = new Quaternion()
@@ -277,6 +376,18 @@ export class Flight {
   align() {
     this.aim()
     this.sync()
+  }
+  // Course retry: restart at the previous gate facing the next at cruise trim.
+  relaunch(anchor: Vector3, target: Vector3) {
+    const time = this.time
+    this.reset('course', this.craft)
+    this.pos.copy(anchor)
+    this.course = Math.atan2(target.x - anchor.x, anchor.z - target.z)
+    this.vel.set(Math.sin(this.course) * this.speed, 0, -Math.cos(this.course) * this.speed)
+    this.engine = this.throttle = trimThrottle(this.plane, this.speed, this.pos.y)
+    this.time = time
+    this.agl = this.pos.y - this.plane.gear - Math.max(0, this.world.height(this.pos.x, this.pos.z))
+    this.align()
   }
   private aim() {
     this.orientation

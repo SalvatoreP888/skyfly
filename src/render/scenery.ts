@@ -6,7 +6,7 @@ import { rng, TAU, smooth, clamp, mix } from '../simulation/math'
 import { airfield, makeShadow } from './airfields'
 import { forest } from './woodland'
 import { Grounds, village } from './grounds'
-import { Flight } from '../simulation/flight'
+import { type Flyer } from '../simulation/flight'
 import { Course, GATES } from '../simulation/course'
 
 const CREAM = 0xc7c4b9,
@@ -222,7 +222,7 @@ export class Scenery {
     this.groups.push({ object, x, z, range })
     this.scene.add(object)
   }
-  update(cam: T.Camera, t: number, f: Flight, c: Course, menu: boolean, detail: number) {
+  update(cam: T.Camera, t: number, f: Flyer, c: Course, menu: boolean, detail: number) {
     const { x, z } = cam.position
     for (const item of this.groups) {
       const dx = wrap(item.x - x),

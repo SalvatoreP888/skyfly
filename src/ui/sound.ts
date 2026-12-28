@@ -1,5 +1,5 @@
 import { clamp, rng } from '../simulation/math'
-import type { Flight } from '../simulation/flight'
+import type { Flyer } from '../simulation/flight'
 
 // Synthesised propeller pulses and filtered air noise. No audio files or
 // music. The context is created on a user gesture, never during load.
@@ -61,7 +61,7 @@ export class EngineAudio {
     if (!this.master || !this.ctx) return
     this.master.gain.setTargetAtTime(play && this.enabled ? 0.81 : 0, this.ctx.currentTime, 0.054)
   }
-  update(f: Flight, cockpit: boolean) {
+  update(f: Flyer, cockpit: boolean) {
     if (!this.ctx || !this.enabled) return
     const t = this.ctx.currentTime,
       p = f.engine,

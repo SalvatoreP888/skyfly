@@ -2,7 +2,7 @@ import './style.css'
 import terrainURL from './simulation/isles.bin?url'
 import { Terrain } from './render/terrain'
 import { World, strips } from './simulation/world'
-import { Flight, FixedClock, FLEET, DT } from './simulation/flight'
+import { Flight, FixedClock, FLEET, DT, type Flyer } from './simulation/flight'
 import { GATES, stamp } from './simulation/course'
 import { View } from './render/view'
 import { DrawQueue } from './render/pacing'
@@ -64,7 +64,7 @@ async function boot() {
     document.fonts.load('600 20px Outfit'),
     document.fonts.load('500 16px Plex'),
   ])
-  const flight = new Flight(world)
+  let flight: Flyer = new Flight(world)
   const view = new View(canvas, world, cloudAtlas, relief),
     course = view.course,
     clock = new FixedClock()

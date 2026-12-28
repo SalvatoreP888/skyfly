@@ -1,4 +1,4 @@
-import { Flight } from '../simulation/flight'
+import type { Flyer } from '../simulation/flight'
 import { Course, GATES } from '../simulation/course'
 import {
   Airfield,
@@ -122,7 +122,7 @@ export class Chart {
     })
     g.restore()
   }
-  small(f: Flight, course: Course) {
+  small(f: Flyer, course: Course) {
     const g = this.radar,
       k = 192 / 2890
     g.clearRect(0, 0, 384, 384)
@@ -168,7 +168,7 @@ export class Chart {
     g.restore()
     trace(g, 192, 192, 29, 0)
   }
-  large(f: Flight, c: Course) {
+  large(f: Flyer, c: Course) {
     const el = $<HTMLCanvasElement>('chart'),
       g = el.getContext('2d')!
     const k = N / PERIOD
