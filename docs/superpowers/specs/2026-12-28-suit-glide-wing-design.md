@@ -136,6 +136,21 @@ landing touches down gently (max sink 4.9 m/s mid-descent, governor-safe at
 contact). Remaining jerk peaks are brake-onset attitude-flip drag transients
 and pilot leg-switch snaps, both outside steady flight.
 
+## Casual-player iteration (binary-input pilot)
+
+Added `--casual` to the pilot: commands quantized to keyboard granularity
+(pitch/strafe ±1 taps, lift +1/−0.6/0, yaw taps), approximating an average
+player rather than the analog autopilot. Findings: corners at cruise were
+the big pain (135° heading lag — yaw rate is capped by lateral accel
+A_LAT/v), and low-speed descent corrections were coarse. Fixes shipped:
+A_LAT 18→21 (smooth-AI heading lag 21°→16°, casual cornering transformed,
+turn-release omega still inside bounds), progressive brake ramp state and
+smoothed drag credit (above), glide-band ground fade. A wider precision
+zone was tried and reverted (weaker low-speed authority hurt casual
+landings). Final: smooth AI circuit settles 0.6 m out (alt dev 2.0 m),
+sprint-stop overshoot 0.04 m, casual pilot lands safely (26 m from pad
+centre — guidance-limited, governor-safe sink), all suites green.
+
 ## Risks / test gates
 - `test/suit.spec.ts`: cruise 145–152, boost Mach 1.05–1.15, brake decel
   16–26, climb punch, freefall terminal (vertical, alpha-gated so wing lift

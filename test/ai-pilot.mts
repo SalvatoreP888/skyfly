@@ -13,6 +13,9 @@ import { writeFileSync } from 'node:fs'
 
 const world = loadWorld()
 const DEG = 180 / Math.PI
+// --casual: quantize commands to keyboard-style binary inputs (the average
+// player's actual control granularity) for usability testing.
+let CASUAL = false
 
 type Goal = { x: number; y: number; z: number; cruise: number; stop?: boolean }
 
@@ -20,7 +23,19 @@ class Pilot {
   goal: Goal | null = null
   finalHover = false
   brakeHard = false
+  casual = CASUAL
   cmd: Command = neutral()
+
+  quantize(c: Command): Command {
+    if (!this.casual) return c
+    const q = (v: number | undefined, t: number) => ((v ?? 0) > t ? 1 : (v ?? 0) < -t ? -1 : 0)
+    c.pitch = q(c.pitch, 0.12)
+    c.strafe = q(c.strafe, 0.12)
+    c.yaw = q(c.yaw, 0.3)
+    const lift = c.lift ?? 0
+    c.lift = lift > 0.3 ? 1 : lift < -0.3 ? -0.6 : 0
+    return c
+  }
 
   compute(f: SuitFlight): Command {
     const cmd = neutral()
@@ -75,8 +90,8 @@ class Pilot {
     // Final stop: brake when inside the braking distance for current speed.
     const hsp = Math.hypot(f.vel.x, f.vel.z)
     cmd.brake = this.finalHover && hsp > 7 && dist < (hsp * hsp) / 28 + 12
-    this.cmd = cmd
-    return cmd
+    this.cmd = this.quantize(cmd)
+    return this.cmd
   }
 }
 
@@ -467,7 +482,9 @@ const missions: Record<string, () => Metrics> = {
   land: mLand,
 }
 
+CASUAL = process.argv.includes('--casual')
 const want = process.argv.slice(2).filter((a) => missions[a])
+if (CASUAL) console.log('(casual keyboard-quantized inputs)')
 const names = want.length ? want : Object.keys(missions)
 const results: Metrics[] = []
 for (const n of names) {
