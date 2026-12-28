@@ -1,151 +1,146 @@
 import * as T from 'three'
 import { Sky, AIR } from './sky'
 import { clamp } from '../simulation/math'
-import { N, World,CELL,PERIOD,gridIndex,worldX,wrap } from '../simulation/world'
+import { N, World, CELL, gridIndex, worldX, wrap } from '../simulation/world'
+import dayURL from './day.webp'
+import duskURL from './dusk.webp'
 
-const LAND=`
-varying vec3 vPos, vNorm;
+// Static lighting is sampled in map space. The original baker integrates
+// eight-angle sky occlusion, ridge shadows and a flow-dependent biome map.
+const GROUND_VERTEX =
+  AIR +
+  `
+varying vec3 vPos;
+varying vec4 vFog;
+varying float vSlope;
 void main(){
+  vPos=(modelMatrix*vec4(position,1.)).xyz;
   vec3 ray=vPos-cameraPosition;
   float d=length(ray);
-  vec3 n=normalize(vNorm);
-  vec3 face=normalize(cross(dFdx(vPos),dFdy(vPos)));
-  n=normalize(mix(n,face,.17));
-  float slope=1.-sat(n.y);
-  vec2 uv=vPos.xz;
-  vec4 large=texture2D(uNoise,uv/4096.);
-  vec4 small=texture2D(uNoise,(uv+vec2(.18,.67)*vPos.y)/512.);
-  vec4 grit=texture2D(uNoise,(uv+vPos.yy*vec2(.51,.93))/64.);
-  float blendValue=large.b*.55+large.a*.27+small.g*.18;
-  float h=vPos.y+small.b*9.-4.5;
-  // Meadows, pine belts and parcels along inhabited slopes.
-  vec3 meadow=mix(vec3(.289,.521,.272),vec3(.785,.819,.338),smoothstep(.19,.80,blendValue));
-  vec3 trees=mix(vec3(.049,.247,.219),vec3(.202,.449,.269),small.b*.68+large.g*.32);
-  float woodland=smoothstep(.285,.665,large.g*.65+small.a*.22+large.a*.13+.18*smoothstep(45.,270.,h));
-  woodland*=smoothstep(8.,38.,h)*(1.-smoothstep(745.,1130.,h+blendValue*152.));
-  vec3 land=mix(meadow,trees,woodland);
-  float coast=smoothstep(4.,45.,h)*(1.-smoothstep(80.,166.,h))*(1.-smoothstep(.019,.063,slope));
-  if(coast>.01){
-    vec2 q=mat2(.94,.342,-.342,.94)*uv/vec2(128.,198.);
-    vec2 cell=floor(q);
-    float plot=texture2D(uNoise,(cell+vec2(.5))/256.).r;
-    float border=min(abs(fract(q.x)-.5),abs(fract(q.y)-.5));
-    vec3 farmland=mix(vec3(.384,.58,.28),vec3(.825,.748,.38),plot);
-    farmland+=.025*sin(dot(q,vec2(110.,0.)))*(1.-smoothstep(650.,2100.,d));
-    vec2 e=abs(fract(q)-.5);
-    farmland*=1.-.23*smoothstep(.46,.5,max(e.x,e.y));
-    land=mix(land,farmland,coast*.63*smoothstep(.36,.62,large.b));
-  }
-  // Rocky ribs and broken snow line on the northern massif.
-  float rock=smoothstep(.075,.31,slope+(small.a-.5)*.24+(large.b-.5)*.18);
-  rock=max(rock,smoothstep(680.,1240.,h+large.b*210.));
-  float strata=texture2D(uNoise,vec2(uv.x+uv.y,vPos.y*6.)/1050.).g;
-  vec3 stone=mix(vec3(.266,.302,.338),vec3(.635,.614,.543),large.a*.38+small.g*.4+strata*.22);
-  stone+=.078*(strata-.5);
-  land=mix(land,stone,rock);
-  float snow=smoothstep(1185.,1370.,h-slope*770.+(large.g-.46)*460.+small.g*150.);
-  land=mix(land,mix(vec3(.78,.87,.944),vec3(1.,1.,.977),small.b),snow);
-  vec3 sand=mix(vec3(.844,.758,.567),vec3(1.,.937,.752),small.b);
-  sand=mix(sand,stone*1.1,smoothstep(.021,.135,slope));
-  land=mix(sand,land,smoothstep(2.,6.3+large.a*3.,h));
-  float ice=.23*max(0.,1.-2.*slope)*smoothstep(920.,1580.,h);
-  float light=sat(dot(n,uSun));
-  vec3 cool=mix(vec3(.56,.685,.851),vec3(.44,.405,.65),uGold);
-  vec3 warm=mix(vec3(.548,.43,.267),vec3(1.05,.654,.261),uGold);
-  vec3 lit=land*(cool*(.75+.25*n.y)+warm*light);
-  lit+=ice*vec3(.48,.475,.45);
-  lit*=shade(uv);
-  lit*=.928+.113*small.g+.056*grit.a;
-  lit+=.052*(grit.g-.5)+.034*(grit.r-.5);
-  gl_FragColor=vec4(haze(lit,ray),1.);
+  vSlope=1.-normal.y;
+  #ifdef ECONOMY
+  vec3 air=mix(vec3(.356,.494,.576),vec3(.52,.484,.532),uGold);
+  #else
+  vec3 air=haze(vec3(0.),ray);
+  #endif
+  float low=exp(-max(0.,cameraPosition.y+ray.y*.58)/7100.);
+  float a=exp(-d*.000102*low*(1.+.7*pow(spot(ray/max(1.,d)),5.)));
+  a*=1.-smoothstep(uFar*.62,uFar,d);
+  #ifdef ECONOMY
+    air=mix(air,mix(vec3(.798,.85,.861),vec3(.793,.71,.653),uGold),smoothstep(.2,.95,1.-a))*(1.-a);
+  #endif
+  vFog=vec4(air,a);
+  gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
 }
 `
-const SEA=`
-uniform sampler2D uDepth;
+const LAND = `
+uniform sampler2D uRelief,uGrounds;
+varying vec3 vPos;
+varying vec4 vFog;
+varying float vSlope;
+void main(){
+  vec2 p=vPos.xz;
+  vec2 uv=p/32768.+.500244140625;
+  vec3 base=texture2D(uRelief,uv).rgb;
+  vec4 grain=texture2D(uNoise,(p+vec2(.7,.84)*vPos.y)/138.);
+  float grass=grain.a-.49;
+  float h=vPos.y+2.1*grass;
+  vec3 shore=mix(vec3(.66,.594,.486),vec3(.845,.756,.632),grain.b);
+  shore*=mix(vec3(1.),vec3(.92,.75,.60),uGold);
+  shore*=.78+.24*smoothstep(.5,3.2,h);
+  float bed=smoothstep(1.3,5.3+grain.g*1.6,h)+smoothstep(.021,.105,vSlope);
+  base=mix(shore,base,sat(bed));
+  float weight=(.93+grain.r*.087+grass*.31+grain.g*.064);
+  #ifndef ECONOMY
+    float dist=length(cameraPosition-vPos);
+    vec4 coarse=texture2D(uNoise,(p+vPos.yy*vec2(.11,.52))/730.);
+    vec4 detail=texture2D(uNoise,(p+vPos.yy*vec2(.06,1.2))/24.);
+    vec4 rock=texture2D(uNoise,vec2(p.x+p.y*.73,vPos.y*3.61+p.x*.61-p.y*.36)/338.);
+    float stone=smoothstep(.069,.23,vSlope+.09*grass);
+    vec4 cliff=texture2D(uNoise,vec2(p.x-p.y*.617,vPos.y*2.4+p.x*.195+p.y*.146)/119.);
+    float ridges=abs(cliff.g*2.-1.)-.265;
+    weight+=stone*(.342*ridges+.34*(grain.r-.5)+.319*(rock.b-.5));
+    weight*=1.+.32*(coarse.g-.5)+.22*(coarse.a-.5)+.19*(detail.a-.5)+.117*(detail.r-.5);
+    weight+=stone*((rock.g-.5)*.56+(rock.a-.5)*.23);
+    // Field boundaries follow the airfield valleys on the lowland terraces.
+    float meadow=smoothstep(8.,32.,h)*(1.-smoothstep(69.,137.,h))*(1.-smoothstep(.005,.024,vSlope));
+    if(meadow>.01){
+      vec2 q=mat2(.92388,.38268,-.38268,.92388)*p/vec2(119.,178.);
+      q+=.13*(coarse.ba-.5);
+      vec2 plot=floor(q);
+      float patchID=texture2D(uNoise,(plot+.5)/256.).r;
+      float till=.036*sin(q.x*64.+.74*sin(q.y*15.))*(1.-smoothstep(580.,1800.,dist));
+      float row=1.-.18*smoothstep(.467,.505,max(abs(fract(q.x)-.5),abs(fract(q.y)-.5)));
+      float blend=meadow*smoothstep(.12,.77,coarse.b);
+      base*=mix(vec3(1.),mix(vec3(.652,.76,.72),vec3(1.4,1.146,1.),patchID)*(row+till),.81*blend);
+    }
+    weight*=shade(p);
+  #endif
+  vec2 lots=texture2D(uGrounds,p/8192.+.5).rg;
+  base=mix(base,mix(vec3(.407,.391,.343),vec3(.376,.312,.256),uGold),lots.g);
+  weight*=1.-.82*lots.r;
+  gl_FragColor=vec4(base*weight*vFog.a+vFog.rgb,1.);
+}
+`
+const SEA = `
+uniform sampler2D uDepth,uPeaks;
 varying vec3 vPos;
 void main(){
   vec3 ray=vPos-cameraPosition;
   vec3 dir=normalize(ray);
   float d=length(ray);
   vec2 p=vPos.xz;
-  vec4 b=texture2D(uNoise,p/2950.);
-  vec4 a=texture2D(uNoise,p/725.);
-  float depth=texture2D(uDepth,p/32768.+.50048828125).r*220.-46.;
-  float variation=(a.a-.49)*.85+(b.b-.42)*.83+(b.g-.48)*.21;
-  float wash=depth*(1.+variation*.82);
-  vec3 deep=mix(vec3(.029,.266,.47),vec3(.028,.445,.608),b.g*.46+b.b*.54);
-  vec3 reef=mix(vec3(.019,.537,.655),vec3(.03,.777,.779),smoothstep(.26,.69,a.b*.41+b.g*.59));
-  vec3 blue=mix(vec3(.532,.903,.786),reef,smoothstep(-1.,12.,wash));
-  blue=mix(blue,deep,smoothstep(9.,95.,wash));
+  float depth=texture2D(uDepth,p/32768.+.500244140625).r*220.-46.;
+  vec4 b=texture2D(uNoise,p/2150.);
+  vec4 a=texture2D(uNoise,p/646.);
+  float bottom=depth*(.28+b.g*1.29)+a.g*4.-1.8;
+  vec3 deep=mix(vec3(.032,.126,.173),vec3(.054,.232,.285),b.a);
+  vec3 reef=mix(vec3(.066,.29,.296),vec3(.133,.526,.489),smoothstep(.26,.69,a.b*.41+b.g*.59));
+  vec3 blue=mix(vec3(.601,.756,.662),reef,smoothstep(-.2,15.,bottom));
+  blue=mix(blue,deep,smoothstep(7.,68.,bottom));
   float t=uTime;
-  vec2 uv=mat2(.93,.38,-.38,.93)*p;
+  vec2 uv=mat2(.88,.475,-.475,.88)*p;
   vec4 wave=texture2D(uNoise,uv*vec2(.0028,.0091)+vec2(.007,-.019)*t);
   vec4 wave2=texture2D(uNoise,uv*vec2(.009,.029)+vec2(-.009,.025)*t);
-  vec2 surface=vec2(wave.g+wave2.b-1.,wave.a+wave2.g-1.);
-  float pattern=wave.g*.53+wave2.a*.47;
-  float reflection=pow(1.-abs(dir.y),4.);
-  float spark=smoothstep(.63,.78,pattern);
-  float swell=smoothstep(.59,.86,wave.b*.53+wave2.g*.47);
-  blue*=shade(p)*(.965+.07*a.g);
-  blue+=.105*swell+.122*spark+.052*(wave.a-.5);
-  blue*=mix(vec3(1.),vec3(.82,.815,.89),uGold);
-  blue=mix(blue,horizon(dir),.37*reflection);
-  // White shallows and receding crest lines.
-  float band=sin(depth*2.05+wave.g*4.-t*2.1);
-  float froth=(1.-smoothstep(-.8,2.4,depth-1.2*wave.a))*.73;
-  froth+=smoothstep(.81,.997,band)*(1.-smoothstep(.85,7.,depth))*.46;
-  froth=clamp(froth,0.,.93)*(1.-smoothstep(3000.,7200.,d));
-  blue=mix(blue,vec3(.937,.997,.974),froth);
-  vec3 n=normalize(vec3(surface.x*.23,1.,surface.y*.28));
-  float sun=sat(dot(reflect(dir,n),uSun));
-  float glare=pow(sat(dot(reflect(dir,vec3(0.,1.,0.)),uSun)),28.);
-  vec3 shine=mix(vec3(1.,.968,.76),vec3(1.,.59,.232),uGold);
-  blue+=shine*(glare*(.183+.8*spark)+1.65*pow(sun,880.)+.11*pow(sun,55.));
+  vec4 fine=texture2D(uNoise,p*vec2(.025,.089)+vec2(.011,.071)*t);
+  vec2 surface=vec2(wave.g+wave2.b-1.,wave.a+wave2.g-1.)+.72*(fine.ag-.5);
+  float pattern=wave.g*.46+wave2.a*.26+fine.g*.28;
+  vec3 n=normalize(vec3(surface.x*.192,1.,surface.y*.227));
+  float reflection=.095+.68*pow(1.-sat(dot(-dir,n)),4.);
+  blue*=shade(p)*(.94+.11*a.g);
+  blue+=.043*(wave.a-.5)+.055*(fine.g-.5)+.058*smoothstep(.65,.85,pattern);
+  blue*=mix(vec3(1.),vec3(.86,.76,.72),uGold);
+  vec3 R=reflect(dir,n);
+  vec3 reflected=mix(horizon(R),mix(vec3(.27,.492,.665),vec3(.563,.493,.562),uGold),smoothstep(0.,.62,R.y));
+  // Estimate the reflected coastline from the coarse relief field. The
+  // glossy lobe is deliberately broad and breaks up with the wave normals.
+  float shoreHorizon=0.;
+  if(R.y<.72){
+    vec2 coastDir=normalize(R.xz);
+    float dist=275.;
+    for(int i=0;i<7;i++){
+      vec2 at=(p+dist*coastDir)/32768.+.5;
+      float h=texture2D(uPeaks,at).r*2540.;
+      shoreHorizon=max(shoreHorizon,h/dist);
+      dist*=1.758;
+    }
+    float skyline=smoothstep(-.079,.094,shoreHorizon-R.y);
+    reflected=mix(reflected,mix(vec3(.18,.249,.235),vec3(.315,.246,.206),uGold),skyline*.73);
+  }
+  blue=mix(blue,reflected,reflection);
+  float band=sin(depth*3.4+wave.g*5.-t*2.1);
+  float foam=(1.-smoothstep(-1.,1.9,depth-1.27*wave.a))*.68;
+  foam+=smoothstep(.78,.997,band)*(1.-smoothstep(.7,4.,depth))*.44;
+  foam=clamp(foam,0.,.78)*(1.-smoothstep(2200.,5000.,d));
+  blue=mix(blue,mix(vec3(.894,.944,.936),vec3(1.,.843,.717),uGold),foam);
+  float sun=sat(dot(R,uSun));
+  float glare=pow(sat(dot(reflect(dir,vec3(0.,1.,0.)),uSun)),26.);
+  vec3 shine=mix(vec3(1.,.938,.782),vec3(1.,.655,.352),uGold);
+  blue+=shine*(glare*(.148+.25*smoothstep(.55,.76,pattern))+1.85*pow(sun,1210.)+.148*pow(sun,75.));
   gl_FragColor=vec4(haze(blue,ray),1.);
 }
 `
-
-// Economy moves landscape colour, lighting and atmospheric scattering to
-// vertices. Only the coast boundary and fine surface variation need pixels.
-const LOW_LAND_VERT=AIR+`
-varying vec3 vPos, vLit, vSand;
-void main(){
-  vPos=(modelMatrix*vec4(position,1.)).xyz;
-  vec3 n=normal;
-  float h=vPos.y;
-  float slope=1.-sat(n.y);
-  vec4 a=texture2D(uNoise,vPos.xz/4096.);
-  float blendValue=a.b*.63+a.a*.37;
-  vec3 meadow=mix(vec3(.289,.521,.272),vec3(.785,.819,.338),smoothstep(.19,.80,blendValue));
-  vec3 trees=mix(vec3(.049,.247,.219),vec3(.202,.449,.269),a.g);
-  float woodland=smoothstep(.24,.73,a.g*.69+a.a*.31+.18*smoothstep(45.,270.,h));
-  woodland*=smoothstep(8.,38.,h)*(1.-smoothstep(730.,1100.,h+blendValue*152.));
-  vec3 land=mix(meadow,trees,woodland);
-  float rock=max(smoothstep(.062,.31,slope+(a.b-.5)*.19),smoothstep(630.,1220.,h+a.b*192.));
-  vec3 stone=mix(vec3(.29,.315,.35),vec3(.645,.634,.603),a.a);
-  land=mix(land,stone,rock);
-  land=mix(land,vec3(.95,.976,1.),smoothstep(1120.,1300.,h-slope*640.+(a.g-.46)*460.));
-  vec3 sand=mix(vec3(.922,.866,.688),stone*1.1,smoothstep(.021,.135,slope));
-  vec3 cool=mix(vec3(.56,.685,.851),vec3(.44,.405,.65),uGold);
-  vec3 warm=mix(vec3(.548,.43,.267),vec3(1.05,.654,.261),uGold);
-  vec3 light=(cool*(.75+.25*n.y)+warm*sat(dot(n,uSun)))*shade(vPos.xz);
-  vec3 ray=vPos-cameraPosition;
-  vLit=haze(land*light,ray);
-  vSand=haze(sand*light,ray);
-  gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
-}
-`
-const LOW_LAND=`
-uniform sampler2D uNoise;
-varying vec3 vPos,vLit,vSand;
-void main(){
-  vec4 a=texture2D(uNoise,(vPos.xz+vPos.yy*vec2(.18,.65))/512.);
-  vec4 b=texture2D(uNoise,(vPos.xz+vPos.yy*vec2(.62,.917))/90.);
-  vec3 c=mix(vSand,vLit,smoothstep(1.5,8.5,vPos.y+8.*(a.b-.5)));
-  gl_FragColor=vec4(c*(.868+.20*a.g+.064*b.a)+.057*(a.a-.5)+.036*(b.r-.5),1.);
-}
-`
-const LOW_SEA=`
+const LOW_SEA = `
 uniform sampler2D uDepth,uNoise;
 uniform float uTime,uGold,uFar;
 uniform vec3 uSun;
@@ -155,14 +150,14 @@ void main(){
   float dist=length(ray);
   vec3 dir=ray/max(dist,1.);
   vec2 uv=vPos.xz;
-  float depth=texture2D(uDepth,uv/32768.+.50048828125).r*220.-46.;
+  float depth=texture2D(uDepth,uv/32768.+.500244140625).r*220.-46.;
   vec4 a=texture2D(uNoise,uv/1694.);
   vec4 wave=texture2D(uNoise,uv*vec2(.004,.014)+vec2(.007,-.019)*uTime);
   float wash=depth*(.48+a.a);
-  vec3 deep=mix(vec3(.029,.266,.47),vec3(.028,.445,.608),a.g);
-  vec3 reef=mix(vec3(.019,.537,.655),vec3(.03,.777,.779),smoothstep(.26,.69,a.b));
-  vec3 blue=mix(vec3(.532,.903,.786),reef,smoothstep(-1.,12.,wash));
-  blue=mix(blue,deep,smoothstep(9.,95.,wash));
+  vec3 deep=mix(vec3(.037,.155,.235),vec3(.081,.278,.358),a.g);
+  vec3 reef=mix(vec3(.069,.301,.322),vec3(.188,.561,.542),smoothstep(.26,.69,a.b));
+  vec3 blue=mix(vec3(.572,.776,.695),reef,smoothstep(-1.,12.,wash));
+  blue=mix(blue,deep,smoothstep(8.,68.,wash));
   float crest=smoothstep(.67,.90,wave.g);
   blue*=.93+.106*a.b+wave.a*.061;
   blue+=.098*crest+.06*(wave.b-.5);
@@ -172,97 +167,213 @@ void main(){
   blue*=mix(vec3(1.),vec3(.82,.815,.89),uGold);
   blue+=shine*smoothstep(.9,1.,sun)*(.11+1.2*crest);
   float haze=max(.43*smoothstep(0.,7800.,dist),smoothstep(.53*uFar,uFar,dist));
-  vec3 sky=mix(vec3(.725,.86,.936),vec3(.80,.692,.728),uGold);
+  vec3 sky=mix(vec3(.798,.85,.861),vec3(.816,.712,.65),uGold);
   gl_FragColor=vec4(mix(blue,sky,haze),1.);
 }
 `
 
-const TILE=64, SIZE=CELL*TILE
-type Tile={cx:number;cz:number;mesh:T.Mesh;levels:T.BufferGeometry[]}
-export class Terrain{
-  tiles:Tile[]=[]
-  surface:T.Mesh
-  material:T.ShaderMaterial
-  low:T.ShaderMaterial
-  water:T.ShaderMaterial
-  lowWater:T.ShaderMaterial
-  depth:T.DataTexture
-  drawRadius=14600
-  constructor(public world:World,scene:T.Scene,sky:Sky){
-    const data=new Uint8Array(N*N)
-    for(let i=0;i<N*N;i++)data[i]=Math.round(255*clamp((46-world.heights[i])/220))
-    this.depth=new T.DataTexture(data,N,N,T.RedFormat)
-    this.depth.wrapS=this.depth.wrapT=T.RepeatWrapping;this.depth.magFilter=T.LinearFilter
-    this.depth.minFilter=T.LinearFilter;this.depth.needsUpdate=true
-    const vert=`varying vec3 vPos,vNorm;
+const TILE = 128,
+  SIZE = CELL * TILE
+type Tile = {
+  cx: number
+  cz: number
+  i: number
+  j: number
+  mesh: T.Mesh
+  levels: T.BufferGeometry[]
+  fine?: T.BufferGeometry
+}
+export class Terrain {
+  tiles: Tile[] = []
+  surface: T.Mesh
+  material: T.ShaderMaterial
+  low: T.ShaderMaterial
+  water: T.ShaderMaterial
+  lowWater: T.ShaderMaterial
+  depth: T.DataTexture
+  drawRadius = 14600
+  private cache = new Set<Tile>()
+  static async load() {
+    const loader = new T.TextureLoader()
+    const images = await Promise.all([loader.loadAsync(dayURL), loader.loadAsync(duskURL)])
+    for (const map of images) {
+      map.flipY = false
+      map.wrapS = map.wrapT = T.RepeatWrapping
+      map.anisotropy = 1
+    }
+    return images
+  }
+  constructor(
+    public world: World,
+    scene: T.Scene,
+    readonly sky: Sky,
+    readonly maps: T.Texture[],
+    grounds: T.Texture,
+  ) {
+    const data = new Uint8Array(N * N)
+    for (let i = 0; i < N * N; i++) data[i] = Math.round(255 * clamp((46 - world.heights[i]) / 220))
+    this.depth = new T.DataTexture(data, N, N, T.RedFormat)
+    this.depth.wrapS = this.depth.wrapT = T.RepeatWrapping
+    this.depth.magFilter = T.LinearFilter
+    this.depth.minFilter = T.LinearFilter
+    this.depth.needsUpdate = true
+    const vert = `varying vec3 vPos,vNorm;
       void main(){
         vPos=(modelMatrix*vec4(position,1.)).xyz;
         vNorm=normal;
         gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
       }`
-    this.material=new T.ShaderMaterial({uniforms:sky.uniforms,vertexShader:vert,fragmentShader:AIR+LAND})
-    this.low=new T.ShaderMaterial({uniforms:sky.uniforms,vertexShader:LOW_LAND_VERT,fragmentShader:LOW_LAND})
-    this.water=new T.ShaderMaterial({uniforms:{...sky.uniforms,uDepth:{value:this.depth}},vertexShader:vert,fragmentShader:AIR+SEA})
-    this.lowWater=new T.ShaderMaterial({uniforms:this.water.uniforms,vertexShader:vert,fragmentShader:LOW_SEA})
-    this.surface=new T.Mesh(new T.PlaneGeometry(48000,48000,4,4).rotateX(-Math.PI/2),this.water)
-    this.surface.renderOrder=5;scene.add(this.surface)
-    for(let j=0;j<N;j+=TILE)for(let i=0;i<N;i+=TILE){
-      const levels=[this.tile(i,j,1)]
-      if(!levels[0].getIndex()!.count){levels[0].dispose();continue}
-      levels.push(this.tile(i,j,2),this.tile(i,j,4),this.tile(i,j,8))
-      const mesh=new T.Mesh(levels[2],this.material)
-      mesh.renderOrder=4
-      this.tiles.push({cx:worldX(i)+SIZE/2,cz:worldX(j)+SIZE/2,mesh,levels})
-      scene.add(mesh)
-    }
-  }
-  private tile(i0:number,j0:number,step:number){
-    const h=this.world.heights
-    const geo=new T.BufferGeometry(),indices:number[]=[], xyz:number[]=[],nrm:number[]=[]
-    const s=TILE/step+1
-    for(let j=0;j<=TILE;j+=step)for(let i=0;i<=TILE;i+=step){
-      const x=i+i0,z=j+j0,y=h[gridIndex(x,z)]
-      xyz.push((i-TILE/2)*CELL,y,(j-TILE/2)*CELL)
-      const nx=(h[gridIndex(x-1,z)]-h[gridIndex(x+1,z)])/(CELL*2)
-      const nz=(h[gridIndex(x,z-1)]-h[gridIndex(x,z+1)])/(CELL*2)
-      const inv=1/Math.sqrt(1+nx*nx+nz*nz)
-      nrm.push(nx*inv,inv,nz*inv)
-    }
-    for(let j=0;j<s-1;j++)for(let i=0;i<s-1;i++){
-      const k=j*s+i
-      if(Math.max(xyz[3*k+1],xyz[3*(k+1)+1],xyz[3*(k+s)+1],xyz[3*(k+s+1)+1])<-.1)continue
-      indices.push(k,k+s,k+1,k+s,k+s+1,k+1)
-    }
-    // Vertical edge skirts hide the transitions to coarser meshes.
-    if(indices.length)for(let i=0;i<s-1;i++){
-      for(const [a,b] of [[i+1,i],[s*i,s*(i+1)],[s*(s-1)+i,s*(s-1)+i+1],[(i+2)*s-1,(i+1)*s-1]]){
-        if(Math.max(xyz[3*a+1],xyz[3*b+1])<-.1)continue
-        const p=xyz.length/3
-        for(const n of [a,b]){
-          xyz.push(xyz[3*n],xyz[3*n+1]-200,xyz[3*n+2])
-          nrm.push(nrm[3*n],nrm[3*n+1],nrm[3*n+2])
-        }
-        indices.push(a,b,p,b,p+1,p,b,a,p,p+1,b,p)
+    const uniforms = { ...sky.uniforms, uRelief: { value: maps[0] }, uGrounds: { value: grounds } }
+    this.material = new T.ShaderMaterial({
+      uniforms,
+      vertexShader: GROUND_VERTEX,
+      fragmentShader: AIR + LAND,
+    })
+    this.low = new T.ShaderMaterial({
+      uniforms,
+      defines: { ECONOMY: 1 },
+      vertexShader: GROUND_VERTEX,
+      fragmentShader: AIR + LAND,
+    })
+    const peaks = new Uint8Array(256 * 256)
+    for (let j = 0; j < 256; j++)
+      for (let i = 0; i < 256; i++) {
+        let summit = 0
+        for (let u = 1; u < 8; u += 3)
+          for (let v = 1; v < 8; v += 3)
+            summit = Math.max(summit, world.heights[gridIndex(i * 8 + u, j * 8 + v)])
+        peaks[i + j * 256] = Math.round(255 * clamp(summit / 2540))
       }
-    }
-    geo.setAttribute('position',new T.Float32BufferAttribute(xyz,3))
-    geo.setAttribute('normal',new T.Float32BufferAttribute(nrm,3))
-    geo.setIndex(indices);geo.computeBoundingSphere()
+    const skyline = new T.DataTexture(peaks, 256, 256, T.RedFormat)
+    skyline.wrapS = skyline.wrapT = T.RepeatWrapping
+    skyline.minFilter = skyline.magFilter = T.LinearFilter
+    skyline.needsUpdate = true
+    this.water = new T.ShaderMaterial({
+      uniforms: { ...sky.uniforms, uDepth: { value: this.depth }, uPeaks: { value: skyline } },
+      vertexShader: vert,
+      fragmentShader: AIR + SEA,
+    })
+    this.lowWater = new T.ShaderMaterial({
+      uniforms: this.water.uniforms,
+      vertexShader: vert,
+      fragmentShader: LOW_SEA,
+    })
+    this.surface = new T.Mesh(new T.PlaneGeometry(48000, 48000, 4, 4).rotateX(-Math.PI / 2), this.water)
+    this.surface.renderOrder = 5
+    scene.add(this.surface)
+    for (let j = 0; j < N; j += TILE)
+      for (let i = 0; i < N; i += TILE) {
+        const levels = [this.tile(i, j, 2)]
+        if (!levels[0].getIndex()!.count) {
+          levels[0].dispose()
+          continue
+        }
+        levels.push(this.tile(i, j, 4), this.tile(i, j, 8), this.tile(i, j, 16))
+        const mesh = new T.Mesh(levels[2], this.material)
+        mesh.renderOrder = 4
+        this.tiles.push({ i, j, cx: worldX(i) + SIZE / 2, cz: worldX(j) + SIZE / 2, mesh, levels })
+        scene.add(mesh)
+      }
+  }
+  private tile(i0: number, j0: number, step: number) {
+    const h = this.world.heights
+    const geo = new T.BufferGeometry(),
+      indices: number[] = [],
+      xyz: number[] = [],
+      nrm: number[] = []
+    const s = TILE / step + 1
+    for (let j = 0; j <= TILE; j += step)
+      for (let i = 0; i <= TILE; i += step) {
+        const x = i + i0,
+          z = j + j0,
+          y = h[gridIndex(x, z)]
+        xyz.push((i - TILE / 2) * CELL, y, (j - TILE / 2) * CELL)
+        const nx = (h[gridIndex(x - 1, z)] - h[gridIndex(x + 1, z)]) / (CELL * 2)
+        const nz = (h[gridIndex(x, z - 1)] - h[gridIndex(x, z + 1)]) / (CELL * 2)
+        const inv = 1 / Math.sqrt(1 + nx * nx + nz * nz)
+        nrm.push(nx * inv, inv, nz * inv)
+      }
+    for (let j = 0; j < s - 1; j++)
+      for (let i = 0; i < s - 1; i++) {
+        const k = j * s + i
+        if (
+          Math.max(xyz[3 * k + 1], xyz[3 * (k + 1) + 1], xyz[3 * (k + s) + 1], xyz[3 * (k + s + 1) + 1]) <
+          -0.1
+        )
+          continue
+        indices.push(k, k + s, k + 1, k + s, k + s + 1, k + 1)
+      }
+    // Vertical edge skirts hide the transitions to coarser meshes.
+    if (indices.length)
+      for (let i = 0; i < s - 1; i++) {
+        for (const [a, b] of [
+          [i + 1, i],
+          [s * i, s * (i + 1)],
+          [s * (s - 1) + i, s * (s - 1) + i + 1],
+          [(i + 2) * s - 1, (i + 1) * s - 1],
+        ]) {
+          if (Math.max(xyz[3 * a + 1], xyz[3 * b + 1]) < -0.1) continue
+          const p = xyz.length / 3
+          for (const n of [a, b]) {
+            xyz.push(xyz[3 * n], xyz[3 * n + 1] - 200, xyz[3 * n + 2])
+            nrm.push(nrm[3 * n], nrm[3 * n + 1], nrm[3 * n + 2])
+          }
+          indices.push(a, b, p, b, p + 1, p, b, a, p, p + 1, b, p)
+        }
+      }
+    geo.setAttribute('position', new T.Float32BufferAttribute(xyz, 3))
+    geo.setAttribute('normal', new T.Float32BufferAttribute(nrm, 3))
+    geo.setIndex(indices)
+    geo.computeBoundingSphere()
     return geo
   }
-  update(camera:T.Camera,detail:number){
-    const {x,z}=camera.position
-    this.surface.position.set(x,0,z)
-    this.surface.material=detail===0?this.lowWater:this.water
-    this.drawRadius=detail===0?9700:detail===1?13500:16500
-    for(const t of this.tiles){
-      const dx=wrap(t.cx-x),dz=wrap(t.cz-z),r=Math.hypot(dx,dz)
-      t.mesh.visible=r<this.drawRadius+1460
-      if(!t.mesh.visible)continue
-      t.mesh.position.set(dx+x,0,dz+z)
-      t.mesh.material=detail===0?this.low:this.material
-      const lod=detail?(r<3500?0:r<6350?1:r<11900?2:3):(r<1690?0:r<3560?1:r<7350?2:3)
-      t.mesh.geometry=t.levels[lod]
+  update(camera: T.Camera, detail: number) {
+    const { x, y, z } = camera.position
+    const close = y - Math.max(0, this.world.height(x, z)) < 143
+    this.surface.position.set(x, 0, z)
+    this.material.uniforms.uRelief.value = this.maps[this.sky.uniforms.uGold.value]
+    this.surface.material = detail === 0 ? this.lowWater : this.water
+    this.drawRadius = detail === 0 ? 9700 : detail === 1 ? 13500 : 16500
+    for (const t of this.tiles) {
+      const dx = wrap(t.cx - x),
+        dz = wrap(t.cz - z),
+        r = Math.hypot(dx, dz)
+      t.mesh.visible = r < this.drawRadius + 1460
+      if (!t.mesh.visible) continue
+      t.mesh.position.set(dx + x, 0, dz + z)
+      t.mesh.material = detail === 0 ? this.low : this.material
+      if (r < (detail === 2 ? 1890 : close ? 1540 : detail === 1 ? 1050 : 0)) {
+        if (!t.fine) {
+          t.fine = this.tile(t.i, t.j, 1)
+          this.cache.add(t)
+        }
+        t.mesh.geometry = t.fine
+      } else {
+        const lod = detail
+          ? r < 3970
+            ? 0
+            : r < 7710
+              ? 1
+              : r < 13400
+                ? 2
+                : 3
+          : r < (close ? 1910 : 1030)
+            ? 0
+            : r < 2820
+              ? 1
+              : r < 5720
+                ? 2
+                : 3
+        t.mesh.geometry = t.levels[lod]
+      }
     }
+    if (this.cache.size > 8)
+      for (const t of this.cache) {
+        if (Math.hypot(wrap(t.cx - x), wrap(t.cz - z)) > 2870) {
+          t.fine?.dispose()
+          t.fine = undefined
+          this.cache.delete(t)
+        }
+      }
   }
 }

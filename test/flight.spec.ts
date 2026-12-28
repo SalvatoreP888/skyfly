@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import {
+  Flight,
+  FixedClock,
+  FLEET,
+  DT,
+  neutral,
+  coefficients,
+  rhoAt,
+  stallSpeed,
+  type Command,
+} from '../src/simulation/flight'
+import { GATES, stamp, Course } from '../src/simulation/course'
+import { strips, toStrip, bridge, HALF, PERIOD, wrap } from '../src/simulation/world'
+import { DEG, rng } from '../src/simulation/math'
+import { loadWorld } from './world'
+
+const world = loadWorld()
+const f = new Flight(world)
+const report: Record<string, unknown> = {}
+const near = (actual: number, expected: number, tolerance = 1e-7) =>
+  assert.ok(Math.abs(actual - expected) <= tolerance, `Expected ${expected} ± ${tolerance}, got ${actual}`)
+const num = (v: number) => Number(v.toFixed(4))
+let steps = 0,
+  error = 0
+function integrate(cmd: Command) {
+  f.step(cmd)
+  steps++
+  error = Math.max(error, Math.abs(f.orientation.length() - 1))
+  assert.ok(Number.isFinite(f.pos.y + f.speed + f.load + f.bank + f.heading + f.orientation.w))
+  assert.ok(f.speed >= 0 && f.throttle >= 0 && f.throttle <= 1)
+}
+function run(seconds: number, part: Partial<Command> = {}) {
+  const cmd = { ...neutral(), ...part }
+  for (let i = 0; i < Math.round(seconds / DT) && !f.crash; i++) integrate(cmd)
+}
+function clear() {
+  assert.equal(
+    f.crash,
+    '',
+    `${f.plane.name} ${f.mode} ${strips[f.field].name} ${f.crash} at t=${num(f.time)}`,
+  )
+}
+near(DT, 1 / 120)
+near(rhoAt(0), 1.225)
+assert.ok(rhoAt(4500) < rhoAt(0) * 0.66)
+near(wrap(HALF + 1), 1 - HALF)
+near(world.height(419, 13), world.height(419 + PERIOD, 13 - PERIOD))
+assert.equal(world.hit(bridge.x, bridge.h, bridge.z, 1), 'Bridge deck')
+assert.equal(world.hit(bridge.x, bridge.h + 50, bridge.z, 1), '')
+assert.equal(world.hit(bridge.x, bridge.h - 28, bridge.z, 1), '')
+for (const s of strips) near(world.height(s.x, s.z), s.alt)
+assert.equal(stamp(59.999), '1:00.00')
+const free = []
+const fields = []
+for (const [craft, p] of FLEET.entries()) {
+  const zero = coefficients(p, 0),
+    normal = coefficients(p, 0.146),
+    peak = coefficients(p, p.stall),
+    stalled = coefficients(p, p.stall + 0.163)
+  assert.ok(normal.cl > zero.cl && normal.cd > zero.cd && normal.cl < peak.cl && peak.cl > stalled.cl * 2)
+  assert.ok(stalled.cd > peak.cd && coefficients(p, 0.146, 1).cd > normal.cd)
+  assert.ok(stallSpeed(p, rhoAt(4000)) > stallSpeed(p) * 1.24)
+  f.reset('free', craft)
+  const initialHeight = f.pos.y
+  run(60)
+  clear()
+  near(f.pos.y, initialHeight, 0.5)
+  near(f.speed, p.cruise, 0.9)
+  const cruise = num(f.speed)
+  const turns = []
+  for (const side of [-1, 1]) {
+    f.reset('free', craft)
+    run(2, { roll: side })
+    clear()
+    assert.ok(side * f.course > 0.3 && side * f.bank > p.bank * 0.95 && f.load > 1.68)
+    turns.push({ bank: num(f.bank / DEG), course: num(f.course / DEG), load: num(f.load) })
+    run(2)
+    clear()
+    near(f.bank, 0, 0.002)
+  }
+  near(turns[0].course, -turns[1].course, 0.005)
+  f.reset('free', craft)
+  run(9, { throttle: 0 })
+  clear()
+  assert.ok(f.speed < p.cruise && f.vel.y < 0)
+  f.reset('free', craft)
+  run(10, { throttle: 1 })
+  clear()
+  assert.ok(f.vel.y > 2)
+  f.reset('free', craft)
+  const pull = { ...neutral(), pitch: 1, throttle: 0 }
+  while (f.time < 20 && !f.stall && !f.crash) integrate(pull)
+  clear()
+  assert.ok(f.stall && f.stallCount === 1)
+  const stall = { time: num(f.time), v: num(f.speed), alt: num(f.pos.y) }
+  let loss = 0
+  const recover = { ...neutral(), throttle: 1 }
+  while (f.time < stall.time + 8) {
+    integrate(recover)
+    clear()
+    loss = Math.max(loss, stall.alt - f.pos.y)
+  }
+  assert.ok(!f.stall && f.stallCount === 1 && f.speed > f.stallLimit * 1.32 && f.vel.y > 0)
+  free.push({
+    plane: p.name,
+    cruise,
+    turns,
+    stall,
+    altitudeLost: num(loss),
+    recoverySpeed: num(f.speed),
+    recoveryVy: num(f.vel.y),
+  })
+  f.reset('free', craft)
+  run(15, { pitch: -1 })
+  assert.equal(f.crash, 'Water contact')
+  f.reset('free', craft)
+  clear()
+  // The angle of the descent and bank at contact matter independently.
+  f.reset('approach', craft)
+  f.pos.set(0, strips[0].alt + p.gear + 0.012, 488)
+  f.vel.y = -8
+  run(DT)
+  assert.equal(f.crash, 'Hard landing')
+  f.reset('approach', craft)
+  f.pos.set(0, strips[0].alt + p.gear + 0.006, 483)
+  f.bank = 0.316
+  f.vel.y = -2
+  run(DT)
+  assert.ok(['Unstable approach', 'Wing strike'].includes(f.crash))
+  f.reset('takeoff', craft)
+  run(3.2, { throttle: 0.62 })
+  run(0.72, { yaw: 0.7 })
+  clear()
+  assert.ok(f.ground && f.course > 0.1)
+  for (const [field, s] of strips.entries()) {
+    f.reset('takeoff', craft, field)
+    const input = { ...neutral(), throttle: 1 }
+    const start = toStrip(s, f.pos.x, f.pos.z).v
+    while (f.time < 20 && f.ground && !f.crash) integrate(input)
+    clear()
+    assert.ok(!f.ground)
+    const distance = start - toStrip(s, f.pos.x, f.pos.z).v
+    const takeoff = { s: num(f.time), m: num(distance), v: num(f.speed) }
+    assert.ok(distance > 30 && distance < s.length - 200)
+    run(45, { throttle: 1 })
+    clear()
+    assert.ok(!f.ground && f.agl > 25 && Number(f.stallCount) === 0)
+    f.reset('approach', craft, field)
+    const neutralStick = neutral()
+    while (f.time < 76 && !f.ground && !f.crash) integrate(neutralStick)
+    clear()
+    assert.ok(f.landed && f.ground && f.landingRate > 0 && f.landingRate < 3.1)
+    const touchdown = {
+      s: num(f.time),
+      v: num(f.speed),
+      sinkMps: num(f.landingRate),
+      offset: num(f.landingOffset),
+    }
+    const landing = toStrip(s, f.pos.x, f.pos.z).v
+    run(10, { brake: true })
+    clear()
+    near(f.speed, 0, 0.04)
+    const stop = toStrip(s, f.pos.x, f.pos.z).v
+    assert.ok(stop > -s.length / 2 && stop < landing && f.landed)
+    fields.push({ plane: p.name, airstrip: s.name, takeoff, touchdown, rolloutM: num(landing - stop) })
+  }
+}
+report.freeFlight = free
+report.runways = fields
+// Schedule the same input changes at specific simulation ticks. Rendering
+// can call step with no tick, one tick or multiple ticks per callback.
+const atRate = (hz: number) => {
+  const clock = new FixedClock()
+  let ticks = 0
+  f.reset('free')
+  const c = neutral()
+  for (let frame = 0; frame < hz * 30; frame++) {
+    const alpha = clock.step(1 / hz, () => {
+      c.roll = ticks < 240 ? 0.62 : ticks < 600 ? -0.38 : 0
+      c.pitch = ticks < 360 ? 0.28 : ticks < 590 ? -0.18 : 0
+      c.power = ticks < 90 ? 0.21 : ticks < 180 ? -0.21 : 0
+      c.yaw = ticks >= 212 && ticks < 232 ? 0.36 : 0
+      integrate(c)
+      ticks++
+    })
+    assert.ok(alpha >= 0 && alpha <= 1)
+  }
+  clear()
+  return { ticks, pos: f.pos.toArray(), vel: f.vel.toArray(), orientation: f.orientation.toArray() }
+}
+const baseline = atRate(60),
+  rates = [12, 24, 30, 50, 60, 75, 90, 120, 144, 165, 240]
+for (const rate of rates) assert.deepEqual(atRate(rate), baseline)
+assert.equal(baseline.ticks, 3600)
+const clock = new FixedClock()
+let ticks = 0
+clock.step(5, () => ticks++)
+assert.equal(ticks, 12)
+clock.step(-1, () => ticks++)
+assert.equal(ticks, 12)
+report.timeStep = { identicalAtHz: rates, baseline, longPauseTicks: ticks }
+f.reset('free')
+f.pos.z = -HALF + 0.12
+f.sync()
+run(DT)
+clear()
+assert.ok(f.pos.z > HALF - 1 && f.pos.distanceTo(f.previous) < 0.9)
+// A gate crossing is tested on the swept segment between step endpoints.
+const course = new Course()
+f.reset('course')
+const c = neutral()
+while (!course.index && f.time < 14) {
+  integrate(c)
+  course.tick(f)
+}
+assert.equal(course.index, 1)
+const t = course.elapsed(f)
+course.retry(f)
+near(course.elapsed(f), t + 5)
+assert.equal(f.pos.distanceTo(GATES[0].pos), 0)
+report.gateCenterClearances = GATES.map((g) => {
+  const p = g.pos,
+    clearance = p.y - Math.max(world.height(p.x, p.z), 0)
+  assert.ok(clearance > 0)
+  return num(clearance)
+})
+const random = rng(27154)
+for (let i = 0; i < 28; i++) {
+  f.reset('free', i % 2)
+  for (let k = 0; k < 53 && !f.crash; k++) {
+    run(0.85, {
+      roll: random() * 2 - 1,
+      pitch: random() * 1.8 - 0.81,
+      yaw: random() * 0.4 - 0.2,
+      throttle: random(),
+    })
+  }
+}
+assert.ok(error < 1e-12)
+report.ticksChecked = steps
+report.maxQuaternionNormError = error
+mkdirSync('verification', { recursive: true })
+writeFileSync('verification/physics.json', JSON.stringify(report, null, 2) + '\n')
+console.log(
+  `PASS ${steps} ticks · ${rates.length} equivalent frame rates · ${fields.length} takeoffs and landings`,
+)
+console.log({ maxQuaternionNormError: error, free, fields })

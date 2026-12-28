@@ -9,12 +9,18 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build && node scripts/offline.mjs",
     "test": "node --import tsx test/flight.spec.ts",
-    "playtest": "node test/browser.mjs",
+    "check": "npm test && npm run build",
     "test:browser": "node test/browser.mjs",
+    "test:mouse": "node test/mouse.mjs",
     "test:touch": "node test/mobile.mjs",
-    "benchmark": "node test/performance.mjs",
+    "test:gamepad": "node test/gamepad.mjs",
+    "test:live": "node test/live.mjs",
+    "playtest": "npm run test:browser && npm run test:mouse && npm run test:gamepad && npm run test:touch && npm run test:live",
     "screenshots": "node test/ui.mjs",
-    "check": "npm run typecheck && npm test && npm run build"
+    "benchmark": "node test/performance.mjs",
+    "assets:land": "node scripts/generate-land.mjs",
+    "assets:clouds": "node scripts/generate-clouds.mjs",
+    "format": "prettier --write src scripts/*.mjs test vite.config.ts tsconfig.json package.json index.html"
   },
   "dependencies": {
     "@fontsource-variable/outfit": "^5.2.0",
@@ -30,5 +36,8 @@
     "tsx": "^4.20.5",
     "typescript": "5.9.3",
     "vite": "^7.2.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }
