@@ -1,0 +1,84 @@
+name: Pages (Rust rebuild)
+
+# Safe by design: pushes to rust-browser-rebuild only BUILD and upload a
+# Pages artifact for verification. They never deploy, so the live TypeScript
+# site on main (pages.yml) is untouched. Publishing the Rust build happens
+# only on an intentional manual workflow_dispatch (see deploy job + DEPLOY.md).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-browser-rebuild]
+    paths-ignore:
+      - "docs/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (artifact only unless manually dispatched)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      # Fail fast on native tests before spending time on the wasm build.
+      - name: Native lib tests
+        run: cargo test --lib
+
+      # Produces pkg/skyfly_rust.js + pkg/skyfly_rust_bg.wasm (--target web).
+      # wasm-opt stays as configured in Cargo.toml metadata (disabled) in CI too.
+      - name: Build browser package
+        run: wasm-pack build --target web --release --out-dir pkg
+
+      # Assemble the deployable site. index.html (favicon is an inline data
+      # URI), web/, and the runtime files from pkg/. src/simulation/isles.bin
+      # is not copied: it is embedded in the wasm via include_bytes!
+      # (src/world.rs), so no extra asset files are needed at runtime.
+      - name: Assemble site
+        run: |
+          mkdir -p _site/pkg
+          cp index.html _site/
+          cp -r web _site/web
+          cp pkg/skyfly_rust.js pkg/skyfly_rust_bg.wasm _site/pkg/
+          test -s _site/index.html
+          test -s _site/web/glue.js
+          test -s _site/web/style.css
+          test -s _site/pkg/skyfly_rust.js
+          test -s _site/pkg/skyfly_rust_bg.wasm
+          du -h _site/pkg/skyfly_rust_bg.wasm
+
+      # Artifact only at this point. On push runs nothing is published:
+      # the deploy job below is skipped, so the TS Pages site stays live.
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages (manual dispatch only)
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
