@@ -729,6 +729,75 @@ place(0, 3000, 3000)
   assert.ok(firstAccel < 8, `relight acceleration step ${firstAccel}`)
   report.glide = { ...glide, relightAccel: firstAccel }
 }
+
+// ---- Halcyon W1 wing suit: deployable wings, true thrusters-off glide --------
+{
+  const w = new SuitFlight(world, { wing: true })
+  assert.equal(w.wing, true)
+  assert.equal(f.wing, false)
+  assert.equal(w.plane.name, 'Halcyon W1')
+  const stepW = (cmd: Command) => {
+    w.step(cmd)
+    steps++
+    assert.ok(Number.isFinite(w.pos.x + w.pos.y + w.vel.y + w.speed), 'wing state finite')
+    assert.ok(w.omega.length() <= 6.0001, 'wing omega bounded')
+  }
+  const runW = (seconds: number, part: Partial<Command> = {}) => {
+    const cmd = { ...neutral(), ...part }
+    for (let i = 0; i < Math.round(seconds / DT) && !w.crash; i++) stepW(cmd)
+  }
+  // Hover sanity first: same servo, wings folded at rest.
+  w.reset('free')
+  const hx = w.pos.x,
+    hz = w.pos.z
+  runW(6)
+  assert.equal(w.crash, '')
+  assert.ok(Math.hypot(w.pos.x - hx, w.pos.z - hz) < 1, 'wing hover drift')
+  assert.equal(w.suit.wing, 0, 'wings folded in hover')
+  // Thrusters-off glide: full sink idles the lifters, wings carry real lift.
+  w.reset('free')
+  w.pos.set(0, 3000, 3000)
+  w.vel.set(0, 0, -40)
+  w.yaw = 0
+  w.orientation.identity()
+  w.anchor()
+  w.sync()
+  runW(28, { lift: -1, pitch: 1 })
+  assert.equal(w.crash, '')
+  assert.equal(w.suit.idle, true, 'wing glide idles lifters')
+  assert.ok(w.suit.wing > 0.8, `wings deployed in glide ${w.suit.wing}`)
+  assert.ok(w.suit.gliding, 'gliding telemetry set')
+  const wGlide = { vy: w.vel.y, hsp: Math.hypot(w.vel.x, w.vel.z), ld: 0 }
+  wGlide.ld = wGlide.hsp / Math.max(1e-6, -wGlide.vy)
+  assert.ok(wGlide.ld > 2.5, `wing glide ratio ${wGlide.ld}`)
+  assert.ok(wGlide.vy < 0 && wGlide.vy > -16, `wing glide sink ${wGlide.vy}`)
+  assert.ok(wGlide.hsp > 20, `wing glide keeps speed ${wGlide.hsp}`)
+  // Partial sink at speed (glide band): thrusters unload but stay lit enough
+  // to hold a shallow descent — clearly shallower than the H1 at same input.
+  w.reset('free')
+  w.pos.set(0, 3000, 3000)
+  w.vel.set(0, 0, -45)
+  w.yaw = 0
+  w.orientation.identity()
+  w.anchor()
+  w.sync()
+  runW(8, { lift: -0.65, pitch: 1 })
+  assert.equal(w.crash, '')
+  assert.ok(w.vel.y > -8, `partial-sink glide band sink ${w.vel.y}`)
+  report.wingGlide = { ...wGlide }
+}
+
+// Partial-thrust glide band also helps the H1: partial sink at speed is a
+// shallow ballistic glide, not powered descent.
+{
+  place(0, 3000, 3000)
+  f.vel.set(0, 0, -45)
+  f.sync()
+  run(8, { lift: -0.75, pitch: 1 })
+  assert.equal(f.crash, '')
+  assert.equal(f.suit.gliding, true, 'H1 glide band telemetry')
+  assert.ok(f.vel.y > -14, `H1 partial-sink glide sink ${f.vel.y}`)
+}
 function SUIT_CONFIG_GEAR() {
   return f.plane.gear
 }

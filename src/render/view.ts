@@ -133,6 +133,7 @@ export class View {
     this.suit.root.visible = suit && (menu || !cockpit)
     // World-space suit FX must never leak frozen plumes into plane flights.
     this.suit.overlay.visible = suit
+    this.suit.setVariant(!!(CRAFT[craft] as { wing?: boolean }).wing)
     for (const a of this.fleet) a.root.visible = !suit && a === plane
     if (!suit) body.visible = menu || !cockpit
     if (menu) {

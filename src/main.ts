@@ -76,7 +76,10 @@ async function boot() {
     document.fonts.load('500 16px Plex'),
   ])
   let flight: Flyer = new Flight(world)
-  const newFlyer = () => (CRAFT[craft].kind === 'suit' ? new SuitFlight(world) : new Flight(world))
+  const newFlyer = () =>
+    CRAFT[craft].kind === 'suit'
+      ? new SuitFlight(world, { wing: !!(CRAFT[craft] as { wing?: boolean }).wing })
+      : new Flight(world)
   const view = new View(canvas, world, cloudAtlas, relief),
     course = view.course,
     clock = new FixedClock()
@@ -305,7 +308,9 @@ async function boot() {
   function begin(retry = false) {
     if (retry) course.retry(flight)
     else {
-      if (flight.plane.kind !== CRAFT[craft].kind) flight = newFlyer()
+      // Plane identity (not just kind): H1 <-> W1 share kind 'suit' but must not
+      // reuse each other's flyer (different tuning/presentation).
+      if (flight.plane !== CRAFT[craft]) flight = newFlyer()
       course.reset()
       flight.reset(pickMode(), craft, field)
       if (state === 'home') {
@@ -658,6 +663,9 @@ async function boot() {
                 omegaZ: flight.suit.omegaZ,
                 stabilizer: flight.suit.stabilizer,
                 stabilizerRecovering: flight.suit.stabilizerRecovering,
+                braking: flight.suit.braking,
+                gliding: flight.suit.gliding,
+                wing: flight.suit.wing,
                 liftVy: flight.vel.y,
                 assist: !flight.suit.stabilizer
                   ? 'manual'

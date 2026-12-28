@@ -100,6 +100,8 @@ export interface CraftBase {
   sound: number
   dial: number
   camera: { menu: number; chase: number; rig?: 'suit' }
+  // Wing-suit variant (second suit craft): deploys back wings for real glide lift.
+  wing?: boolean
 }
 // Fourth craft: the powered flight suit. Its simulation lives in suit.ts.
 export const SUIT = {
@@ -113,7 +115,21 @@ export const SUIT = {
   camera: { menu: 1.05, chase: 1.85, rig: 'suit' as const },
   blurb: 'Thruster suit · 6DOF hover + supersonic boost',
 } as const
-export const CRAFT = [...FLEET, SUIT] as const
+// Fifth craft: the wing suit — same repulsors, deployable back wings that turn
+// a thrusters-off coast into a genuine glide.
+export const SUIT2 = {
+  kind: 'suit' as const,
+  name: 'Halcyon W1',
+  type: 'Wing suit',
+  paint: '#2b6f6a',
+  gear: 0.97,
+  sound: 1.2,
+  dial: 0,
+  camera: { menu: 1.05, chase: 1.85, rig: 'suit' as const },
+  wing: true as const,
+  blurb: 'Wing suit · deployable wings · thrusters-off glide',
+} as const
+export const CRAFT = [...FLEET, SUIT, SUIT2] as const
 export type Craft = (typeof CRAFT)[number]
 export interface SuitTelemetry {
   thrust: number
@@ -133,6 +149,13 @@ export interface SuitTelemetry {
   // stabilizerRecovering is true while the guard is actively righting the suit.
   stabilizer: boolean
   stabilizerRecovering: boolean
+  // Braking with the lifters lit (arms-forward blast pose/FX cue) and a true
+  // thrusters-off glide in progress (lifters idle at speed).
+  braking: boolean
+  gliding: boolean
+  // Wing deploy 0..1 (wing suit only; 0 on the H1). Drives lift/drag and the
+  // model's wing pivots.
+  wing: number
   thruster: number[]
 }
 export type Mode = 'free' | 'takeoff' | 'approach' | 'course'
@@ -512,8 +535,7 @@ export class Flight implements Flyer {
       const flare =
         this.agl < 8 && this.world.airfield(this.pos.x, this.pos.z, 165) ? 1 - smooth(0, 8, this.agl) : 0
       let path =
-        mix(glide, Math.max(glide, -0.032), flare) +
-        Math.max(departure, 0.069 * smooth(0.78, 1, this.engine))
+        mix(glide, Math.max(glide, -0.032), flare) + Math.max(departure, 0.069 * smooth(0.78, 1, this.engine))
       if (pilot >= 0) path = mix(path, 0.52, pilot)
       else path = mix(path, -0.94, -pilot)
       // Limited thrust at low speed produces a natural glide. A deliberate,
@@ -523,10 +545,8 @@ export class Flight implements Flyer {
       if (recovering) path = -0.38
       if (this.pos.y > 4900) path = Math.min(path, mix(0.5, -0.23, smooth(4900, 5400, this.pos.y)))
       const ng = Math.cos(this.gamma) * G
-      const force =
-        (p.mass * (ng + (path - this.gamma) * v * 0.94)) / Math.max(0.32, Math.cos(this.bank))
-      const requested =
-        clamp(force, -1.6 * p.mass * G, 3.75 * p.mass * G) - thrust * Math.sin(this.alpha)
+      const force = (p.mass * (ng + (path - this.gamma) * v * 0.94)) / Math.max(0.32, Math.cos(this.bank))
+      const requested = clamp(force, -1.6 * p.mass * G, 3.75 * p.mass * G) - thrust * Math.sin(this.alpha)
       target = (requested / Math.max(1, qs) - p.cl0) / p.slope
       const critical = mix(
         p.stall - 0.014,

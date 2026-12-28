@@ -26,7 +26,17 @@ export const J = {
   FOOT_R: 18,
 } as const
 
-export const POSE_NAMES = ['hover', 'cruise', 'bankR', 'bankL', 'flare', 'crouch', 'takeoff', 'idle'] as const
+export const POSE_NAMES = [
+  'hover',
+  'cruise',
+  'bankR',
+  'bankL',
+  'flare',
+  'crouch',
+  'takeoff',
+  'idle',
+  'brake',
+] as const
 export const POSE_COUNT = POSE_NAMES.length
 export const POSE_HOVER = 0
 export const POSE_CRUISE = 1
@@ -36,6 +46,7 @@ export const POSE_FLARE = 4
 export const POSE_CROUCH = 5
 export const POSE_TAKEOFF = 6
 export const POSE_IDLE = 7
+export const POSE_BRAKE = 8
 
 const G0 = 9.80665
 const FIXED_H = 1 / 60
@@ -213,9 +224,33 @@ set(IDLE, J.THIGH_R, 0.26, 0, 0.24)
 set(IDLE, J.SHIN_R, -0.55, 0, 0)
 set(IDLE, J.FOOT_R, -0.15, 0, -0.04)
 
-const POSES: E[] = [HOVER, CRUISE, BANK_R, mirror(BANK_R), FLARE, CROUCH, TAKEOFF, IDLE]
+// Retro blast: chest lifts and arches back, both arms thrust forward with
+// palms rolled to face the direction of travel (repulsors fire forward to
+// bleed speed), legs trail bent. FK-checked: palm exhaust ends forward.
+const BRAKE = mk()
+set(BRAKE, J.HIPS, 0.1, 0, 0)
+set(BRAKE, J.SPINE, 0.14, 0, 0)
+set(BRAKE, J.CHEST, 0.18, 0, 0)
+set(BRAKE, J.NECK, -0.18, 0, 0)
+set(BRAKE, J.HEAD, -0.22, 0, 0)
+set(BRAKE, J.SHOULDER_L, 0.12, 0, -0.14)
+set(BRAKE, J.UPPER_L, 1.25, 0, -0.3)
+set(BRAKE, J.FOREARM_L, 0.32, 0, -0.06)
+set(BRAKE, J.HAND_L, 0.12, 0, 0.04)
+set(BRAKE, J.SHOULDER_R, 0.12, 0, 0.14)
+set(BRAKE, J.UPPER_R, 1.25, 0, 0.3)
+set(BRAKE, J.FOREARM_R, 0.32, 0, 0.06)
+set(BRAKE, J.HAND_R, 0.12, 0, -0.04)
+set(BRAKE, J.THIGH_L, -0.28, 0, -0.1)
+set(BRAKE, J.SHIN_L, -0.18, 0, 0)
+set(BRAKE, J.FOOT_L, -0.45, 0, 0.02)
+set(BRAKE, J.THIGH_R, -0.28, 0, 0.1)
+set(BRAKE, J.SHIN_R, -0.18, 0, 0)
+set(BRAKE, J.FOOT_R, -0.45, 0, -0.02)
+
+const POSES: E[] = [HOVER, CRUISE, BANK_R, mirror(BANK_R), FLARE, CROUCH, TAKEOFF, IDLE, BRAKE]
 // Rig vertical offset per pose (positive lifts the hips; crouch drops them).
-const RIG_Y = [0, 0, 0, 0, -0.03, -0.26, 0.02, 0]
+const RIG_Y = [0, 0, 0, 0, -0.03, -0.26, 0.02, 0, -0.02]
 
 // Flattened pose quaternions: [pose][joint][xyzw].
 const POSE_Q = new Float32Array(POSE_COUNT * N_JOINTS * 4)
@@ -253,6 +288,11 @@ export class SuitAnimator {
   ikFade = 0
   // Exposed for audio/debug/drag agreement.
   crouch = 0
+  // Composed brake-blast and glide weights (FX palm-flare / glide dim cues).
+  brakeW = 0
+  glideW = 0
+  // Wing-suit variant: arms hold a wider wing shape while gliding.
+  wing = false
 
   private dCruise = 0
   private dIdle = 0
@@ -260,6 +300,9 @@ export class SuitAnimator {
   private dTake = 0
   private dBank = 0
   private dCrouch = 0
+  private dBrake = 0
+  private dGlide = 0
+  private turnW = 0
   private springs = new Float32Array(10)
   private springVel = new Float32Array(10)
   private targets = new Float32Array(10)
@@ -294,6 +337,8 @@ export class SuitAnimator {
 
   reset() {
     this.dCruise = this.dIdle = this.dFlare = this.dTake = this.dBank = this.dCrouch = 0
+    this.dBrake = this.dGlide = this.turnW = 0
+    this.brakeW = this.glideW = 0
     this.springs.fill(0)
     this.springVel.fill(0)
     this.acc = 0
@@ -350,7 +395,12 @@ export class SuitAnimator {
     this.dTake = damp(this.dTake, 0, 8, adt)
     this.dBank = damp(this.dBank, 0, 8, adt)
     this.dCrouch = damp(this.dCrouch, 0, 8, adt)
+    this.dBrake = damp(this.dBrake, 0, 8, adt)
+    this.dGlide = damp(this.dGlide, 0, 8, adt)
+    this.turnW = damp(this.turnW, 0, 8, adt)
     this.composeWeights()
+    this.brakeW = this.weights[POSE_BRAKE]
+    this.glideW = this.dGlide
     this.targets.fill(0)
     this.stepSprings(adt)
     this.lookYaw = 0
@@ -421,6 +471,15 @@ export class SuitAnimator {
     // brake gets a partial flare instead of spreading wide open.
     const flareGate = 1 - 0.75 * smooth(45, 85, hSpeed)
     this.dFlare = this.dampDir(this.dFlare, smooth(0.12, 0.72, f.brake) * air * flareGate, 12, 5, adt)
+    // Retro blast: arms thrust forward palms-first while braking at speed
+    // (below ~12 m/s the spread FLARE pose owns the brake instead).
+    this.dBrake = this.dampDir(
+      this.dBrake,
+      air * smooth(0.2, 0.65, f.brake) * smooth(3, 12, hSpeed) * (s.idle || s.stabilizerRecovering ? 0 : 1),
+      12,
+      5,
+      adt,
+    )
     const rise = smooth(0.1, 1.4, vel.y)
     this.dTake = this.dampDir(
       this.dTake,
@@ -429,7 +488,8 @@ export class SuitAnimator {
       7,
       adt,
     )
-    this.dBank = this.dampDir(this.dBank, clamp(roll / 0.55, -1, 1) * air, 10, 6, adt)
+    // Banking is roll-led, with yaw-rate added so flat heading turns carve too.
+    this.dBank = this.dampDir(this.dBank, clamp(roll / 0.55 + s.omegaY * 0.3, -1, 1) * air, 10, 6, adt)
     this.dCrouch = this.dampDir(this.dCrouch, grounded ? 0.18 + 0.77 * smooth(0.05, 0.55, pk) : 0, 10, 7, adt)
     // Streamline envelope: arms/legs tuck progressively with speed and overdrive.
     this.speedSm = damp(this.speedSm, speed, 6, adt)
@@ -438,10 +498,26 @@ export class SuitAnimator {
       clamp(smooth(24, 140, speed) * 0.72 + clamp(s.boost, 0, 1) * 0.45, 0, 1) * air * (s.idle ? 0.15 : 1)
     this.dStream = damp(this.dStream, streamT, 6, adt)
     this.chestYaw = damp(this.chestYaw, clamp(-s.omegaY * 0.1, -0.18, 0.18), 6, adt)
+    // Glide: thrusters idle at speed, or a low-thrust fast coast. Slow bloom.
+    const glideT =
+      air *
+      Math.max(
+        s.gliding ? 1 : 0,
+        smooth(12, 30, this.speedSm) *
+          (1 - smooth(0.08, 0.22, pk)) *
+          (1 - this.boostSm) *
+          (1 - this.dBrake) *
+          (1 - this.dFlare) *
+          (1 - smooth(1, 4, vel.y)),
+      )
+    this.dGlide = this.dampDir(this.dGlide, glideT, 3, 6, adt)
+    this.glideW = this.dGlide
+    this.turnW = damp(this.turnW, clamp(-s.omegaY * 0.4, -1, 1) * air, 6, adt)
 
     this.composeWeights()
     const w = this.weights
     this.crouch = w[POSE_CROUCH]
+    this.brakeW = w[POSE_BRAKE]
 
     // Spring targets from body-frame specific force, angular rate, g-load.
     const sfx = this.sf.x
@@ -533,20 +609,29 @@ export class SuitAnimator {
     wc *= k
     wi *= k
     wf = this.dFlare
+    // Retro-blast brake replaces cruise/flare (arms forward at speed).
+    k = 1 - this.dBrake
+    wh *= k
+    wc *= k
+    wi *= k
+    wf *= k
+    let wb = this.dBrake
     // Takeoff opening replaces everything before it.
     k = 1 - this.dTake
     wh *= k
     wc *= k
     wi *= k
     wf *= k
+    wb *= k
     wt = this.dTake
     // Bank is an asymmetric overlay trimmed by float/brake poses.
-    const bMag = smooth(0.2, 0.9, Math.abs(this.dBank)) * (1 - 0.5 * wi) * (1 - 0.4 * wf)
+    const bMag = smooth(0.2, 0.9, Math.abs(this.dBank)) * (1 - 0.5 * wi) * (1 - 0.4 * wf) * (1 - 0.45 * wb)
     k = 1 - bMag
     wh *= k
     wc *= k
     wi *= k
     wf *= k
+    wb *= k
     wt *= k
     if (this.dBank < 0) wbr = bMag
     else wbl = bMag
@@ -561,6 +646,7 @@ export class SuitAnimator {
     w[POSE_CROUCH] = cr
     w[POSE_TAKEOFF] = wt * k
     w[POSE_IDLE] = wi * k
+    w[POSE_BRAKE] = wb * k
   }
 
   private stepSprings(dt: number) {
@@ -635,7 +721,13 @@ export class SuitAnimator {
     const legW = 1 - this.ikFade * 0.92
     // Streamline tuck grows with speed/overdrive; free-fall flutter strengthens
     // with airspeed so the limbs trail and stir in the slipstream.
-    const tuck = this.dStream * (1 - idle * 0.7) * (1 - w[POSE_FLARE] * 0.55) * (1 - this.crouch * 0.7)
+    const tuck =
+      this.dStream *
+      (1 - idle * 0.7) *
+      (1 - w[POSE_FLARE] * 0.55) *
+      (1 - this.crouch * 0.7) *
+      (1 - this.brakeW * 0.85) *
+      (1 - this.glideW * 0.8)
     const flutter = idle * (0.35 + 0.65 * smooth(8, 55, this.speedSm))
     // Arms trail/brace and float in free fall.
     this.addEuler(
@@ -692,6 +784,30 @@ export class SuitAnimator {
     // Ankle whip + toe point at speed (IK overrides feet near the ground).
     this.addEuler(J.FOOT_L, (-sp[4] * 0.45 - 0.3 * tuck) * legW, 0, 0)
     this.addEuler(J.FOOT_R, (-sp[6] * 0.45 - 0.3 * tuck) * legW, 0, 0)
+    // Glide relaxation + turn differential (outside arm sweeps back/out,
+    // inside arm punches forward/down with a tucked knee).
+    const gw = this.glideW
+    const tw = this.turnW * (1 - 0.5 * this.brakeW) * (1 - 0.6 * gw)
+    if (gw > 0.001 || Math.abs(tw) > 0.001) {
+      const armOut = gw * (0.25 * (1 - idle) - 0.15 * idle) * (this.wing ? 1.5 : 1)
+      this.addEuler(J.UPPER_L, -0.35 * gw - 0.3 * tw, 0, -0.2 * tw - armOut)
+      this.addEuler(J.UPPER_R, -0.35 * gw + 0.35 * tw, 0, -0.1 * tw + armOut)
+      this.addEuler(J.FOREARM_L, 0.18 * gw - 0.15 * tw, 0, 0)
+      this.addEuler(J.FOREARM_R, 0.18 * gw + 0.3 * tw, 0, 0)
+      this.addEuler(J.HAND_L, 0.1 * gw, 0, 0)
+      this.addEuler(J.HAND_R, 0.1 * gw, 0, 0)
+      this.addEuler(J.THIGH_L, (-0.08 * gw - 0.08 * tw) * legW, 0, -0.04 * gw * legW)
+      this.addEuler(J.THIGH_R, (-0.08 * gw + 0.2 * tw) * legW, 0, 0.04 * gw * legW)
+      this.addEuler(J.SHIN_L, 0.1 * gw * legW, 0, 0)
+      this.addEuler(J.SHIN_R, (0.1 * gw - 0.25 * tw) * legW, 0, 0)
+      this.addEuler(J.FOOT_L, 0.35 * gw * legW, 0, 0)
+      this.addEuler(J.FOOT_R, 0.35 * gw * legW, 0, 0)
+      this.addEuler(J.SPINE, -0.06 * gw, 0, 0)
+      this.addEuler(J.CHEST, -0.08 * gw, 0, 0)
+      this.addEuler(J.NECK, -0.1 * gw, 0, 0)
+      this.addEuler(J.SHOULDER_L, 0, 0, 0.04 * gw)
+      this.addEuler(J.SHOULDER_R, 0, 0, -0.04 * gw)
+    }
     // Shoulder shrug under load, torso slaved lag + counter-yaw, landing flare.
     const shrug = clamp((this.sf.y - 1) * 0.05, -0.05, 0.12) + tuck * 0.05
     this.addEuler(J.SHOULDER_L, 0, 0, -shrug)

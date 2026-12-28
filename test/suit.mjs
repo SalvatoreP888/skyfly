@@ -49,6 +49,10 @@ try {
   assert.equal(await p.locator('#craftName').textContent(), 'Halcyon H1')
   assert.equal(await p.locator('#modeName').textContent(), 'Free flight')
   await p.keyboard.press('ArrowRight')
+  assert.equal((await read()).craft, 4)
+  assert.equal((await read()).kind, 'suit')
+  assert.equal(await p.locator('#craftName').textContent(), 'Halcyon W1')
+  await p.keyboard.press('ArrowRight')
   assert.equal((await read()).craft, 0)
   await p.keyboard.press('ArrowRight')
   await p.keyboard.press('ArrowRight')
@@ -328,7 +332,7 @@ try {
     () => JSON.parse(localStorage.getItem('sunward.aster.v1') || '{}').best || null,
   )
   report.best = best
-  assert.ok(best === null || best.length === 4, `best slots ${JSON.stringify(best)}`)
+  assert.ok(best === null || best.length === 5, `best slots ${JSON.stringify(best)}`)
 
   // Touch: suit controls (ALT label, Boost, Brake) fit small viewports; ALT
   // slider thumb follows the live lift demand; stick and Boost fly the suit.

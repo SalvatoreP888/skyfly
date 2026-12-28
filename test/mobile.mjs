@@ -113,7 +113,8 @@ try {
         r = el.getBoundingClientRect()
       return {
         hidden: el.hidden,
-        inside: r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5,
+        inside:
+          r.left >= -0.5 && r.right <= innerWidth + 0.5 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5,
       }
     })
   await click('craftNext')
@@ -138,7 +139,13 @@ try {
   await snap('small-suit-flight')
   await click('pause')
   await click('home')
-  await click('craftNext') // craft 3 wraps back to the Swift
+  await click('craftNext') // craft 4: the Halcyon W1 wing suit also shows Boost
+  await click('fly')
+  await advance(0.2)
+  assert.ok(!(await controlBox()).hidden)
+  await click('pause')
+  await click('home')
+  await click('craftNext') // wraps back to the Swift
   await click('fly')
   await advance(0.2)
   assert.equal((await controlBox()).hidden, true)
