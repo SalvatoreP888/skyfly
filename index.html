@@ -1,18 +1,35 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
-    />
-    <meta name="theme-color" content="#0b2437" />
-    <link rel="icon" href="data:," />
-    <title>Sunward · Aster Isles</title>
-  </head>
-  <body>
-    <canvas id="world" aria-label="Aster Isles flight simulator"></canvas>
-    <div id="loader"><strong>SUNWARD</strong><span id="loading">Preparing the Aster Isles…</span><i></i></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sunward — Aster Isles (Rust/WebGPU rebuild scaffold)</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #0a1620; overflow: hidden; }
+  #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    color: #ffe9c4; font: 600 14px system-ui, sans-serif; letter-spacing: .04em;
+    background: rgba(8, 22, 31, .55); padding: 8px 14px; border-radius: 10px;
+    border-left: 3px solid #f5b967; pointer-events: none; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="world" aria-label="Aster Isles flight simulator (Rust/WebGPU scaffold)"></canvas>
+<div id="hud">SUNWARD · RUST/WEBGPU SCAFFOLD — checking…</div>
+<script type="module">
+  import init from "./pkg/skyfly_rust.js";
+  const hud = document.getElementById("hud");
+  try {
+    await init();
+    hud.textContent = "SUNWARD · RUST/WEBGPU SCAFFOLD — running (open console for fps)";
+    document.body.dataset.ready = "true";
+  } catch (e) {
+    hud.textContent = "WebGPU unavailable in this browser — see console";
+    console.error(e);
+  }
+</script>
+</body>
 </html>

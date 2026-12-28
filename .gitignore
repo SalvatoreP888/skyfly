@@ -6,3 +6,5 @@ preview/
 .test-tools/
 *.local
 *.log
+
+target/
