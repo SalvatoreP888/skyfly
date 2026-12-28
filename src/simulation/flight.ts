@@ -23,6 +23,10 @@ export const FLEET = [
     bank: 68 * DEG,
     cruise: 65,
     paint: '#e1e4e3',
+    boost: 1,
+    vector: 0,
+    alphaMax: 0,
+    tip: 0.02,
   },
   {
     name: 'Petrel P7',
@@ -42,6 +46,33 @@ export const FLEET = [
     bank: 60 * DEG,
     cruise: 48,
     paint: '#d6d3c5',
+    boost: 1,
+    vector: 0,
+    alphaMax: 0,
+    tip: 0.89,
+  },
+  {
+    name: 'Kestrel J2',
+    type: 'Jet racer',
+    mass: 1100,
+    span: 8.6,
+    area: 13.5,
+    gear: 1.3,
+    cl0: 0.16,
+    slope: 4.6,
+    stall: 15.5 * DEG,
+    cd0: 0.032,
+    induced: 0.06,
+    power: 420000,
+    thrust: 5000,
+    roll: 9.5,
+    bank: 82 * DEG,
+    cruise: 103,
+    paint: '#a8332a',
+    boost: 1.8,
+    vector: 1,
+    alphaMax: 1.62,
+    tip: 0.04,
   },
 ] as const
 export type Plane = (typeof FLEET)[number]
@@ -53,8 +84,16 @@ export interface Command {
   power: number
   throttle?: number
   brake: boolean
+  stunt?: boolean
 }
-export const neutral = (): Command => ({ roll: 0, pitch: 0, yaw: 0, power: 0, brake: false })
+export const neutral = (): Command => ({
+  roll: 0,
+  pitch: 0,
+  yaw: 0,
+  power: 0,
+  brake: false,
+  stunt: false,
+})
 const AX = new Vector3(1, 0, 0),
   AY = new Vector3(0, 1, 0),
   AZ = new Vector3(0, 0, 1)
@@ -79,6 +118,16 @@ export function coefficients(p: Plane, alpha: number, brake = 0) {
 }
 const engineForce = (p: Plane, speed: number, rho: number) =>
   Math.min(p.thrust, p.power / Math.max(12, speed + 4)) * Math.pow(rho / 1.225, 0.81)
+// High-alpha flight for vectored jets: lift collapses quickly past stall and
+// drag settles at a moderate plateau so a cobra bleeds speed instead of
+// climbing away. Prop planes never reach this path.
+function highAlphaCoefficients(p: Plane, alpha: number, brake = 0) {
+  const a = Math.abs(alpha)
+  return {
+    cl: (p.cl0 + p.slope * p.stall) * 0.1 * (1 - smooth(p.stall, p.stall + 0.35, a)),
+    cd: p.cd0 + 0.29 + 0.22 * smooth(p.stall, p.stall + 0.5, a) + 0.058 * brake,
+  }
+}
 export function trimThrottle(p: Plane, speed: number, y: number) {
   const rho = rhoAt(y),
     qs = 0.5 * rho * speed * speed * p.area,
@@ -120,6 +169,9 @@ export class Flight {
   stall = false
   stallCount = 0
   protection = 0
+  burner = 0
+  highAlpha = false
+  stunt = false
   lastTakeoff = -100
   rollInput = 0
   pitchInput = 0
@@ -170,8 +222,8 @@ export class Flight {
       this.protection =
       this.brake =
         0
-    this.stallCount = this.landingRate = this.landingOffset = 0
-    this.ground = this.landed = this.stall = false
+    this.stallCount = this.landingRate = this.landingOffset = this.burner = 0
+    this.ground = this.landed = this.stall = this.highAlpha = this.stunt = false
     this.lastTakeoff = -100
     this.crash = ''
     this.course = 0
@@ -233,12 +285,14 @@ export class Flight {
     this.time += dt
     this.throttle = clamp(input.throttle ?? this.throttle + input.power * 0.48 * dt)
     this.engine = damp(this.engine, this.throttle, 3.8, dt)
+    this.stunt = !!input.stunt
+    this.burner = p.boost > 1 ? smooth(0.86, 1, this.engine) : 0
     this.brake = damp(this.brake, input.brake ? 1 : 0, 12, dt)
     this.rollInput = damp(this.rollInput, clamp(input.roll, -1, 1), 13, dt)
     this.pitchInput = damp(this.pitchInput, clamp(input.pitch, -1, 1), 10, dt)
     this.yawInput = damp(this.yawInput, clamp(input.yaw, -1, 1), 11, dt)
     const rho = rhoAt(this.pos.y),
-      thrust = this.engine * engineForce(p, this.speed, rho)
+      thrust = this.engine * engineForce(p, this.speed, rho) * (1 + (p.boost - 1) * this.burner)
     const qs = 0.5 * rho * this.speed * this.speed * p.area,
       vs = stallSpeed(p, rho)
     if (this.ground) this.taxi(qs, vs, thrust, dt)
@@ -290,7 +344,24 @@ export class Flight {
       ratio = v / vs
     this.airTime += dt
     this.protection = Math.max(0, this.protection - dt)
+    // High-alpha jets can leave controlled flight on purpose while the stunt
+    // control holds the nose up; letting go drops into a gentle stall recovery.
+    if (this.highAlpha && (!this.stunt || this.pitchInput < 0.35 || ratio < 0.8)) {
+      this.highAlpha = false
+      this.stall = true
+      this.protection = 2.65
+    }
     const recovering = this.stall || this.protection > 0
+    if (
+      !this.highAlpha &&
+      p.vector > 0 &&
+      !recovering &&
+      this.stunt &&
+      this.pitchInput > 0.8 &&
+      this.burner > 0.5 &&
+      ratio > 1.2
+    )
+      this.highAlpha = true
     const maxBank = p.bank * (0.45 + 0.55 * smooth(0.83, 1.33, ratio))
     const targetBank = recovering ? 0 : this.rollInput * maxBank
     const rollStiff = p.roll * (0.69 + 0.31 * smooth(0.9, 1.5, ratio))
@@ -302,48 +373,58 @@ export class Flight {
 
     // A pitch command asks for a climb path. Auto-trim requests sufficient
     // lift to close the path error, subject to the same CL limit as the pilot.
-    const belowPower = 1 - smooth(0.12, 0.39, this.engine)
-    const pilot =
-      this.pitchInput > 0 && this.agl < 80 && this.time - this.lastTakeoff < 15
-        ? this.pitchInput * mix(0.1, 1, smooth(1.22, 1.78, ratio))
-        : this.pitchInput
-    const climbOut = this.time - this.lastTakeoff
-    const departure = climbOut < 9 ? 0.135 * (1 - smooth(4, 9, climbOut)) : 0
-    const glide = -0.061 * belowPower - 0.063 * this.brake
-    const flare =
-      this.agl < 8 && this.world.airfield(this.pos.x, this.pos.z, 165) ? 1 - smooth(0, 8, this.agl) : 0
-    let path =
-      mix(glide, Math.max(glide, -0.032), flare) + Math.max(departure, 0.069 * smooth(0.78, 1, this.engine))
-    if (pilot >= 0) path = mix(path, 0.52, pilot)
-    else path = mix(path, -0.94, -pilot)
-    // Limited thrust at low speed produces a natural glide. A deliberate,
-    // sustained pull can still stall the wing and trigger a nose drop.
-    const guard = (1 - smooth(0.97, 1.24, ratio)) * (1 - smooth(0.45, 0.87, pilot))
-    path = mix(path, Math.min(path, -0.215), guard)
-    if (recovering) path = -0.38
-    if (this.pos.y > 4900) path = Math.min(path, mix(0.5, -0.23, smooth(4900, 5400, this.pos.y)))
-    const ng = Math.cos(this.gamma) * G
-    const force = (p.mass * (ng + (path - this.gamma) * v * 0.94)) / Math.max(0.32, Math.cos(this.bank))
-    const requested = clamp(force, -1.6 * p.mass * G, 3.75 * p.mass * G) - thrust * Math.sin(this.alpha)
-    let target = (requested / Math.max(1, qs) - p.cl0) / p.slope
-    const critical = mix(
-      p.stall - 0.014,
-      p.stall + 0.073,
-      smooth(0.55, 0.92, pilot) * (1 - smooth(1.07, 1.38, ratio)),
-    )
-    target = clamp(target, -0.19, critical)
-    if (this.stall) target = -0.045
+    let target: number
+    if (this.highAlpha) {
+      target = p.alphaMax * smooth(0.3, 1, this.pitchInput)
+    } else {
+      const belowPower = 1 - smooth(0.12, 0.39, this.engine)
+      const pilot =
+        this.pitchInput > 0 && this.agl < 80 && this.time - this.lastTakeoff < 15
+          ? this.pitchInput * mix(0.1, 1, smooth(1.22, 1.78, ratio))
+          : this.pitchInput
+      const climbOut = this.time - this.lastTakeoff
+      const departure = climbOut < 9 ? 0.135 * (1 - smooth(4, 9, climbOut)) : 0
+      const glide = -0.061 * belowPower - 0.063 * this.brake
+      const flare =
+        this.agl < 8 && this.world.airfield(this.pos.x, this.pos.z, 165) ? 1 - smooth(0, 8, this.agl) : 0
+      let path =
+        mix(glide, Math.max(glide, -0.032), flare) +
+        Math.max(departure, 0.069 * smooth(0.78, 1, this.engine))
+      if (pilot >= 0) path = mix(path, 0.52, pilot)
+      else path = mix(path, -0.94, -pilot)
+      // Limited thrust at low speed produces a natural glide. A deliberate,
+      // sustained pull can still stall the wing and trigger a nose drop.
+      const guard = (1 - smooth(0.97, 1.24, ratio)) * (1 - smooth(0.45, 0.87, pilot))
+      path = mix(path, Math.min(path, -0.215), guard)
+      if (recovering) path = -0.38
+      if (this.pos.y > 4900) path = Math.min(path, mix(0.5, -0.23, smooth(4900, 5400, this.pos.y)))
+      const ng = Math.cos(this.gamma) * G
+      const force =
+        (p.mass * (ng + (path - this.gamma) * v * 0.94)) / Math.max(0.32, Math.cos(this.bank))
+      const requested =
+        clamp(force, -1.6 * p.mass * G, 3.75 * p.mass * G) - thrust * Math.sin(this.alpha)
+      target = (requested / Math.max(1, qs) - p.cl0) / p.slope
+      const critical = mix(
+        p.stall - 0.014,
+        p.stall + 0.073,
+        smooth(0.55, 0.92, pilot) * (1 - smooth(1.07, 1.38, ratio)),
+      )
+      target = clamp(target, -0.19, critical)
+      if (this.stall) target = -0.045
+    }
     const stiffness = p.roll + 1.65
     this.pitchRate += ((target - this.alpha) * stiffness ** 2 - 1.84 * stiffness * this.pitchRate) * dt
-    this.alpha = clamp(this.alpha + this.pitchRate * dt, -0.215, 0.36)
-    if (!this.stall && this.protection <= 0 && (this.alpha > p.stall + 0.017 || ratio < 0.84)) {
-      this.stall = true
-      this.stallCount++
-      this.protection = 2.65
-    }
-    if (this.stall && this.protection < 1.73 && ratio > 1.04) {
-      this.stall = false
-      this.protection = 1.08
+    this.alpha = clamp(this.alpha + this.pitchRate * dt, -0.215, this.highAlpha ? p.alphaMax : 0.36)
+    if (!this.highAlpha) {
+      if (!this.stall && this.protection <= 0 && (this.alpha > p.stall + 0.017 || ratio < 0.84)) {
+        this.stall = true
+        this.stallCount++
+        this.protection = 2.65
+      }
+      if (this.stall && this.protection < 1.73 && ratio > 1.04) {
+        this.stall = false
+        this.protection = 1.08
+      }
     }
     this.aim()
     airflow.copy(this.vel).normalize()
@@ -355,7 +436,9 @@ export class Flight {
     tip.set(0, 1, 0).applyQuaternion(this.orientation)
     const aoa = Math.atan2(-airflow.dot(tip), airflow.dot(nose))
     const side = airflow.dot(right)
-    const { cl, cd } = coefficients(p, aoa, this.brake)
+    const { cl, cd } = this.highAlpha
+      ? highAlphaCoefficients(p, aoa, this.brake)
+      : coefficients(p, aoa, this.brake)
     const effect = 1 - smooth(0.4, p.span * 0.9, Math.max(0, this.agl))
     const drag = qs * (cd - 0.33 * effect * p.induced * cl * cl + 0.34 * side * side)
     this.load = (qs * cl) / (p.mass * G)
@@ -382,7 +465,7 @@ export class Flight {
       // Probe the fuselage and both tips, not just the center of gravity.
       for (const scale of [0, -0.46, 0.46]) {
         tip
-          .set(scale * p.span, scale === 0 ? 0 : this.craft === 1 ? 0.89 : 0.02, scale === 0 ? -0.64 : 0)
+          .set(scale * p.span, scale === 0 ? 0 : p.tip, scale === 0 ? -0.64 : 0)
           .applyQuaternion(this.orientation)
           .add(pos)
         const hit = this.world.hit(tip.x, tip.y, tip.z, scale === 0 ? 0.78 : 0.27)
@@ -432,7 +515,9 @@ export class Flight {
     this.protection = 0
     this.landed = true
     this.vel.y = 0
-    this.gamma = this.bank = this.slip = this.yawRate = 0
+    // Wheels on the runway: wings unload and the nose settles before taxiing,
+    // so residual flare incidence cannot bounce a fast landing back into the air.
+    this.gamma = this.bank = this.slip = this.yawRate = this.alpha = 0
     pos.y = h + p.gear
     this.agl = 0
     this.aim()

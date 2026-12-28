@@ -169,6 +169,54 @@ for (const [craft, p] of FLEET.entries()) {
 }
 report.freeFlight = free
 report.runways = fields
+// Afterburner gives the jet a clearly higher level speed than dry cruise.
+const jet = FLEET.findIndex((p) => p.vector > 0)
+assert.ok(jet >= 0, 'a high-alpha aircraft exists')
+const jetSpec = FLEET[jet]
+f.reset('free', jet)
+run(22, { throttle: 1 })
+clear()
+assert.ok(f.burner > 0.95 && f.speed > jetSpec.cruise * 1.25)
+
+// Cobra: hold stunt + full back + full throttle from cruise.
+f.reset('free', jet)
+const hoist = { ...neutral(), pitch: 1, throttle: 1, stunt: true }
+let peakPitch = -1,
+  peakAlpha = 0,
+  held = 0
+const startAlt = f.pos.y
+while (held < 1.6 && !f.crash) {
+  integrate(hoist)
+  held += DT
+  peakPitch = Math.max(peakPitch, f.pitch)
+  peakAlpha = Math.max(peakAlpha, f.alpha)
+}
+clear()
+assert.ok(f.highAlpha, 'still in high-alpha while held')
+assert.ok(peakPitch >= 75 * DEG, `pitch ${peakPitch / DEG}`)
+assert.ok(peakAlpha > jetSpec.stall + 0.5)
+assert.ok(Math.abs(f.pos.y - startAlt) < 150)
+assert.ok(f.speed < jetSpec.cruise * 0.8, 'cobra bleeds speed')
+const release = { ...neutral(), throttle: 1 }
+for (let i = 0; i < 6 / DT && !f.crash; i++) {
+  integrate(release)
+  if (!f.highAlpha && !f.stall && f.alpha < jetSpec.stall && i > 20) break
+}
+clear()
+assert.ok(!f.highAlpha && !f.stall && f.alpha < jetSpec.stall)
+assert.ok(f.speed > f.stallLimit)
+
+// Without the stunt control, full back at full power is a normal climb.
+f.reset('free', jet)
+const pull = { ...neutral(), pitch: 1, throttle: 1 }
+let plainPeak = -1
+for (let t = 0; t < 2 && !f.crash; t += DT) {
+  integrate(pull)
+  assert.ok(!f.highAlpha, 'no accidental cobra')
+  plainPeak = Math.max(plainPeak, f.pitch)
+}
+clear()
+assert.ok(plainPeak < 60 * DEG)
 // Schedule the same input changes at specific simulation ticks. Rendering
 // can call step with no tick, one tick or multiple ticks per callback.
 const atRate = (hz: number) => {
@@ -228,7 +276,7 @@ report.gateCenterClearances = GATES.map((g) => {
 })
 const random = rng(27154)
 for (let i = 0; i < 28; i++) {
-  f.reset('free', i % 2)
+  f.reset('free', i % FLEET.length)
   for (let k = 0; k < 53 && !f.crash; k++) {
     run(0.85, {
       roll: random() * 2 - 1,
