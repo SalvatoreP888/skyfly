@@ -1533,8 +1533,14 @@ h1 {
   }
 }
 @media (max-width: 560px) and (orientation: portrait) {
+  /* Keep the hint clear of the spring-centred ALT slider (top ~ padY + 194px). */
   .touch #hint {
-    bottom: calc(var(--padY) + 150px);
+    bottom: calc(var(--padY) + 204px);
+    max-width: calc(100vw - 2 * var(--padX));
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    justify-content: center;
+    text-align: center;
   }
   .touch .cockpit #hint {
     top: auto;

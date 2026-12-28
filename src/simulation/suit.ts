@@ -1,14 +1,5 @@
 import { Quaternion, Vector3 } from 'three'
-import {
-  DT,
-  G,
-  SUIT,
-  rhoAt,
-  type Command,
-  type Flyer,
-  type Mode,
-  type SuitTelemetry,
-} from './flight'
+import { DT, G, SUIT, rhoAt, type Command, type Flyer, type Mode, type SuitTelemetry } from './flight'
 import { World, strips, fromStrip, wrap } from './world'
 import { clamp, damp, smooth, wrapAngle } from './math'
 
@@ -35,13 +26,29 @@ const V_DRY = 150 // dry forward target speed (m/s)
 const V_BOOST = 430 // boost target speed (m/s, physics-limited below this)
 const V_STRAFE = 35 // strafe target speed (m/s)
 const A_H = 12 // normal horizontal accel cap (m/s^2)
-const A_H_BOOST = 45 // boost accel cap (m/s^2)
-const A_H_BRAKE = 20 // brake accel cap (m/s^2)
+const A_H_BOOST = 37 // boost accel cap (m/s^2); tuned so an ~8 s cruise burn peaks at Mach ~1.05–1.15
+const A_H_BRAKE = 20 // regulated brake deceleration target (m/s^2)
+const K_BRAKE = 2.4 // brake deceleration ramp (1/s) below the cap
 const A_UP = 8 // climb accel cap
-const A_DOWN = 5.5 // sink accel cap
+const A_DOWN = 7.5 // descent / braking accel cap
+const V_CLIMB = 9 // climb rate target at full lift (m/s)
+const V_SINK = 4.2 // powered-sink rate target at full S (m/s)
+const F_CAP_DRY = 3200 // cap on the linear force demand in dry flight (N)
+const F_CAP_BOOST = 30000 // cap while boosting (N)
 const YAW_RATE = 1.6 // commanded yaw rate (rad/s)
-const TILT_MAX = 1.52 // rad (~87 deg, lets forward thrust tilt near-horizontal)
+const TILT_MAX = 1.535 // rad (~88 deg): lets the boost dash tilt the lifters near-horizontal
 const IDLE_LEAN = 1.15 // rad free-fall dive lean at full forward demand
+const GE_BONUS = 0.12 // ground-effect lift-thrust bonus at the surface (<= 15 %)
+const GE_RANGE = 2.5 // m AGL over which the ground effect fades out
+// Pose drag areas (CdA, m²) per body axis: x lateral, y long axis, z frontal.
+// Upright base pose, streamlined cruise pose and spread airbrake pose follow
+// the animation's pose weights; the airbrake keeps the long axis streamline so
+// a high-speed brake stays inside the regulated deceleration target.
+const DRAG_BASE = [0.72, 0.18, 0.72]
+const DRAG_CRUISE = [0.42, 0.16, 0.22]
+const DRAG_BRAKE = [0.9, 0.18, 0.9]
+const LIFT_AREA = 0.5 // spread-pose bluff lifting area (m²)
+const LIFT_CL = 1.3 // spread-pose lift coefficient scale (cl = CL sin 2α)
 
 type Thruster = {
   name: string
@@ -53,19 +60,23 @@ type Thruster = {
 // Force directions n are the thrust vectors (exhaust points the other way).
 // Order matches telemetry/audio: boots L/R, palms L/R, back L/R, shoulders L/R, hips L/R.
 export const SUIT_THRUSTERS: Thruster[] = [
-  { name: 'bootL', r: [-0.16, -0.82, 0], n: [0, 1, 0], max: 850, tau: 0.09 },
-  { name: 'bootR', r: [0.16, -0.82, 0], n: [0, 1, 0], max: 850, tau: 0.09 },
-  { name: 'palmL', r: [-0.42, 0.02, -0.2], n: [0, 0.8, -0.6], max: 400, tau: 0.06 },
-  { name: 'palmR', r: [0.42, 0.02, -0.2], n: [0, 0.8, -0.6], max: 400, tau: 0.06 },
-  { name: 'backL', r: [-0.18, 0.1, 0.2], n: [0, 0, -1], max: 600, tau: 0.07 },
-  { name: 'backR', r: [0.18, 0.1, 0.2], n: [0, 0, -1], max: 600, tau: 0.07 },
-  { name: 'shldL', r: [-0.28, 0.36, 0], n: [-0.349, 0.937, 0], max: 200, tau: 0.03 },
-  { name: 'shldR', r: [0.28, 0.36, 0], n: [0.349, 0.937, 0], max: 200, tau: 0.03 },
-  { name: 'hipL', r: [-0.22, -0.32, 0.1], n: [-0.55, 0, -0.835], max: 300, tau: 0.03 },
-  { name: 'hipR', r: [0.22, -0.32, 0.1], n: [0.55, 0, -0.835], max: 300, tau: 0.03 },
+  { name: 'bootL', r: [-0.16, -0.82, 0], n: [0, 1, 0], max: 1300, tau: 0.05 },
+  { name: 'bootR', r: [0.16, -0.82, 0], n: [0, 1, 0], max: 1300, tau: 0.05 },
+  { name: 'palmL', r: [-0.42, 0.02, -0.2], n: [0, 0.8, -0.6], max: 400, tau: 0.05 },
+  { name: 'palmR', r: [0.42, 0.02, -0.2], n: [0, 0.8, -0.6], max: 400, tau: 0.05 },
+  { name: 'backL', r: [-0.18, 0.1, 0.2], n: [0, 0, -1], max: 600, tau: 0.05 },
+  { name: 'backR', r: [0.18, 0.1, 0.2], n: [0, 0, -1], max: 600, tau: 0.05 },
+  { name: 'shldL', r: [-0.28, 0.36, 0], n: [-0.349, 0.937, 0], max: 900, tau: 0.04 },
+  { name: 'shldR', r: [0.28, 0.36, 0], n: [0.349, 0.937, 0], max: 900, tau: 0.04 },
+  { name: 'hipL', r: [-0.22, -0.32, 0.1], n: [-0.55, 0, -0.835], max: 300, tau: 0.04 },
+  { name: 'hipR', r: [0.22, -0.32, 0.1], n: [0.55, 0, -0.835], max: 300, tau: 0.04 },
 ]
 const NT = SUIT_THRUSTERS.length
-const W_FORCE = [1.0, 1.35, 1.05, 1.15, 0.55, 1.05] // rows Fx,Fy,Fz,τx/L,τy/L,τz/L
+// rows Fx,Fy,Fz,τx/L,τy/L,τz/L. Vertical thrust (Fy) and attitude torque outrank
+// lateral force and yaw demand; pitch torque is weighted highest because the
+// pitch thrusters (hips/palms) also push along the body −z axis, so pitching
+// while holding cruise thrust is the most constrained direction.
+const W_FORCE = [0.9, 1.35, 0.6, 8.0, 1.5, 1.5]
 const SUIT_DRY_TOTAL = SUIT_THRUSTERS.reduce((s, t) => s + t.max, 0)
 
 // Allocation matrix B (6 rows × 10 thrusters): force rows n_i, torque rows (r×n)/L.
@@ -89,17 +100,19 @@ function makeP(forceScale: number): number[][] {
   const A: number[][] = Array.from({ length: NT }, () => new Array<number>(NT).fill(0))
   const RHS: number[][] = Array.from({ length: NT }, () => new Array<number>(6).fill(0))
   for (let i = 0; i < NT; i++)
-    for (let j = 0; j < NT; j++)
-      for (let k = 0; k < 6; k++) A[i][j] += B[k][i] * W[k] * W[k] * B[k][j]
+    for (let j = 0; j < NT; j++) for (let k = 0; k < 6; k++) A[i][j] += B[k][i] * W[k] * W[k] * B[k][j]
   for (let i = 0; i < NT; i++) A[i][i] += 0.02
-  for (let i = 0; i < NT; i++)
-    for (let k = 0; k < 6; k++) RHS[i][k] = B[k][i] * W[k] * W[k]
+  for (let i = 0; i < NT; i++) for (let k = 0; k < 6; k++) RHS[i][k] = B[k][i] * W[k] * W[k]
   // Gauss-Jordan inverse of A times RHS.
   for (let i = 0; i < NT; i++) {
     let piv = i
     for (let j = i + 1; j < NT; j++) if (Math.abs(A[j][i]) > Math.abs(A[piv][i])) piv = j
-    const t = A[i]; A[i] = A[piv]; A[piv] = t
-    const tr = RHS[i]; RHS[i] = RHS[piv]; RHS[piv] = tr
+    const t = A[i]
+    A[i] = A[piv]
+    A[piv] = t
+    const tr = RHS[i]
+    RHS[i] = RHS[piv]
+    RHS[piv] = tr
     const d = A[i][i]
     for (let k = 0; k < NT; k++) A[i][k] /= d
     for (let k = 0; k < 6; k++) RHS[i][k] /= d
@@ -120,49 +133,179 @@ const P_NORMAL = makeP(1)
 const P_TORQUE = makeP(0.12)
 const P = P_NORMAL
 
-const allocScratch = new Float64Array(NT)
-const allocNext = new Float64Array(NT)
-const allocRes = new Float64Array(6)
-// Weighted bounded least squares: projected preconditioned iterations with
-// clamping. `caps` holds per-thruster upper limits (N). Returns residual ratio.
+// The allocator minimises the weighted, regularised least-squares objective
+//     J(u) = ½ Σ_k (W_k (w_k − (Bu)_k))² + ½ λ Σ_i u_i²
+// subject to box limits 0 ≤ u_i ≤ caps_i. J is strictly convex, so the bounded
+// optimum is unique. A clipped pseudo-inverse iteration does not converge to
+// that optimum once any thruster clips (P couples pinned and free thrusters),
+// and an active-set sweep zig-zags on the degenerate thruster table, so the
+// solver is a log-barrier Newton interior-point method: ten continuation
+// levels of μ (each ×0.05) with up to four damped Newton solves of the 10×10
+// Hessian per level. It is deterministic, returns strictly feasible thrusts and
+// lands within ~1e-7 relative KKT error on every demand tested (suit.spec.ts).
+const ALLOC_LAMBDA = 1e-4
+type AllocWeights = { W: number[]; H: number[][] }
+function makeAllocWeights(forceScale: number): AllocWeights {
+  const W = W_FORCE.map((w, k) => (k < 3 ? w * forceScale : w))
+  const H: number[][] = Array.from({ length: NT }, () => new Array<number>(NT).fill(0))
+  for (let i = 0; i < NT; i++)
+    for (let j = 0; j < NT; j++) {
+      let s = 0
+      for (let k = 0; k < 6; k++) s += B[k][i] * W[k] * W[k] * B[k][j]
+      H[i][j] = s
+    }
+  for (let i = 0; i < NT; i++) H[i][i] += ALLOC_LAMBDA
+  return { W, H }
+}
+const ALLOC_WEIGHTS_NORMAL = makeAllocWeights(1)
+const ALLOC_WEIGHTS_TORQUE = makeAllocWeights(0.12)
+
+const allocU = new Float64Array(NT)
+const allocTrial = new Float64Array(NT)
+const allocC = new Float64Array(NT)
+const allocG = new Float64Array(NT)
+const allocStep = new Float64Array(NT)
+const allocMat = new Float64Array(NT * NT)
+const allocRhs = new Float64Array(NT)
+const allocOut = new Float64Array(NT) // latest commanded thrust (targets)
+
+function allocBarrier(caps: ArrayLike<number>, mu: number, x: Float64Array): number {
+  // Barrier objective: ½ uᵀHu − cᵀu − μ Σ (ln u_i + ln(cap_i − u_i)).
+  let j = 0
+  for (let i = 0; i < NT; i++) {
+    let hx = 0
+    for (let k = 0; k < NT; k++) hx += ALLOC_H[i][k] * x[k]
+    j += 0.5 * x[i] * hx - allocC[i] * x[i]
+    if (caps[i] > 0) {
+      const xi = x[i]
+      j -= mu * (Math.log(xi) + Math.log(caps[i] - xi))
+    }
+  }
+  return j
+}
+let ALLOC_H = ALLOC_WEIGHTS_NORMAL.H
+
+// Returns the nominal weighted relative residual of the final thrust.
 export function allocate(
   w: ArrayLike<number>,
   caps: ArrayLike<number>,
   out: Float64Array,
   Mat: number[][] = P,
 ): number {
+  const { W, H } = Mat === P_TORQUE ? ALLOC_WEIGHTS_TORQUE : ALLOC_WEIGHTS_NORMAL
+  ALLOC_H = H
+  let cScale = 0
   for (let i = 0; i < NT; i++) {
     let s = 0
-    for (let k = 0; k < 6; k++) s += Mat[i][k] * w[k]
-    allocScratch[i] = clamp(s, 0, caps[i])
+    for (let k = 0; k < 6; k++) s += B[k][i] * W[k] * W[k] * w[k]
+    allocC[i] = s
+    cScale = Math.max(cScale, Math.abs(s))
   }
-  for (let it = 0; it < 14; it++) {
-    for (let k = 0; k < 6; k++) {
-      let s = w[k]
-      for (let i = 0; i < NT; i++) s -= B[k][i] * allocScratch[i]
-      allocRes[k] = s
+  const scl = Math.max(cScale, 1)
+  // Feasible interior start: the diagonal Newton guess, held off both bounds.
+  for (let i = 0; i < NT; i++) {
+    const cap = caps[i] > 0 ? caps[i] : 0
+    if (cap > 0) {
+      const guess = allocC[i] / H[i][i]
+      allocU[i] = clamp(guess, 0.01 * cap, 0.9 * cap)
+    } else allocU[i] = 0
+  }
+  const mu0 = scl * scl * 1e-3
+  for (let outer = 0; outer < 10; outer++) {
+    const mu = mu0 * Math.pow(0.05, outer)
+    for (let inner = 0; inner < 4; inner++) {
+      // Gradient and barrier-augmented Hessian.
+      for (let i = 0; i < NT; i++) {
+        const cap = caps[i] > 0 ? caps[i] : 0
+        let hx = 0
+        for (let k = 0; k < NT; k++) hx += H[i][k] * allocU[k]
+        if (cap > 0) {
+          const ui = allocU[i]
+          const wi = cap - ui
+          allocG[i] = hx - allocC[i] - mu / ui + mu / wi
+        } else allocG[i] = 0
+        for (let j = 0; j <= i; j++) {
+          const cj = caps[j] > 0 ? caps[j] : 0
+          let h = H[i][j]
+          if (cj <= 0 || cap <= 0) h = i === j ? 1 : 0
+          else if (i === j) {
+            h += mu / (allocU[i] * allocU[i]) + mu / ((cap - allocU[i]) * (cap - allocU[i]))
+          }
+          allocMat[i * NT + j] = h
+        }
+        allocRhs[i] = cap > 0 ? -allocG[i] : 0
+      }
+      // Cholesky solve of the Newton system.
+      for (let i = 0; i < NT; i++)
+        for (let j = 0; j <= i; j++) {
+          let s = allocMat[i * NT + j]
+          for (let k = 0; k < j; k++) s -= allocMat[i * NT + k] * allocMat[j * NT + k]
+          if (i === j) allocMat[i * NT + j] = Math.sqrt(Math.max(s, 1e-300))
+          else allocMat[i * NT + j] = s / allocMat[j * NT + j]
+        }
+      for (let i = 0; i < NT; i++) {
+        let s = allocRhs[i]
+        for (let k = 0; k < i; k++) s -= allocMat[i * NT + k] * allocStep[k]
+        allocStep[i] = s / allocMat[i * NT + i]
+      }
+      for (let i = NT - 1; i >= 0; i--) {
+        let s = allocStep[i]
+        for (let k = i + 1; k < NT; k++) s -= allocMat[k * NT + i] * allocStep[k]
+        allocStep[i] = s / allocMat[i * NT + i]
+      }
+      let gd = 0
+      for (let i = 0; i < NT; i++) gd += allocG[i] * allocStep[i]
+      if (!(gd < 0)) break
+      // Largest step that stays strictly inside the box, then backtrack.
+      let alpha = 1
+      for (let i = 0; i < NT; i++) {
+        const cap = caps[i] > 0 ? caps[i] : 0
+        if (cap <= 0) continue
+        if (allocStep[i] > 0) alpha = Math.min(alpha, (0.99 * (cap - allocU[i])) / allocStep[i])
+        else if (allocStep[i] < 0) alpha = Math.min(alpha, (0.99 * -allocU[i]) / allocStep[i])
+      }
+      const f0 = allocBarrier(caps, mu, allocU)
+      let ok = false
+      for (let ls = 0; ls < 30; ls++) {
+        for (let i = 0; i < NT; i++) {
+          const cap = caps[i] > 0 ? caps[i] : 0
+          allocTrial[i] = clamp(allocU[i] + alpha * allocStep[i], 0, cap)
+        }
+        if (allocBarrier(caps, mu, allocTrial) <= f0 + 1e-4 * alpha * gd) {
+          ok = true
+          break
+        }
+        alpha *= 0.5
+      }
+      if (!ok) break
+      let moved = 0
+      for (let i = 0; i < NT; i++) {
+        moved = Math.max(moved, Math.abs(allocTrial[i] - allocU[i]))
+        allocU[i] = allocTrial[i]
+      }
+      if (moved < 1e-10 * scl) break
     }
-    let changed = false
-    for (let i = 0; i < NT; i++) {
-      let d = 0
-      for (let k = 0; k < 6; k++) d += Mat[i][k] * allocRes[k]
-      const v = clamp(allocScratch[i] + d, 0, caps[i])
-      if (Math.abs(v - allocScratch[i]) > 1e-12) changed = true
-      allocNext[i] = v
-    }
-    for (let i = 0; i < NT; i++) allocScratch[i] = allocNext[i]
-    if (!changed) break
+  }
+  for (let i = 0; i < NT; i++) {
+    const cap = caps[i] > 0 ? caps[i] : 0
+    let v = allocU[i]
+    // Snap values that the barrier has driven to the bounds.
+    if (v < 1e-7 * (1 + cap)) v = 0
+    else if (v > cap * (1 - 1e-9)) v = cap
+    allocOut[i] = clamp(v, 0, cap)
+    out[i] = allocOut[i]
   }
   let num = 0,
     den = 0
   for (let k = 0; k < 6; k++) {
     let s = 0
-    for (let i = 0; i < NT; i++) s += B[k][i] * allocScratch[i]
+    for (let i = 0; i < NT; i++) s += B[k][i] * allocOut[i]
+    // Telemetry residual always uses the nominal weighting so the HUD warning
+    // is comparable between normal and torque-priority solves.
     const e = (w[k] - s) * W_FORCE[k]
     num += e * e
     den += (w[k] * W_FORCE[k]) ** 2
   }
-  for (let i = 0; i < NT; i++) out[i] = allocScratch[i]
   return den > 1e-12 ? Math.sqrt(num / den) : 0
 }
 
@@ -172,15 +315,55 @@ export function speedOfSound(y: number) {
   return Math.sqrt(1.4 * 287.05 * T)
 }
 
+// Rigid-body angular acceleration for the diagonal inertia (IX, IY, IZ) at a
+// frozen wrench: ω̇ = I⁻¹(τ − ω × Iω). Advanced with midpoint RK2 and exported
+// so tests can verify the torque-free invariants (|Iω| and ½ωᵀIω conserved).
+export function advanceOmega(omega: Vector3, tx: number, ty: number, tz: number, dt: number) {
+  const x = omega.x,
+    y = omega.y,
+    z = omega.z
+  const k1x = (tx - (IZ - IY) * y * z) / IX
+  const k1y = (ty - (IX - IZ) * z * x) / IY
+  const k1z = (tz - (IY - IX) * x * y) / IZ
+  const mx = x + 0.5 * dt * k1x,
+    my = y + 0.5 * dt * k1y,
+    mz = z + 0.5 * dt * k1z
+  const k2x = (tx - (IZ - IY) * my * mz) / IX
+  const k2y = (ty - (IX - IZ) * mz * mx) / IY
+  const k2z = (tz - (IY - IX) * mx * my) / IZ
+  omega.set(x + dt * k2x, y + dt * k2y, z + dt * k2z)
+}
+
 // Scratch objects (module-level, reused) — hot-path allocation free.
-const qYaw = new Quaternion(), qLean = new Quaternion(), qBank = new Quaternion()
-const qDes = new Quaternion(), qInv = new Quaternion(), qErr = new Quaternion()
-const vA = new Vector3(), vB = new Vector3(), vC = new Vector3()
-const vFwd = new Vector3(), vRight = new Vector3(), vUp = new Vector3(), vF = new Vector3()
-const vFb = new Vector3(), vW = new Vector3(), vDrag = new Vector3()
-const vH = new Vector3(), vDes = new Vector3(), vTmp = new Vector3(), vAb = new Vector3()
-const wDes = new Float64Array(6), capsScratch = new Float64Array(NT)
-const AX = new Vector3(1, 0, 0), AY = new Vector3(0, 1, 0), AZ = new Vector3(0, 0, 1)
+const qYaw = new Quaternion(),
+  qLean = new Quaternion(),
+  qBank = new Quaternion()
+const qDes = new Quaternion(),
+  qInv = new Quaternion(),
+  qErr = new Quaternion()
+const vA = new Vector3(),
+  vB = new Vector3(),
+  vC = new Vector3()
+const vFwd = new Vector3(),
+  vRight = new Vector3(),
+  vUp = new Vector3(),
+  vF = new Vector3()
+const vFb = new Vector3(),
+  vW = new Vector3(),
+  vDrag = new Vector3()
+const vH = new Vector3(),
+  vDes = new Vector3(),
+  vTmp = new Vector3(),
+  vAb = new Vector3()
+const wDes = new Float64Array(6),
+  capsScratch = new Float64Array(NT)
+const AX = new Vector3(1, 0, 0),
+  AY = new Vector3(0, 1, 0),
+  AZ = new Vector3(0, 0, 1)
+// Body collision spheres: x, y, z offsets from the CG and radius (m), from
+// head to pelvis. Landing envelope limits (m/s, rad).
+const BODY_SPHERES = [0, 0.62, 0, 0.3, 0, 0.15, 0, 0.4, 0, -0.35, 0, 0.34]
+const LAND_LIMITS = { sink: 4.0, gs: 7.0, tilt: 18 * (Math.PI / 180), slope: 15 * (Math.PI / 180) }
 
 type Landing = 'air' | 'ready' | 'bounce' | 'locked'
 
@@ -249,12 +432,12 @@ export class SuitFlight implements Flyer {
   idle = false
   landing: Landing = 'air'
   sat = 0
+  private boostLock = false
   private anchorX = 0
   private anchorZ = 0
   private altAnchor = 0
   private hoverAnchor = true
   private bounceUntil = -1
-  private lastTime = -1
   get plane() {
     return SUIT
   }
@@ -272,7 +455,8 @@ export class SuitFlight implements Flyer {
 
   // ----- helpers -----------------------------------------------------------
   private headingVectors() {
-    const s = Math.sin(this.yaw), c = Math.cos(this.yaw)
+    const s = Math.sin(this.yaw),
+      c = Math.cos(this.yaw)
     vH.set(s, 0, -c) // forward on the horizontal plane
     vRight.set(c, 0, s)
   }
@@ -326,16 +510,17 @@ export class SuitFlight implements Flyer {
     this.landingRate = this.landingOffset = 0
     this.omega.set(0, 0, 0)
     this.vel.set(0, 0, 0)
+    this.sfW.set(0, G, 0)
     this.orientation.identity()
     this.fwdIn = this.strafeIn = this.liftIn = this.yawIn = this.brakeIn = 0
     this.rollInput = 0
     this.charge = 1
     this.boostVis = 0
+    this.boostLock = false
     this.idle = false
     this.landing = 'air'
     this.sat = 0
     this.bounceUntil = -1
-    this.lastTime = 0
     this._bounced = false
     this.thrust.fill(0)
     const s = strips[field]
@@ -387,7 +572,6 @@ export class SuitFlight implements Flyer {
     this.orientation.setFromAxisAngle(AY, -this.yaw)
     this.vel.set(Math.sin(this.yaw) * 65, 0, -Math.cos(this.yaw) * 65)
     this.time = time
-    this.lastTime = time
     this.speed = 65
     this.agl = this.pos.y - SUIT.gear - Math.max(0, this.world.height(this.pos.x, this.pos.z))
     this.primeTrim()
@@ -402,7 +586,10 @@ export class SuitFlight implements Flyer {
     const hsp = Math.hypot(this.vel.x, this.vel.z)
     vFwd.set(0, 0, -1).applyQuaternion(this.orientation)
     const heading = Math.atan2(vFwd.x, -vFwd.z)
-    this.bank = Math.atan2(-vRight.set(1, 0, 0).applyQuaternion(this.orientation).y, vUp.set(0, 1, 0).applyQuaternion(this.orientation).y)
+    this.bank = Math.atan2(
+      -vRight.set(1, 0, 0).applyQuaternion(this.orientation).y,
+      vUp.set(0, 1, 0).applyQuaternion(this.orientation).y,
+    )
     this.gamma = Math.asin(clamp(this.vel.y / Math.max(this.speed, 1e-3), -1, 1))
     this.course = hsp > 2 ? Math.atan2(this.vel.x, -this.vel.z) : heading
   }
@@ -416,7 +603,7 @@ export class SuitFlight implements Flyer {
       sum += this.thrust[i]
     }
     s.thrust = clamp(sum / SUIT_DRY_TOTAL, 0, 4)
-    this.engine = s.thrust
+    this.engine = clamp(s.thrust, 0, 1)
     this.throttle = clamp(s.thrust, 0, 1)
     s.boost = this.boostVis
     this.burner = this.boostVis
@@ -430,13 +617,13 @@ export class SuitFlight implements Flyer {
     s.omegaZ = this.omega.z
     s.speedOfSound = speedOfSound(this.pos.y)
     s.mach = this.speed / s.speedOfSound
-    const aRaw = (this.vel.y - this.prevVelY) / Math.max(this.lastDt, 1e-6)
-    s.gLoad = clamp(1 + aRaw / G, -6, 12)
+    // Load factor along the body up-axis from the non-gravity specific force:
+    // 1 g in hover, > 1 under thrust/braking, ~0 in free fall.
+    s.gLoad = clamp(this.sfW.dot(vUp.set(0, 1, 0).applyQuaternion(this.orientation)) / G, -6, 12)
     this.load = s.gLoad
   }
   private boostingActive = false
-  private prevVelY = 0
-  private lastDt = DT
+  private readonly sfW = new Vector3() // specific force (thrust + aero) / mass
 
   // ----- aerodynamics -------------------------------------------------------
   private aerodynamic(force: Vector3) {
@@ -446,43 +633,42 @@ export class SuitFlight implements Flyer {
     // Body-frame velocity.
     vA.copy(this.vel).applyQuaternion(qInv.copy(this.orientation).invert())
     const vmag = this.speed
-    // Pose blend: cruise streamlining from forward speed along the heading
-    // (pose, not attitude: a leaned body still streams along its long axis);
-    // airbrake from brake.
-    const vf = this.vel.x * Math.sin(this.yaw) - this.vel.z * Math.cos(this.yaw)
-    const sf = smooth(8, 30, vf)
-    const ab = clamp(this.brakeIn, 0, 1)
-    const base = [0.72, 0.18, 0.72]
-    const cruise = [0.42, 0.2, 0.2]
-    const airbrake = [1.05, 0.95, 1.0]
-    const mach = vmag / speedOfSound(this.pos.y)
-    const tf = 1 + 0.75 * smooth(0.62, 1.05, mach)
-    const comp = [vA.x, vA.y, vA.z]
+    // Pose weights — the same drivers as the animation: cruise streamlining
+    // rises over 7–24 m/s horizontal speed, the airbrake flare over brake
+    // 0.12–0.72. Drag is anisotropic per body axis plus a transonic rise.
+    const hsp = Math.hypot(this.vel.x, this.vel.z)
+    const sf = smooth(7, 24, hsp)
+    // The spread airbrake pose blooms below ~85 m/s (fades out by 45 m/s): at
+    // high speed the suit keeps its streamlined pose so braking stays inside
+    // the regulated deceleration target instead of hitting a drag wall.
+    const ab = smooth(0.12, 0.72, this.brakeIn) * (1 - smooth(45, 85, hsp))
+    const tf = 1 + 0.62 * smooth(0.62, 1.05, vmag / speedOfSound(this.pos.y))
+    const q = -0.5 * rho * vmag * tf
     for (let k = 0; k < 3; k++) {
-      let c = base[k] + (cruise[k] - base[k]) * sf
-      c += (airbrake[k] - c) * ab
-      const f = -0.5 * rho * vmag * c * tf * comp[k]
-      if (k === 0) vAb.x = f
-      else if (k === 1) vAb.y = f
-      else vAb.z = f
+      let c = DRAG_BASE[k] + (DRAG_CRUISE[k] - DRAG_BASE[k]) * sf
+      c += (DRAG_BRAKE[k] - c) * ab
+      vAb.setComponent(k, q * c * vA.getComponent(k))
     }
     vA.copy(vAb).applyQuaternion(this.orientation)
     force.copy(vA)
-    // Idle glide lift: a belly-down body at an angle of attack to its fall
-    // develops body lift perpendicular to the airflow (flattens dives and
-    // gives a controllable forward glide when leaned into the fall).
-    if (this.idle && vmag > 6 && this.vel.y < 2) {
-      const down = clamp(-vFwd.set(0, 0, -1).applyQuaternion(this.orientation).y, 0, 1)
-      const alpha = Math.asin(down)
-      const cl = 0.9 * Math.sin(2 * alpha)
-      const lift = 0.5 * rho * vmag * vmag * 0.34 * cl
-      if (lift > 0) {
-        // Lift direction: perpendicular to velocity in the vertical plane,
-        // oriented forward/up for a forward-leaning body.
-        vA.copy(this.vel).multiplyScalar(1 / vmag) // vhat (world)
-        vB.set(Math.cos(this.yaw), 0, Math.sin(this.yaw)) // heading right
-        vAb.crossVectors(vB, vA).normalize()
-        force.addScaledVector(vAb, lift)
+    // Spread-pose body lift: falling with the body tilted nose-down, the torso
+    // acts as a bluff lifting surface (cl = CL sin 2α, peak L/D ≈ 1.5) that
+    // turns a dive into a forward glide. The weight follows the spread pose
+    // (full sink) continuously, so re-lighting the lifters fades it out without
+    // a step; upright hover has zero angle of attack and therefore no lift.
+    const spread = smooth(-0.55, -0.95, this.liftIn)
+    if (spread > 0.001 && vmag > 4) {
+      const down = -vFwd.set(0, 0, -1).applyQuaternion(this.orientation).y
+      if (down > 0.04) {
+        const alpha = Math.asin(clamp(down, 0, 1))
+        const lift = 0.5 * rho * vmag * vmag * LIFT_AREA * LIFT_CL * Math.sin(2 * alpha) * spread
+        if (lift > 0) {
+          // Lift direction: perpendicular to velocity, in the vertical plane
+          // through the heading (forward/up for a forward-leaning body).
+          vA.copy(this.vel).multiplyScalar(1 / vmag) // vhat (world)
+          vAb.crossVectors(vRight, vA).normalize()
+          force.addScaledVector(vAb, lift)
+        }
       }
     }
   }
@@ -490,11 +676,8 @@ export class SuitFlight implements Flyer {
   // ----- main tick -----------------------------------------------------------
   step(input: Command, dt = DT) {
     if (this.crash) return
-    if (this.time < this.lastTime - 1e-6) this.lastTime = this.time // safety
     this.sync()
-    this.lastDt = dt
     this.time += dt
-    this.prevVelY = this.vel.y
     // Smoothed pilot demands.
     this.fwdIn = damp(this.fwdIn, clamp(input.pitch ?? 0, -1, 1), 10, dt)
     this.strafeIn = damp(this.strafeIn, clamp(input.strafe ?? 0, -1, 1), 10, dt)
@@ -502,18 +685,31 @@ export class SuitFlight implements Flyer {
     this.yawIn = damp(this.yawIn, clamp(input.yaw ?? 0, -1, 1), 10, dt)
     this.brakeIn = damp(this.brakeIn, input.brake ? 1 : 0, 12, dt)
     this.rollInput = this.strafeIn
-    // Boost capacitor.
+    // Boost capacitor with a depleted latch: a burn that empties the capacitor
+    // stays off — even while the button is held through the recharge — until
+    // the pilot releases it with at least 20 % charge back, so holding Boost
+    // cannot duty-cycle on the recharge.
+    if (this.charge <= 0.001) this.boostLock = true
+    else if (this.boostLock && !input.stunt && this.charge >= 0.2) this.boostLock = false
+    // Overdrive only engages under forward demand — holding Boost while
+    // hovering must not drain the capacitor.
     this.boostingActive =
-      !!input.stunt && !this.ground && this.charge > 0.04 && this.liftIn > -0.9
+      !!input.stunt &&
+      !this.ground &&
+      !this.boostLock &&
+      this.charge > 0 &&
+      this.liftIn > -0.9 &&
+      this.fwdIn > 0.15
     if (this.boostingActive) this.charge = Math.max(0, this.charge - dt / BOOST_DRAIN)
-    else this.charge = Math.min(1, this.charge + (dt / BOOST_RECHARGE) * (this.charge < 1 ? 1 : 0))
+    else this.charge = Math.min(1, this.charge + dt / BOOST_RECHARGE)
     this.boostVis = damp(this.boostVis, this.boostingActive ? 1 : 0, 9, dt)
 
     if (this.ground) this.groundStep(dt)
     else this.fly(dt)
 
     // World seam wrap (adjust interpolation endpoints with the position).
-    const x = wrap(this.pos.x), z = wrap(this.pos.z)
+    const x = wrap(this.pos.x),
+      z = wrap(this.pos.z)
     this.previous.x += x - this.pos.x
     this.previous.z += z - this.pos.z
     this.pos.x = x
@@ -532,24 +728,25 @@ export class SuitFlight implements Flyer {
     this.agl = 0
     this.vel.set(0, 0, 0)
     this.omega.set(0, 0, 0)
+    // Yaw on the ground (before the orientation is rebuilt from it).
+    this.yaw = wrapAngle(this.yaw + this.yawIn * 0.9 * dt)
     this.orientation.setFromAxisAngle(AY, -this.yaw)
     this.idle = false
     this.landing = this.landed ? 'locked' : 'air'
-    // Yaw on the ground.
-    this.yaw = wrapAngle(this.yaw + this.yawIn * 0.9 * dt)
+    this.sfW.set(0, G, 0)
     this.headingVectors()
     if (this.liftIn > 0.45) {
       // Vertical launch wrench (upright) through the same allocator.
-      vFb.set(0, MASS * G * (1.02 + 0.35 * Math.max(0, this.liftIn - 0.45)), 0).applyQuaternion(
-        qInv.copy(this.orientation).invert(),
-      )
+      vFb
+        .set(0, MASS * G * (1.02 + 0.35 * Math.max(0, this.liftIn - 0.45)), 0)
+        .applyQuaternion(qInv.copy(this.orientation).invert())
       wDes[0] = vFb.x
       wDes[1] = vFb.y
       wDes[2] = vFb.z
       wDes[3] = wDes[4] = wDes[5] = 0
       for (let i = 0; i < NT; i++) capsScratch[i] = SUIT_THRUSTERS[i].max
-      this.sat = allocate(wDes, capsScratch, allocScratch)
-      this.spool(allocScratch, dt)
+      this.sat = allocate(wDes, capsScratch, allocOut)
+      this.spool(allocOut, dt)
       let fy = 0
       for (let i = 0; i < NT; i++) fy += B[1][i] * this.thrust[i]
       if (fy > MASS * G) {
@@ -567,7 +764,7 @@ export class SuitFlight implements Flyer {
     } else {
       // Idle on the ground: thrusters wind down.
       this.sat = 0
-      this.spool(allocScratch.fill(0), dt)
+      this.spool(allocOut.fill(0), dt)
     }
   }
 
@@ -590,38 +787,42 @@ export class SuitFlight implements Flyer {
     // Yaw.
     this.yaw = wrapAngle(this.yaw + this.yawIn * YAW_RATE * dt)
 
+    // --- idle free-fall mode (set before aero so lift/drag use it this tick) ---
+    this.idle = this.liftIn <= -0.9 && !this.ground
     // --- aerodynamic forces (used as feed-forward) ---
     this.aerodynamic(vDrag)
 
-    // --- idle free-fall mode ---
-    this.idle = this.liftIn <= -0.9 && !this.ground
     const hsp = Math.hypot(this.vel.x, this.vel.z)
 
     // Precision blend near the ground at low speed (fades with altitude and speed).
     const precision = (1 - smooth(6, 14, agl)) * (1 - smooth(6, 16, hsp))
     // --- desired acceleration (assist) ---
     const aDes = vTmp.set(0, 0, 0)
+    const braking = this.brakeIn > 0.5
     if (this.idle) {
       // Lifters idle: attitude stabilisers only, gravity rules.
     } else {
-      const hCap = this.boostingActive
-        ? A_H_BOOST
-        : this.brakeIn > 0.5
-          ? A_H_BRAKE
-          : A_H
-      const vMax = (this.boostingActive && this.fwdIn > 0.05 ? V_BOOST : V_DRY) *
-        (1 - precision * 0.85)
+      const hCap = this.boostingActive ? A_H_BOOST : braking ? A_H_BRAKE : A_H
+      const vMax = (this.boostingActive && this.fwdIn > 0.05 ? V_BOOST : V_DRY) * (1 - precision * 0.85)
       // Brake overrides horizontal stick demand: it is always a hard stop.
-      const neutralH =
-        this.brakeIn > 0.5 || (Math.abs(this.fwdIn) < 0.05 && Math.abs(this.strafeIn) < 0.05)
-      let ax = 0, az = 0
+      const neutralH = braking || (Math.abs(this.fwdIn) < 0.05 && Math.abs(this.strafeIn) < 0.05)
+      let ax = 0,
+        az = 0
       if (neutralH) {
         if (hsp > 1.5) {
           // Stopping: velocity damping only, the hold point follows until nearly still.
           this.anchorX = this.pos.x
           this.anchorZ = this.pos.z
-          ax = clamp(-this.vel.x * 3.4, -hCap, hCap)
-          az = clamp(-this.vel.z * 3.4, -hCap, hCap)
+          if (braking) {
+            // Regulated stop: target a capped deceleration straight along −v̂;
+            // the thrust demand below supplies whatever the airbrake drag does not.
+            const decel = Math.min(hsp * K_BRAKE, A_H_BRAKE)
+            ax = (-this.vel.x / hsp) * decel
+            az = (-this.vel.z / hsp) * decel
+          } else {
+            ax = clamp(-this.vel.x * 3.4, -hCap, hCap)
+            az = clamp(-this.vel.z * 3.4, -hCap, hCap)
+          }
         } else {
           // Position anchor hold, wrap-aware.
           const dx = wrap(this.anchorX - this.pos.x)
@@ -648,13 +849,14 @@ export class SuitFlight implements Flyer {
           this.altAnchor = this.pos.y
           this.hoverAnchor = true
         }
-        aDes.y = clamp((this.altAnchor - this.pos.y) * 1.6 - this.vel.y * 4.2, -A_DOWN, A_UP)
+        aDes.y = clamp((this.altAnchor - this.pos.y) * 1.6 - this.vel.y * 4.6, -A_DOWN, A_UP)
       } else {
+        // Vertical stick commands a climb/sink rate target (weighty, capped and
+        // always recoverable), not an open-ended acceleration.
         this.hoverAnchor = false
         this.altAnchor = this.pos.y
-        const capUp = A_UP * (1 - precision * 0.5)
-        const capDown = A_DOWN * (1 - precision * 0.75)
-        aDes.y = this.liftIn > 0 ? this.liftIn * capUp : this.liftIn * capDown
+        const vyTarget = this.liftIn > 0 ? this.liftIn * V_CLIMB : this.liftIn * V_SINK
+        aDes.y = clamp((vyTarget - this.vel.y) * 3.2, -A_DOWN, A_UP)
       }
       // Precision descent governor near the ground at low speed: caps the sink
       // rate along a gentle curve and auto-flares so slow landings settle
@@ -674,17 +876,16 @@ export class SuitFlight implements Flyer {
     }
 
     // --- desired thrust force (world) ---
-    // F_thrust = m*(aDes - g) - F_drag
+    // F_thrust = m*(aDes - g) - F_drag. Drag is compensated in feed-forward so
+    // the net acceleration is exactly the commanded aDes (brake included).
     vF.set(0, 0, 0)
     if (!this.idle) {
       vF.set(aDes.x * MASS - vDrag.x, (aDes.y + G) * MASS - vDrag.y, aDes.z * MASS - vDrag.z)
-      if (this.brakeIn > 0.5 && hsp > 1.5) {
-        // Brake: direct backward thrust (airbrake drag adds on top; do not cancel it).
-        const k = 1200 / hsp
-        vF.x = -this.vel.x * k
-        vF.z = -this.vel.z * k
-      }
-      // Ceiling hard cap: no upward force past 5400 m (and clamp y later).
+      // Never ask the thrusters for more force than they can plausibly make:
+      // a saturated demand would corrupt attitude control.
+      const fcap = this.boostingActive ? F_CAP_BOOST : F_CAP_DRY
+      const fmag = vF.length()
+      if (fmag > fcap) vF.multiplyScalar(fcap / fmag)
     }
     // --- attitude target ---
     let lean = 0,
@@ -697,6 +898,23 @@ export class SuitFlight implements Flyer {
       if (m > lim) {
         lean *= lim / m
         bank *= lim / m
+      }
+    } else if (braking && !this.boostingActive) {
+      // Brake attitude is aimed from the acceleration command itself. Aiming it
+      // from the drag-perturbed force demand would close a positive-feedback
+      // loop at high speed (more lean -> more drag -> more lean command).
+      // At speed the suit also lies flat with the thrusters reversed (streamlined
+      // long axis into the airflow); the upright flare takes over as it slows.
+      const ahF = aDes.x * vH.x + aDes.z * vH.z
+      const ahR = aDes.x * vRight.x + aDes.z * vRight.z
+      const aMag = Math.hypot(ahF, ahR)
+      const want = Math.atan2(aMag, G)
+      const fast = smooth(35, 90, hsp)
+      const maxTilt = TILT_MAX * (1 - 0.72 * precision)
+      const mag = Math.min(maxTilt, want + (maxTilt - want) * fast)
+      if (want > 1e-4) {
+        lean = Math.atan2(ahF, G) * (mag / want)
+        bank = Math.atan2(ahR, G) * (mag / want)
       }
     } else {
       const ff = vF.dot(vH),
@@ -725,10 +943,12 @@ export class SuitFlight implements Flyer {
     const errX = qErr.x * kScale,
       errY = qErr.y * kScale,
       errZ = qErr.z * kScale
-    let wx = errX * 4.6,
-      wy = errY * 4.6,
-      wz = errZ * 6
-    const wMax = precision > 0.5 ? 0.8 : 1.7
+    // Attitude gains sized to stay well inside the thruster spool lag and
+    // torque authority (loop bandwidth ~4 rad/s, damping ratio ~0.7).
+    let wx = errX * 2.8,
+      wy = errY * 2.4,
+      wz = errZ * 3.4
+    const wMax = precision > 0.5 ? 0.7 : 1.9
     const wm = Math.hypot(wx, wy, wz)
     if (wm > wMax) {
       const k = wMax / wm
@@ -738,9 +958,9 @@ export class SuitFlight implements Flyer {
     }
     // Rate controller, with per-axis acceleration limits sized to the available
     // torque authority (pitch nose-down is stronger than nose-up).
-    let ax2 = 10 * (wx - this.omega.x),
-      ay2 = 8 * (wy - this.omega.y),
-      az2 = 12 * (wz - this.omega.z)
+    let ax2 = 8.0 * (wx - this.omega.x),
+      ay2 = 7.5 * (wy - this.omega.y),
+      az2 = 9.0 * (wz - this.omega.z)
     const lim = precision > 0.5 ? 0.35 : 1
     ax2 = clamp(ax2, -14 * lim, 9 * lim)
     ay2 = clamp(ay2, -12 * lim, 12 * lim)
@@ -756,16 +976,22 @@ export class SuitFlight implements Flyer {
     // --- wrench to body frame & allocate ---
     if (this.idle) vF.set(0, 0, 0)
     vFb.copy(vF).applyQuaternion(qInv)
-    wDes[0] = vFb.x
-    wDes[1] = vFb.y
-    wDes[2] = vFb.z
+    // Keep the force demand feasible while the attitude is still slewing: when
+    // the body is far from its commanded attitude, push only along the body
+    // up-axis (the direction the main lifters can actually deliver) and let the
+    // vectoring thrusters blend in the lateral component as the body aligns.
+    const alignW = 1 - smooth(0.3, 0.7, ang)
+    const alongUp = Math.max(0, vFb.y)
+    wDes[0] = vFb.x * alignW
+    wDes[1] = alongUp + (vFb.y - alongUp) * alignW
+    wDes[2] = vFb.z * alignW
     wDes[3] = tx / L
     wDes[4] = ty / L
     wDes[5] = tz / L
     const cap = this.boostingActive ? BOOST_MULT : 1
     for (let i = 0; i < NT; i++) capsScratch[i] = SUIT_THRUSTERS[i].max * cap
-    this.sat = allocate(wDes, capsScratch, allocScratch, ang > 0.45 ? P_TORQUE : P_NORMAL)
-    this.spool(allocScratch, dt)
+    this.sat = allocate(wDes, capsScratch, allocOut, ang > 0.45 ? P_TORQUE : P_NORMAL)
+    this.spool(allocOut, dt)
 
     // --- actual wrench from spooled thrusters ---
     let fbx = 0,
@@ -784,16 +1010,21 @@ export class SuitFlight implements Flyer {
       tbz += B[5][i] * t * L
     }
     vW.set(fbx, fby, fbz).applyQuaternion(this.orientation).add(vDrag)
+    // Ground effect: within 2.5 m AGL the downwash cushion adds up to 12 % to
+    // the lifters' upward thrust (fades smoothly; form drag is untouched).
+    if (agl > 0 && agl < GE_RANGE) {
+      const liftUp = Math.max(0, fby) * vUp.set(0, 1, 0).applyQuaternion(this.orientation).y
+      if (liftUp > 0) vW.y += GE_BONUS * (1 - smooth(0, GE_RANGE, agl)) * liftUp
+    }
+    this.sfW.copy(vW).multiplyScalar(1 / MASS) // specific force (non-gravity)
     // integrate translation (semi-implicit)
     this.vel.x += (vW.x / MASS) * dt
     this.vel.y += (vW.y / MASS - G) * dt
     this.vel.z += (vW.z / MASS) * dt
     if (this.pos.y > 5400) this.vel.y = Math.min(this.vel.y, 0)
     this.pos.addScaledVector(this.vel, dt)
-    // integrate rotation (body frame)
-    this.omega.x += ((tbx - gx) / IX) * dt
-    this.omega.y += ((tby - gy) / IY) * dt
-    this.omega.z += ((tbz - gz) / IZ) * dt
+    // integrate rotation (body frame): midpoint RK2 at the frozen wrench
+    advanceOmega(this.omega, tbx, tby, tbz, dt)
     const wmag = this.omega.length()
     if (wmag > 6) this.omega.multiplyScalar(6 / wmag)
     // quaternion exponential map
@@ -805,7 +1036,10 @@ export class SuitFlight implements Flyer {
     vA.set(hx * s, hy * s, hz * s) // vector part of incremental quaternion (w=cos ha)
     vB.copy(vA)
     const qw = Math.cos(ha)
-    const ox = this.orientation.x, oy = this.orientation.y, oz = this.orientation.z, ow = this.orientation.w
+    const ox = this.orientation.x,
+      oy = this.orientation.y,
+      oz = this.orientation.z,
+      ow = this.orientation.w
     this.orientation.set(
       ow * vB.x + ox * qw + oy * vB.z - oz * vB.y,
       ow * vB.y - ox * vB.z + oy * qw + oz * vB.x,
@@ -821,31 +1055,29 @@ export class SuitFlight implements Flyer {
   // --- landing / crash detection ----------------------------------------------
   private contact() {
     const pos = this.pos
-    const hAt = (x: number, z: number) => this.world.height(x, z)
-    const h = hAt(pos.x, pos.z)
+    const h = this.world.height(pos.x, pos.z)
     const surface = Math.max(0, h)
     this.agl = pos.y - SUIT.gear - surface
-    // Obstacle / body sphere collision (checks a mid sample at high speed to reduce tunnelling).
-    const spheres: [number, number, number, number][] = [
-      [0, 0.62, 0, 0.3],
-      [0, 0.15, 0, 0.4],
-      [0, -0.35, 0, 0.34],
-    ]
-    const steps = this.speed > 60 ? 3 : 1
+    // Swept body spheres (head, torso, pelvis) against terrain and obstacles.
+    // Sub-steps scale with distance travelled so fast runs cannot tunnel.
+    const steps = clamp(Math.ceil((this.speed * DT) / 0.45), 1, 12)
     for (let sp = 1; sp <= steps; sp++) {
-      vA.lerpVectors(this.previous, pos, sp / steps)
-      // orientation blends between previous and current
-      vB.set(0, 0, 0)
-      for (const [ox, oy, oz, r] of spheres) {
+      const f = sp / steps
+      vA.lerpVectors(this.previous, pos, f)
+      for (let s = 0; s < BODY_SPHERES.length; s += 4) {
+        const ox = BODY_SPHERES[s],
+          oy = BODY_SPHERES[s + 1],
+          oz = BODY_SPHERES[s + 2],
+          r = BODY_SPHERES[s + 3]
         vC.set(ox, oy, oz).applyQuaternion(this.orientation).add(vA)
         const hit = this.world.hit(vC.x, vC.y, vC.z, r)
         if (hit) {
           this.crash = hit
           return
         }
-        const ground = Math.max(0, hAt(vC.x, vC.z))
-        if (vC.y - r < ground) {
-          this.crash = h <= 0.05 && ground <= 0 ? 'Water contact' : 'Terrain contact'
+        const hg = this.world.height(vC.x, vC.z)
+        if (vC.y - r < Math.max(0, hg)) {
+          this.crash = hg <= 0 ? 'Water contact' : 'Terrain contact'
           return
         }
       }
@@ -856,34 +1088,36 @@ export class SuitFlight implements Flyer {
       return
     }
     if (this.agl > 0) {
-      // Landing readiness for HUD/tests when close and gentle.
-      if (this.agl < 6 && this.vel.y > -4 && Math.hypot(this.vel.x, this.vel.z) < 7 && this.bank < 0.32)
-        if (this.landing === 'air') this.landing = 'ready'
+      // Landing readiness for HUD/tests: close to the surface, gentle and level
+      // and over land that is flat enough to stand on.
+      if (this.agl < 6) {
+        const upY = vUp.set(0, 1, 0).applyQuaternion(this.orientation).y
+        const tiltNow = Math.acos(clamp(upY, -1, 1))
+        const gsNow = Math.hypot(this.vel.x, this.vel.z)
+        if (
+          this.landing === 'air' &&
+          this.vel.y > -LAND_LIMITS.sink &&
+          gsNow < LAND_LIMITS.gs &&
+          tiltNow <= LAND_LIMITS.tilt &&
+          this.terrainSlope(pos.x, pos.z) <= LAND_LIMITS.slope
+        )
+          this.landing = 'ready'
+      }
       if (this.agl > 3) this._bounced = false
       return
     }
     // Feet at the surface.
-    const slope = (() => {
-      const dx = (hAt(pos.x + 2, pos.z) - hAt(pos.x - 2, pos.z)) / 4
-      const dz = (hAt(pos.x, pos.z + 2) - hAt(pos.x, pos.z - 2)) / 4
-      return Math.atan(Math.hypot(dx, dz))
-    })()
+    const slope = this.terrainSlope(pos.x, pos.z)
     const up = vUp.set(0, 1, 0).applyQuaternion(this.orientation)
     const tilt = Math.acos(clamp(up.y, -1, 1))
     const sink = Math.max(0, -this.vel.y)
     const gs = Math.hypot(this.vel.x, this.vel.z)
-    const LIM = { sink: 4.0, gs: 7.0, tilt: 18 * (Math.PI / 180), slope: 15 * (Math.PI / 180) }
-    const hard = (v: number, lim: number) => v > lim * 1.3
+    const L = LAND_LIMITS
     if (h <= 0.05) {
       this.crash = 'Water contact'
       return
     }
-    if (
-      slope <= LIM.slope &&
-      tilt <= LIM.tilt &&
-      sink <= LIM.sink &&
-      gs <= LIM.gs
-    ) {
+    if (slope <= L.slope && tilt <= L.tilt && sink <= L.sink && gs <= L.gs) {
       // Safe landing: stand on the terrain.
       this.landingRate = sink
       this.landed = true
@@ -900,10 +1134,10 @@ export class SuitFlight implements Flyer {
       this.anchorX = pos.x
       this.anchorZ = pos.z
       this.altAnchor = pos.y
+      this.sfW.set(0, G, 0)
       return
     }
-    const severe =
-      slope > LIM.slope || hard(sink, LIM.sink) || hard(gs, LIM.gs) || hard(tilt, LIM.tilt)
+    const severe = slope > L.slope || sink > L.sink * 1.3 || gs > L.gs * 1.3 || tilt > L.tilt * 1.3
     if (!severe && !this._bounced) {
       // Soft-fail band: one forgiving bounce; recovering above 3 m AGL re-arms it.
       this._bounced = true
@@ -921,11 +1155,16 @@ export class SuitFlight implements Flyer {
       this.altAnchor = pos.y
       return
     }
-    // Crash: pick the most descriptive label.
-    if (slope > LIM.slope) this.crash = 'Steep slope'
-    else if (tilt > LIM.tilt && !hard(sink, LIM.sink)) this.crash = 'Tumble'
-    else if (gs > LIM.gs && sink <= LIM.sink) this.crash = 'Tumble'
+    // Crash: pick the most descriptive label (a tumble only when the attitude
+    // or ground speed is well outside the envelope, not for a soft-band retry).
+    if (slope > L.slope) this.crash = 'Steep slope'
+    else if (tilt > L.tilt * 1.3 || gs > L.gs * 1.3) this.crash = 'Tumble'
     else this.crash = 'Hard landing'
+  }
+  private terrainSlope(x: number, z: number) {
+    const dx = (this.world.height(x + 2, z) - this.world.height(x - 2, z)) / 4
+    const dz = (this.world.height(x, z + 2) - this.world.height(x, z - 2)) / 4
+    return Math.atan(Math.hypot(dx, dz))
   }
   private _bounced = false
 }
@@ -942,4 +1181,5 @@ export const SUIT_CONSTANTS = {
   L,
   B,
   P,
+  P_TORQUE,
 }

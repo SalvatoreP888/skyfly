@@ -33,6 +33,11 @@ type Rect = readonly [number, number, number, number]
 const R_TEAL: Rect = [0, 0, 512, 384]
 const R_BONE: Rect = [512, 0, 512, 192]
 const R_NEUT: Rect = [512, 192, 512, 192]
+// Unused bottom strip (y 384..512): dedicated chest nameplate and service-mark
+// panels so the stencils appear once on the torso instead of repeating on every
+// teal shell.
+const R_TAG: Rect = [0, 384, 256, 128]
+const R_MARK: Rect = [256, 384, 256, 128]
 const PAD = 6
 
 function atlasUv(rect: Rect, u: number, v: number): [number, number] {
@@ -126,16 +131,6 @@ function drawAtlas(g: CanvasRenderingContext2D) {
       g.lineTo(x + 24, y + 24)
       g.stroke()
     }
-    g.fillStyle = 'rgba(236,228,206,0.82)'
-    g.font = '700 42px Outfit, sans-serif'
-    g.textAlign = 'left'
-    g.fillText('H1', x0 + 36, y0 + 98)
-    g.font = '600 18px Outfit, sans-serif'
-    g.fillText('HALCYON', x0 + 36, y0 + 122)
-    g.font = '500 12px monospace'
-    g.fillStyle = 'rgba(236,228,206,0.55)'
-    g.fillText('SERVICE PORT 07', x0 + 214, y0 + 338)
-    g.fillText('LIFT VECTOR', x0 + 308, y0 + 214)
     g.fillStyle = 'rgba(232,116,42,0.9)'
     for (let i = 0; i < 5; i++) g.fillRect(x0 + 206 + i * 10, y0 + 250, 4, 14)
     for (let i = 0; i < 60; i++) {
@@ -246,6 +241,60 @@ function drawAtlas(g: CanvasRenderingContext2D) {
       g.lineTo(x + (rand() - 0.5) * 34, y + (rand() - 0.5) * 10)
       g.stroke()
     }
+  }
+  // --- Chest nameplate (R_TAG): teal panel with the H1 / HALCYON stencil -----
+  {
+    const [x0, y0, w, h] = R_TAG
+    const gr = g.createLinearGradient(x0, y0, x0, y0 + h)
+    gr.addColorStop(0, '#1c6763')
+    gr.addColorStop(1, '#15534f')
+    g.fillStyle = gr
+    g.fillRect(x0, y0, w, h)
+    g.strokeStyle = 'rgba(5,32,32,0.6)'
+    g.lineWidth = 2
+    g.strokeRect(x0 + 6, y0 + 6, w - 12, h - 12)
+    g.strokeStyle = 'rgba(150,222,214,0.25)'
+    g.lineWidth = 1
+    g.strokeRect(x0 + 9, y0 + 9, w - 18, h - 18)
+    g.fillStyle = 'rgba(236,228,206,0.88)'
+    g.font = '700 44px Outfit, sans-serif'
+    g.textAlign = 'left'
+    g.fillText('H1', x0 + 24, y0 + 62)
+    g.font = '600 19px Outfit, sans-serif'
+    g.fillText('HALCYON', x0 + 24, y0 + 90)
+    g.fillStyle = '#e8742a'
+    g.fillRect(x0 + 24, y0 + 100, 120, 3)
+    g.font = '500 10px monospace'
+    g.fillStyle = 'rgba(236,228,206,0.6)'
+    g.fillText('SERVICE PORT 07', x0 + 160, y0 + 60)
+    g.fillText('LIFT VECTOR', x0 + 160, y0 + 76)
+  }
+  // --- Service-mark panel (R_MARK): chevrons, ticks and hazard stripes -------
+  {
+    const [x0, y0, w, h] = R_MARK
+    const gr = g.createLinearGradient(x0, y0, x0, y0 + h)
+    gr.addColorStop(0, '#1a615d')
+    gr.addColorStop(1, '#124b48')
+    g.fillStyle = gr
+    g.fillRect(x0, y0, w, h)
+    g.strokeStyle = '#efe5ce'
+    g.lineWidth = 5
+    for (let i = 0; i < 4; i++) {
+      const x = x0 + 24 + i * 20
+      g.beginPath()
+      g.moveTo(x, y0 + 54)
+      g.lineTo(x + 12, y0 + 28)
+      g.lineTo(x + 24, y0 + 54)
+      g.stroke()
+    }
+    g.fillStyle = '#e8742a'
+    g.fillRect(x0 + 24, y0 + 74, 150, 4)
+    for (let i = 0; i < 9; i++) g.fillRect(x0 + 24 + i * 18, y0 + 92, 8, 14)
+    g.fillStyle = 'rgba(236,228,206,0.7)'
+    g.font = '500 11px monospace'
+    g.textAlign = 'left'
+    g.fillText('NO STEP', x0 + 190, y0 + 36)
+    g.fillText('HX-04', x0 + 190, y0 + 52)
   }
 }
 
@@ -362,11 +411,11 @@ function visorGeometry(): T.BufferGeometry {
       for (let j = 0; j <= COLS; j++) {
         const u = j / COLS
         const v = i / ROWS
-        const yb = 0.08 + 0.018 * u
-        const yt = 0.17 - 0.028 * u
+        const yb = 0.062 + 0.022 * u
+        const yt = 0.184 - 0.034 * u
         const y = yb + v * (yt - yb)
-        const x = s * (0.008 + u * 0.08)
-        const z = -0.124 + 0.055 * Math.pow(u, 1.7) - 0.006 * Math.sin(Math.PI * v)
+        const x = s * (0.006 + u * 0.1)
+        const z = -0.121 + 0.064 * Math.pow(u, 1.6) - 0.008 * Math.sin(Math.PI * v)
         pos.push(x, y, z)
       }
     for (let i = 0; i < ROWS; i++)
@@ -383,17 +432,51 @@ function visorGeometry(): T.BufferGeometry {
   return g
 }
 
+// Engineered chest core: an octagonal cyan bezel around a recessed field with
+// a bright vertical split bar and two dimmer flank bars (reads as a machined
+// power cell rather than a plain white disc).
 function coreGeometry(): T.BufferGeometry {
-  const g = new T.CircleGeometry(0.045, 18)
-  g.rotateY(Math.PI)
-  const p = g.getAttribute('position')
+  const pos: number[] = []
   const col: number[] = []
-  for (let i = 0; i < p.count; i++) {
-    if (i === 0) col.push(1, 1, 1)
-    else col.push(0.2, 0.56, 0.62)
+  const idx: number[] = []
+  const add = (g: T.BufferGeometry, cr: number, cg: number, cb: number) => {
+    const base = pos.length / 3
+    const p = g.getAttribute('position')
+    const ix = g.getIndex()
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), 0)
+      col.push(cr, cg, cb)
+    }
+    if (ix) for (let i = 0; i < ix.count; i++) idx.push(base + ix.getX(i))
+    else for (let i = 0; i < p.count; i++) idx.push(base + i)
+    g.dispose()
   }
+  add(new T.RingGeometry(0.033, 0.048, 8, 1), 0.42, 0.9, 0.98)
+  add(new T.CircleGeometry(0.034, 8), 0.04, 0.14, 0.17)
+  const bar = new T.PlaneGeometry(0.012, 0.052)
+  add(bar, 0.8, 0.99, 1.0)
+  for (const s of [-1, 1]) {
+    const flank = new T.PlaneGeometry(0.014, 0.028)
+    flank.translate(s * 0.021, 0, 0)
+    add(flank, 0.34, 0.78, 0.86)
+  }
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(col, 3))
+  g.setIndex(idx)
+  g.rotateY(Math.PI)
   return g
+}
+
+// Helmet visor glass: the shared canopy shader with a teal-cyan tint so the
+// visor reads clearly against the bone helmet and differs from aircraft glass.
+function visorGlass(sky: Sky) {
+  const mat = canopyGlass(sky)
+  mat.fragmentShader = mat.fragmentShader
+    .replace('vec3(.033,.098,.154)', 'vec3(.024,.105,.118)')
+    .replace('vec3(.123,.434,.591)', 'vec3(.13,.52,.57)')
+    .replace('vec3(.45,.54,.6)*smoothstep', 'vec3(.46,.68,.72)*smoothstep')
+  return mat
 }
 
 export function buildSuitGeometry(): {
@@ -410,7 +493,7 @@ export function buildSuitGeometry(): {
     const q = P(J.HIPS)
     loftY(
       q,
-      R_TEAL,
+      R_MARK,
       [
         [-0.165, 0.05, 0.05, 0, -0.01],
         [-0.145, 0.1, 0.085, 0, 0.0],
@@ -464,7 +547,7 @@ export function buildSuitGeometry(): {
     const q = P(J.CHEST)
     loftY(
       q,
-      R_TEAL,
+      R_TAG,
       [
         [0.0, 0.132, 0.1, 0, 0.0],
         [0.045, 0.17, 0.12, 0, -0.004],
@@ -482,7 +565,7 @@ export function buildSuitGeometry(): {
       b.ball(TEAL, s * 0.088, 0.24, -0.104, 0.084, 0.074, 0.048, 10)
       b.ball(BONE, s * 0.138, 0.3, -0.032, 0.06, 0.036, 0.062, 9)
       b.box(ORANGE, s * 0.15, 0.24, -0.112, 0.008, 0.058, 0.008, 0, 0, s * 0.25)
-      b.ball(GRAPHITE, s * 0.2, 0.23, 0.005, 0.07, 0.074, 0.084, 10)
+      b.ball(TEAL, s * 0.195, 0.23, 0.005, 0.064, 0.07, 0.078, 10)
       b.box(BONE, s * 0.15, 0.268, 0.0, 0.055, 0.028, 0.125, 0, 0, -s * 0.25)
       b.box(GRAPH, s * 0.2, 0.13, 0.0, 0.024, 0.09, 0.072)
       b.box(STEEL, s * 0.21, 0.165, 0.0, 0.012, 0.02, 0.06)
@@ -500,8 +583,9 @@ export function buildSuitGeometry(): {
     b.ball(TEAL, 0, 0.345, 0.012, 0.118, 0.045, 0.098, 10)
     b.box(TEAL, 0, 0.342, -0.068, 0.14, 0.048, 0.05, 0.42)
     b.box(GRAPH, 0, 0.338, -0.096, 0.07, 0.03, 0.022, 0.42)
-    // Backpack shell.
-    b.ball(GRAPH, 0, 0.195, 0.132, 0.132, 0.135, 0.072, 12)
+    // Backpack shell: teal aero fairing with a graphite heat-sink spine.
+    b.ball(TEAL, 0, 0.195, 0.124, 0.12, 0.128, 0.066, 12)
+    b.box(GRAPH, 0, 0.195, 0.186, 0.085, 0.15, 0.014)
     b.box(BONE, 0, 0.305, 0.135, 0.15, 0.034, 0.07)
     b.box(ORANGE, 0, 0.305, 0.172, 0.09, 0.012, 0.008)
     b.box(GRAPH, 0, 0.115, 0.115, 0.18, 0.03, 0.05)
@@ -573,7 +657,7 @@ export function buildSuitGeometry(): {
     )
     {
       const b = new Batch()
-      b.ball(BONE, s * 0.088, 0.028, cz, 0.042, 0.078, 0.086, 10)
+      b.ball(TEAL, s * 0.082, 0.028, cz, 0.04, 0.076, 0.086, 10)
       b.box(ORANGE, s * 0.126, 0.036, cz, 0.01, 0.045, 0.012)
       b.rod(BONE, [cx, -0.088, cz], [cx, -0.072, cz], 0.082, 0.09, 14)
       b.ball(GRAPHITE, 0, -0.03, 0, 0.06, 0.06, 0.06, 10)
@@ -600,7 +684,7 @@ export function buildSuitGeometry(): {
       const b = new Batch()
       b.ball(GRAPHITE, 0, -0.292, 0, 0.048, 0.05, 0.05, 10)
       b.ball(GRAPHITE, 0, 0.0, 0, 0.058, 0.058, 0.058, 10)
-      b.ball(BONE, s * 0.04, -0.13, 0.0, 0.032, 0.072, 0.058, 9)
+      b.ball(TEAL, s * 0.036, -0.13, 0.0, 0.032, 0.072, 0.058, 9)
       b.ball(TEAL, 0, -0.295, 0.026, 0.046, 0.052, 0.042, 9)
       b.box(GRAPH, 0, -0.15, 0.056, 0.04, 0.085, 0.018)
       b.box(ORANGE, s * 0.062, -0.095, -0.015, 0.008, 0.03, 0.016)
@@ -624,7 +708,7 @@ export function buildSuitGeometry(): {
     {
       const b = new Batch()
       b.ball(GRAPHITE, 0, 0.0, 0, 0.05, 0.05, 0.05, 10)
-      b.ball(BONE, s * 0.044, -0.115, 0.002, 0.042, 0.088, 0.06, 10)
+      b.ball(TEAL, s * 0.04, -0.115, 0.002, 0.04, 0.086, 0.06, 10)
       b.rod(GRAPH, [0, -0.262, 0], [0, -0.236, 0], 0.052, 0.05, 12)
       b.box(GRAPH, s * 0.058, -0.13, 0.024, 0.02, 0.072, 0.026)
       b.box(ORANGE, s * 0.063, -0.1, -0.02, 0.007, 0.03, 0.014)
@@ -804,8 +888,8 @@ export class SuitModel {
     core.castShadow = false
     core.receiveShadow = false
     this.joints[J.CHEST].add(core)
-    // Split visor glass.
-    const visor = new T.Mesh(geos.visor, canopyGlass(sky))
+    // Split visor glass (teal-tinted variant of the canopy shader).
+    const visor = new T.Mesh(geos.visor, visorGlass(sky))
     visor.frustumCulled = false
     visor.castShadow = false
     visor.receiveShadow = false
@@ -887,6 +971,11 @@ export class SuitModel {
       S('hipL', j[J.HIPS], -0.19, -0.011, 0.132, -0.6, 0, 0.8),
       S('hipR', j[J.HIPS], 0.19, -0.011, 0.132, 0.6, 0, 0.8),
     ]
+  }
+
+  // Pre-compile all VFX shaders (called once at start-up by the view).
+  warm(renderer: T.WebGLRenderer, scene: T.Object3D, camera: T.Camera) {
+    this.fx.warm(renderer, scene, camera)
   }
 
   // Flight restart / crash: clear pose momentum, springs and VFX pools.

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { Vector3 } from 'three'
+import { Quaternion, Vector3 } from 'three'
 import {
   SuitFlight,
   SUIT_THRUSTERS,
   allocate,
   speedOfSound,
+  advanceOmega,
   SUIT_CONSTANTS,
 } from '../src/simulation/suit'
 import { DT, FixedClock, neutral, type Command } from '../src/simulation/flight'
@@ -39,10 +40,11 @@ function run(seconds: number, part: Partial<Command> = {}) {
   const cmd = { ...neutral(), ...part }
   for (let i = 0; i < Math.round(seconds / DT) && !f.crash; i++) integrate(cmd)
 }
-const tilt = (fl: SuitFlight) => {
+const tiltOf = (fl: SuitFlight) => {
   const q = fl.orientation
   return Math.acos(clamp(1 - 2 * (q.x * q.x + q.z * q.z), -1, 1))
 }
+const tilt = () => tiltOf(f)
 function place(x: number, y: number, z: number, yaw = 0) {
   f.reset('free')
   f.pos.set(x, y, z)
@@ -58,21 +60,87 @@ function place(x: number, y: number, z: number, yaw = 0) {
   const caps = new Float64Array(SUIT_THRUSTERS.map((t) => t.max))
   const out = new Float64Array(SUIT_THRUSTERS.length)
   const B = SUIT_CONSTANTS.B
+  // Mirrors W_FORCE in suit.ts (force rows Fx, Fy, Fz; torque rows τx/L, τy/L, τz/L).
+  const W = [0.9, 1.35, 0.6, 8.0, 1.5, 1.5]
+  const LAM = 1e-4
   const rnd = rng(9152)
-  let worst = 0
-  for (let i = 0; i < 600; i++) {
-    const u = SUIT_THRUSTERS.map((t) => rnd() * t.max * 0.85)
-    const w = new Array<number>(6).fill(0)
-    for (let k = 0; k < 6; k++) for (let j = 0; j < u.length; j++) w[k] += B[k][j] * u[j]
-    const res = allocate(w, caps, out)
-    for (let j = 0; j < u.length; j++) assert.ok(out[j] >= -1e-9 && out[j] <= caps[j] + 1e-9)
-    worst = Math.max(worst, res)
-    assert.ok(res < 0.06, `allocator residual ${res}`)
+  // Bounded weighted least squares must satisfy the KKT conditions of the box
+  // problem: zero gradient on free thrusters, inward gradient on clamped ones.
+  const kkt = (w: ArrayLike<number>, u: Float64Array, cps: ArrayLike<number>, Wf: number[]) => {
+    let worst = 0
+    for (let i = 0; i < SUIT_THRUSTERS.length; i++) {
+      let g = LAM * u[i]
+      for (let k = 0; k < 6; k++) {
+        let bu = 0
+        for (let j = 0; j < SUIT_THRUSTERS.length; j++) bu += B[k][j] * u[j]
+        g += B[k][i] * Wf[k] * Wf[k] * (bu - w[k])
+      }
+      const lo = u[i] <= 1e-6 * (1 + cps[i])
+      const hi = u[i] >= cps[i] * (1 - 1e-6)
+      const v = lo && !hi ? Math.max(0, -g) : hi && !lo ? Math.max(0, g) : Math.abs(g)
+      worst = Math.max(worst, v)
+    }
+    return worst
   }
-  // An impossible demand (pure downward force) cannot be satisfied.
+  const W_TORQUE = [0.9 * 0.12, 1.35 * 0.12, 0.6 * 0.12, 8.0, 1.5, 1.5]
+  let worstRes = 0
+  let worstKkt = 0
+  for (let t = 0; t < 2500; t++) {
+    const w = new Array<number>(6).fill(0)
+    const scale = t % 5 === 0 ? 10 : t % 5 === 1 ? 0.37 : 1
+    if (t % 2 === 0) {
+      // Realisable demand: a wrench produced by random throttle settings.
+      for (let j = 0; j < SUIT_THRUSTERS.length; j++) {
+        const u = rnd() * SUIT_THRUSTERS[j].max * scale * (t % 4 === 0 ? 1 : 0.9)
+        for (let k = 0; k < 6; k++) w[k] += B[k][j] * u
+      }
+    } else {
+      w[0] = (rnd() - 0.5) * 6000 * scale
+      w[1] = rnd() * 15000 * scale
+      w[2] = (rnd() - 0.5) * 6000 * scale
+      w[3] = (rnd() - 0.5) * 800
+      w[4] = (rnd() - 0.5) * 400
+      w[5] = (rnd() - 0.5) * 800
+    }
+    const cps = caps.map((c) => c * scale)
+    const torque = t % 3 === 0
+    const res = allocate(w, cps, out, torque ? SUIT_CONSTANTS.P_TORQUE : SUIT_CONSTANTS.P)
+    for (let j = 0; j < SUIT_THRUSTERS.length; j++) {
+      assert.ok(out[j] >= -1e-9 && out[j] <= cps[j] + 1e-9, 'allocator bounds')
+    }
+    const k = kkt(w, out, cps, torque ? W_TORQUE : W)
+    worstKkt = Math.max(worstKkt, k / Math.max(1, ...w.map(Math.abs)))
+    if (t % 2 === 0) {
+      // Reisable demands must be met almost exactly (tiny regularisation only).
+      worstRes = Math.max(worstRes, res)
+      assert.ok(res < 0.02, `allocator residual ${res} at ${t}`)
+    }
+    // Determinism: same demand, same answer.
+    const again = new Float64Array(SUIT_THRUSTERS.length)
+    allocate(w, cps, again, torque ? SUIT_CONSTANTS.P_TORQUE : SUIT_CONSTANTS.P)
+    for (let j = 0; j < SUIT_THRUSTERS.length; j++) near(again[j], out[j], 1e-9, 'allocator deterministic')
+  }
+  assert.ok(worstKkt < 1e-4, `allocator KKT ${worstKkt}`)
+  // A torque demand under heavy thrust is met instead of being sacrificed to a
+  // small axial force residual (pitch authority during cruise/boost).
+  const caps10 = caps.map((c) => c * 10)
+  const resT = allocate([0, 8729, -2383, -74 / SUIT_CONSTANTS.L, 0, 0], caps10, out)
+  assert.ok(resT < 0.01, `boost wrench residual ${resT}`)
+  near(
+    out.reduce((s, u, i) => s + B[3][i] * u * SUIT_CONSTANTS.L, 0),
+    -74,
+    3,
+    'boost pitch torque',
+  )
+  // An impossible demand (pure downward force) cannot be satisfied and returns
+  // no thrust rather than a bogus solution.
   const resDown = allocate([0, -9000, 0, 0, 0, 0], caps, out)
   assert.ok(resDown > 0.2, `unreachable residual ${resDown}`)
-  report.allocator = { worstResidual: worst, unreachableResidual: resDown }
+  assert.ok(
+    out.every((u) => u < 0.01),
+    'unreachable returns (effectively) zero thrust',
+  )
+  report.allocator = { worstResidual: worstRes, worstKkt, unreachableResidual: resDown }
 }
 
 // ---- hover hold --------------------------------------------------------------
@@ -81,24 +149,52 @@ f.reset('free')
   const y0 = f.pos.y,
     x0 = f.pos.x,
     z0 = f.pos.z
-  run(30)
+  let maxDrift = 0,
+    maxDy = 0,
+    maxTilt = 0
+  for (let i = 0; i < 30 / DT && !f.crash; i++) {
+    integrate(neutral())
+    maxDrift = Math.max(maxDrift, Math.hypot(f.pos.x - x0, f.pos.z - z0))
+    maxDy = Math.max(maxDy, Math.abs(f.pos.y - y0))
+    maxTilt = Math.max(maxTilt, tilt())
+  }
   assert.equal(f.crash, '')
-  const dy = f.pos.y - y0,
-    drift = Math.hypot(f.pos.x - x0, f.pos.z - z0)
-  assert.ok(Math.abs(dy) <= 1.0, `hover dy ${dy}`)
-  assert.ok(drift <= 1.0, `hover drift ${drift}`)
-  assert.ok(tilt(f) < 3 * DEG, `hover tilt ${tilt(f) / DEG}`)
-  assert.ok(Math.abs(f.vel.y) < 0.1, `hover vy ${f.vel.y}`)
+  assert.ok(maxDrift <= 0.5, `hover drift ${maxDrift}`)
+  assert.ok(maxDy <= 0.5, `hover dy ${maxDy}`)
+  assert.ok(maxTilt < 2 * DEG, `hover tilt ${maxTilt / DEG}`)
+  assert.ok(Math.abs(f.vel.y) < 0.05, `hover vy ${f.vel.y}`)
   assert.equal(f.suit.idle, false)
-  report.hover = { dy, drift, tiltDeg: tilt(f) / DEG }
+  near(f.suit.gLoad, 1, 0.02, 'hover load factor')
+  report.hover = { drift: maxDrift, dy: maxDy, tiltDeg: maxTilt / DEG, gLoad: f.suit.gLoad }
 }
-// High altitude hover.
-place(0, 2000, 3000)
+// Long hover hold (120 s) and high-altitude hover.
+{
+  place(0, 2000, 3000)
+  let maxHor = 0,
+    maxDy = 0,
+    maxTilt = 0,
+    maxW = 0
+  for (let i = 0; i < 120 / DT && !f.crash; i++) {
+    integrate(neutral())
+    maxHor = Math.max(maxHor, Math.hypot(f.pos.x, f.pos.z - 3000))
+    maxDy = Math.max(maxDy, Math.abs(f.pos.y - 2000))
+    maxTilt = Math.max(maxTilt, tilt())
+    maxW = Math.max(maxW, f.omega.length())
+  }
+  assert.equal(f.crash, '')
+  assert.ok(maxHor < 0.5, `high hover drift ${maxHor}`)
+  assert.ok(maxDy < 0.5, `high hover dy ${maxDy}`)
+  assert.ok(maxTilt < 2 * DEG, `high hover tilt ${maxTilt / DEG}`)
+  assert.ok(maxW < 0.05, `high hover omega ${maxW}`)
+  report.hover120 = { maxHor, maxDy, maxTiltDeg: maxTilt / DEG, maxW }
+}
+// Hover at 150 m (spec-check altitude).
+place(0, 150, 3000)
 {
   run(20)
   assert.equal(f.crash, '')
-  near(f.pos.y, 2000, 1.5, 'high hover')
-  assert.ok(Math.hypot(f.pos.x, f.pos.z - 3000) <= 1.5)
+  near(f.pos.y, 150, 0.5, '150 m hover')
+  assert.ok(Math.hypot(f.pos.x, f.pos.z - 3000) <= 0.5, '150 m hover drift')
 }
 
 // ---- symmetry ---------------------------------------------------------------
@@ -121,64 +217,371 @@ place(0, 2000, 3000)
   near(r1.peak, -r2.peak, 0.06, 'bank mirror')
   near(r1.dx, -r2.dx, 0.8, 'strafe mirror')
   assert.ok(r1.peak > 0.25 && r2.peak < -0.25, `bank peaks ${r1.peak} ${r2.peak}`)
-  // Pure vertical climb: no lateral drift.
+  // Pure vertical climb: no lateral drift, bounded rates.
   f.reset('free')
   const sx = f.pos.x,
     sz = f.pos.z
-  run(1.5, { lift: 1 })
+  let maxW = 0
+  const climb = { ...neutral(), lift: 1 }
+  for (let i = 0; i < Math.round(1.5 / DT) && !f.crash; i++) {
+    integrate(climb)
+    maxW = Math.max(maxW, f.omega.length())
+  }
   assert.equal(f.crash, '')
   assert.ok(f.pos.y > 12 && f.vel.y > 2, 'climbs')
   assert.ok(Math.hypot(f.pos.x - sx, f.pos.z - sz) < 0.3, 'vertical symmetry drift')
-  assert.ok(f.omega.length() < 0.25, 'vertical symmetry omega')
+  assert.ok(maxW < 0.25, `vertical symmetry omega ${maxW}`)
+  // Climb release: the altitude hold catches the climb with a small overshoot.
+  const yRel = f.pos.y
+  let overshoot = 0
+  const neutralCmd = neutral()
+  for (let i = 0; i < Math.round(6 / DT); i++) {
+    integrate(neutralCmd)
+    overshoot = Math.max(overshoot, f.pos.y - yRel)
+  }
+  assert.equal(f.crash, '')
+  assert.ok(overshoot < 10, `climb overshoot ${overshoot}`)
+  assert.ok(Math.abs(f.vel.y) < 0.6, `climb settles vy ${f.vel.y}`)
+  report.climb = { overshoot, vy: f.vel.y }
 }
 
-// ---- forward flight then hard brake -------------------------------------------
-f.reset('free')
+// ---- forward flight, stability, release ---------------------------------------
+place(0, 3000, 6000)
 {
-  const y0 = f.pos.y
-  run(6, { pitch: 1 })
+  // Sustained full forward cruise: 40 s, measured over the final 10 s.
+  const go = { ...neutral(), pitch: 1 }
+  for (let i = 0; i < Math.round(30 / DT) && !f.crash; i++) integrate(go)
+  let vMin = 1e9,
+    vMax = -1e9,
+    yMin = 1e9,
+    yMax = -1e9,
+    pMin = 1e9,
+    pMax = -1e9,
+    wMax = 0,
+    satMax = 0
+  for (let i = 0; i < Math.round(10 / DT) && !f.crash; i++) {
+    integrate(go)
+    vMin = Math.min(vMin, f.speed)
+    vMax = Math.max(vMax, f.speed)
+    yMin = Math.min(yMin, f.pos.y)
+    yMax = Math.max(yMax, f.pos.y)
+    pMin = Math.min(pMin, f.pitch)
+    pMax = Math.max(pMax, f.pitch)
+    wMax = Math.max(wMax, f.omega.length())
+    satMax = Math.max(satMax, f.suit.saturation)
+  }
   assert.equal(f.crash, '')
-  assert.ok(f.speed > 40, `forward speed ${f.speed}`)
-  assert.ok(Math.abs(f.pos.y - y0) < 15, `forward altitude ${f.pos.y - y0}`)
-  const vTop = f.speed
-  run(0.5, { pitch: 1, brake: true })
-  const vMid = f.speed
-  assert.ok((vTop - vMid) / 0.5 > 6, 'brake decelerates')
-  run(5, { brake: true })
+  assert.ok(f.speed > 145 && f.speed < 152, `cruise speed ${f.speed}`)
+  assert.ok(vMax - vMin < 0.5, `cruise speed ripple ${vMax - vMin}`)
+  assert.ok(yMax - yMin < 1.5, `cruise altitude ripple ${yMax - yMin}`)
+  assert.ok((pMax - pMin) / DEG < 1, `cruise pitch ripple ${(pMax - pMin) / DEG}`)
+  assert.ok(wMax < 0.02, `cruise omega ${wMax}`)
+  assert.ok(satMax < 0.1, `cruise saturation ${satMax}`)
+  assert.ok(f.pitch < -45 * DEG, `lean into flight pitch ${f.pitch / DEG}`)
+  assert.ok(f.suit.mach < 0.5, `dry cruise mach ${f.suit.mach}`)
+  // Angular impulses in pitch, yaw and roll decay at high speed.
+  const decay = (axis: 'x' | 'y' | 'z') => {
+    f.omega[axis] += 0.05
+    let peakAfter = 0
+    for (let i = 0; i < Math.round(4 / DT) && !f.crash; i++) {
+      integrate(go)
+      if (i > Math.round(3 / DT)) peakAfter = Math.max(peakAfter, Math.abs(f.omega[axis]))
+    }
+    return peakAfter
+  }
+  const dx = decay('x'),
+    dy = decay('y'),
+    dz = decay('z')
   assert.equal(f.crash, '')
-  assert.ok(f.speed < 2, `brake stop ${f.speed}`)
-  run(1.5)
+  assert.ok(dx < 0.01, `cruise pitch impulse ${dx}`)
+  assert.ok(dy < 0.01, `cruise yaw impulse ${dy}`)
+  assert.ok(dz < 0.01, `cruise roll impulse ${dz}`)
+  report.cruise = { speed: f.speed, vRipple: vMax - vMin, altRipple: yMax - yMin, pitchDeg: f.pitch / DEG }
+}
+// Forward pulse then release: settles back to a hover without a residual tilt.
+place(0, 800, 4000)
+{
+  run(2, { pitch: 1 })
+  const vPeak = f.speed
+  run(10)
   assert.equal(f.crash, '')
-  report.transition = { vTop, afterBrake: f.speed }
+  assert.ok(f.speed < 0.6, `forward release speed ${f.speed}`)
+  assert.ok(tilt() < 2 * DEG, `forward release tilt ${tilt() / DEG}`)
+  assert.ok(Math.abs(f.pos.y - 800) < 3, `forward release altitude ${f.pos.y}`)
+  report.forwardRelease = { vPeak, speed: f.speed, tiltDeg: tilt() / DEG }
+}
+// Strafe pulse then release: stops, levels and settles.
+place(0, 800, 4000)
+{
+  run(1.5, { strafe: 1 })
+  let maxBank = 0
+  for (let i = 0; i < Math.round(8 / DT) && !f.crash; i++) {
+    integrate(neutral())
+    maxBank = Math.max(maxBank, Math.abs(f.bank))
+  }
+  assert.equal(f.crash, '')
+  assert.ok(f.speed < 0.4, `strafe release speed ${f.speed}`)
+  assert.ok(Math.abs(f.bank) < 2 * DEG, `strafe residual bank ${f.bank / DEG}`)
+  assert.ok(maxBank < 75 * DEG, `strafe bank overshoot ${maxBank / DEG}`)
+  report.strafeRelease = { speed: f.speed, residualBankDeg: f.bank / DEG, maxBankDeg: maxBank / DEG }
+}
+// Yaw pulse: turns at the commanded rate, residual drift is only the input
+// smoothing tail and rates die out.
+place(0, 800, 4000)
+{
+  run(1, { yaw: 1 })
+  const yawAfter = f.yaw
+  run(5)
+  assert.equal(f.crash, '')
+  assert.ok(yawAfter > 70 * DEG && yawAfter < 100 * DEG, `yaw pulse ${yawAfter / DEG}`)
+  assert.ok(Math.abs(f.yaw - yawAfter) < 12 * DEG, `yaw drift ${(f.yaw - yawAfter) / DEG}`)
+  assert.ok(f.omega.length() < 0.02, `yaw omega ${f.omega.length()}`)
+  report.yawRelease = { yawAfterDeg: yawAfter / DEG, driftDeg: (f.yaw - yawAfter) / DEG }
 }
 
-// ---- dry full forward stays subsonic, boost dash crosses Mach 1 ---------------
+// ---- vertical commands: climb, powered sink, controlled landings -------------
+place(0, 800, 4000)
+{
+  run(2, { lift: 1 })
+  const gain = f.pos.y - 800
+  assert.ok(gain > 8 && gain < 20, `climb gain ${gain}`)
+  assert.ok(f.vel.y > 4, `climb rate ${f.vel.y}`)
+  // Powered sink is a capped rate, not an open-ended acceleration.
+  let maxSink = 0
+  const sink = { ...neutral(), lift: -0.6 }
+  for (let i = 0; i < Math.round(8 / DT) && !f.crash; i++) {
+    integrate(sink)
+    maxSink = Math.max(maxSink, -f.vel.y)
+  }
+  assert.equal(f.suit.idle, false, 'partial sink is powered')
+  assert.ok(maxSink > 1.5 && maxSink < 4.2, `powered sink rate ${maxSink}`)
+  report.sink = { maxSink }
+}
+// Holding full sink (S / −0.6) from altitude must still land softly.
+for (const agl0 of [100, 200]) {
+  const s = strips[0]
+  f.reset('free')
+  f.pos.set(s.x, s.alt + f.plane.gear + agl0, s.z)
+  f.vel.set(0, 0, 0)
+  f.yaw = s.heading
+  f.orientation.setFromAxisAngle(new Vector3(0, 1, 0), -f.yaw)
+  f.anchor()
+  f.sync()
+  let t = 0,
+    maxSink = 0
+  const sink = { ...neutral(), lift: -0.6 }
+  while (t < 130 && !f.crash && !f.ground) {
+    integrate(sink)
+    t += DT
+    maxSink = Math.max(maxSink, -f.vel.y)
+  }
+  assert.equal(f.crash, '', `sink landing ${agl0} m crash`)
+  assert.ok(f.ground && f.landed, `sink landing ${agl0} m landed`)
+  assert.ok(f.landingRate > 0.05 && f.landingRate <= 1.5, `sink landing rate ${f.landingRate}`)
+  assert.ok(maxSink <= 3.5, `sink descent rate ${maxSink}`)
+  report[`sinkLanding${agl0}`] = { t, rate: f.landingRate, maxSink }
+}
+
+// ---- brake: regulated deceleration across the speed range ---------------------
+// A slow 20 m/s brake only has time to stop before the regulator settles, so it
+// is checked for a clean, quick stop; the regulated band is verified from 40 m/s up.
+place(0, 1500, 6000)
+{
+  let guard = 0
+  while (f.speed < 20 && guard++ < 30 / DT && !f.crash) f.step({ ...neutral(), pitch: 1 })
+  const y0 = f.pos.y
+  let t = 0
+  const cmd = { ...neutral(), brake: true }
+  while (t < 5 && !f.crash && f.speed > 1.5) {
+    integrate(cmd)
+    t += DT
+  }
+  assert.equal(f.crash, '')
+  assert.ok(f.speed < 1.5 && t < 4, `brake 20 stop ${t}`)
+  assert.ok(Math.abs(f.pos.y - y0) < 5, `brake 20 altitude ${f.pos.y - y0}`)
+  report.brake20 = { t }
+}
+for (const target of [40, 75, 110, 150]) {
+  place(0, 1500, 6000)
+  let guard = 0
+  while (f.speed < target && guard++ < 60 / DT && !f.crash) f.step({ ...neutral(), pitch: 1 })
+  const v0 = f.speed
+  const y0 = f.pos.y
+  const cmd = { ...neutral(), brake: true }
+  let t = 0,
+    blockT = 0,
+    blockStart = f.speed,
+    settledAt = -1,
+    maxBlock = 0,
+    minBlock = 1e9,
+    maxAltDev = 0,
+    maxSat = 0,
+    maxTilt = 0
+  let stopped = false
+  for (let i = 0; i < Math.round(12 / DT) && !f.crash; i++) {
+    integrate(cmd)
+    t += DT
+    maxAltDev = Math.max(maxAltDev, Math.abs(f.pos.y - y0))
+    maxSat = Math.max(maxSat, f.suit.saturation)
+    maxTilt = Math.max(maxTilt, tilt())
+    blockT += DT
+    if (blockT >= 0.1 - 1e-9) {
+      const d = (blockStart - f.speed) / blockT
+      blockStart = f.speed
+      blockT = 0
+      if (settledAt < 0 && d >= 17) settledAt = t
+      // Regulated phase: once the deceleration has built, down to 10 m/s.
+      if (settledAt >= 0 && f.speed > 10) {
+        maxBlock = Math.max(maxBlock, d)
+        minBlock = Math.min(minBlock, d)
+      }
+    }
+    if (f.speed < 1.5) {
+      stopped = true
+      break
+    }
+  }
+  assert.equal(f.crash, '', `brake ${target} crash`)
+  assert.ok(stopped, `brake ${target} stopped`)
+  assert.ok(settledAt > 0 && settledAt <= (target <= 40 ? 2.2 : 1.8), `brake ${target} settle ${settledAt}`)
+  assert.ok(maxBlock <= 26, `brake ${target} max decel ${maxBlock}`)
+  assert.ok(minBlock >= 16, `brake ${target} min decel ${minBlock}`)
+  assert.ok(maxAltDev < 6, `brake ${target} alt deviation ${maxAltDev}`)
+  assert.ok(maxSat < 0.6, `brake ${target} saturation ${maxSat}`)
+  assert.ok(maxTilt < 90 * DEG, `brake ${target} tilt ${maxTilt / DEG}`)
+  report[`brake${target}`] = {
+    v0,
+    t,
+    settle: settledAt,
+    decel: [minBlock, maxBlock],
+    maxAltDev,
+    maxTiltDeg: maxTilt / DEG,
+  }
+}
+
+// ---- dry full forward stays subsonic; boost dash crosses Mach 1 ---------------
 place(0, 3200, 3000)
 {
   run(25, { pitch: 1 })
   assert.equal(f.crash, '')
   const machDry = f.suit.mach
-  assert.ok(f.speed > 110, `dry top ${f.speed}`)
-  assert.ok(machDry < 0.85, `dry mach ${machDry}`)
+  assert.ok(f.speed > 145 && f.speed < 153, `dry top ${f.speed}`)
+  assert.ok(machDry < 0.5, `dry mach ${machDry}`)
   report.dry = { speed: f.speed, mach: machDry }
 }
+for (const alt of [2500, 4000]) {
+  place(0, alt, 3000)
+  run(6, { pitch: 1 }) // cruise entry
+  const v0 = f.speed
+  let maxMach = 0,
+    maxW = 0,
+    maxTilt = 0,
+    chargMin = 1,
+    yMin = 1e9,
+    yMax = -1e9
+  for (let i = 0; i < Math.round(8 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), pitch: 1, stunt: true })
+    maxMach = Math.max(maxMach, f.suit.mach)
+    maxW = Math.max(maxW, f.omega.length())
+    maxTilt = Math.max(maxTilt, tilt())
+    chargMin = Math.min(chargMin, f.suit.charge)
+    yMin = Math.min(yMin, f.pos.y)
+    yMax = Math.max(yMax, f.pos.y)
+  }
+  assert.equal(f.crash, '', `boost ${alt} m crash`)
+  assert.ok(maxMach >= 1.05 && maxMach <= 1.15, `boost ${alt} m max mach ${maxMach}`)
+  assert.ok(chargMin < 0.02, `boost ${alt} m charge drained ${chargMin}`)
+  assert.ok(maxW < 1.2, `boost ${alt} m omega ${maxW}`)
+  assert.ok(maxTilt < 90 * DEG, `boost ${alt} m tilt ${maxTilt / DEG}`)
+  assert.ok(yMax - yMin < 5, `boost ${alt} m altitude band ${yMax - yMin}`)
+  // Burn ends: drag slows the suit back to subsonic flight without tumbling.
+  let afterW = 0,
+    afterTilt = 0
+  for (let i = 0; i < Math.round(12 / DT) && !f.crash; i++) {
+    integrate(neutral())
+    afterW = Math.max(afterW, f.omega.length())
+    afterTilt = Math.max(afterTilt, tilt())
+  }
+  assert.equal(f.crash, '', `post-boost ${alt} m crash`)
+  assert.ok(f.suit.mach < 0.55, `post-boost ${alt} m speed mach ${f.suit.mach}`)
+  assert.ok(afterW < 2, `post-boost ${alt} m omega ${afterW}`)
+  assert.ok(afterTilt < 92 * DEG, `post-boost ${alt} m tilt ${afterTilt / DEG}`)
+  assert.ok(Math.abs(f.pos.y - alt) < 60, `post-boost ${alt} m altitude ${f.pos.y}`)
+  assert.ok(f.omega.length() < 0.3, `post-boost ${alt} m residual omega ${f.omega.length()}`)
+  if (alt === 2500)
+    report.boost = {
+      v0,
+      maxMach,
+      maxW,
+      afterW,
+      afterSpeed: f.speed,
+      endAlt: f.pos.y,
+    }
+}
+// Capacitor latch: holding Boost cannot duty-cycle on the recharge; releasing
+// and pressing again after a refill burns again; hover Boost does nothing.
+place(0, 3200, 3000)
+{
+  let wasBoosting = false,
+    toggles = 0,
+    boostingAfterEmpty = 0
+  for (let i = 0; i < Math.round(24 / DT) && !f.crash; i++) {
+    integrate({ ...neutral(), pitch: 1, stunt: true })
+    if (f.suit.boosting !== wasBoosting) {
+      toggles++
+      wasBoosting = f.suit.boosting
+    }
+    if (f.time > 8.6 && f.suit.boosting) boostingAfterEmpty++
+  }
+  assert.equal(f.crash, '')
+  assert.equal(toggles, 2, `boost toggles while held ${toggles}`)
+  assert.equal(boostingAfterEmpty, 0, 'boost stayed off after depletion')
+  near(f.charge, 1, 0.01, 'capacitor recharged while boost held')
+  // Release, drain, release, then press again: the second burn engages.
+  place(0, 3200, 3000)
+  run(6, { pitch: 1 })
+  run(8.1, { pitch: 1, stunt: true })
+  assert.equal(f.suit.boosting, false)
+  assert.ok(f.charge < 0.05, `drained ${f.charge}`)
+  run(0.1)
+  // Still nearly empty: pressing again must wait for usable charge.
+  let engagedEarly = false
+  for (let i = 0; i < Math.round(0.5 / DT); i++) {
+    integrate({ ...neutral(), pitch: 1, stunt: true })
+    if (f.suit.boosting) engagedEarly = true
+  }
+  assert.ok(f.charge > 0.01)
+  assert.ok(!engagedEarly, 'boost re-engaged on a nearly empty capacitor')
+  run(12, {}) // release: capacitor refills
+  near(f.charge, 1, 0.02, 'capacitor refilled')
+  let engaged = false
+  for (let i = 0; i < 0.5 / DT; i++) {
+    integrate({ ...neutral(), pitch: 1, stunt: true })
+    if (f.suit.boosting) engaged = true
+  }
+  assert.ok(engaged, 'boost re-engages after recharge')
+  // No forward demand: holding Boost while hovering does not drain.
+  place(0, 2500, 3000)
+  run(3, { stunt: true })
+  assert.equal(f.suit.boosting, false, 'hover boost does not engage')
+  near(f.charge, 1, 0.001, 'hover boost does not drain')
+}
+// From rest the burn still builds strongly and stays controlled.
 place(0, 3200, 3000)
 {
   let maxMach = 0,
-    chargeMin = 1
-  for (let t = 0; t < 8.2 && !f.crash; t += DT) {
+    maxW = 0
+  for (let i = 0; i < Math.round(8 / DT) && !f.crash; i++) {
     integrate({ ...neutral(), pitch: 1, stunt: true })
     maxMach = Math.max(maxMach, f.suit.mach)
-    chargeMin = Math.min(chargeMin, f.suit.charge)
+    maxW = Math.max(maxW, f.omega.length())
   }
   assert.equal(f.crash, '')
-  assert.ok(maxMach > 1.0, `max mach ${maxMach}`)
-  assert.ok(chargeMin < 0.05, `charge drained ${chargeMin}`)
-  // Boost ends: drag slows the suit back to subsonic flight without crashing.
+  assert.ok(maxMach > 0.8, `boost from rest mach ${maxMach}`)
+  assert.ok(maxW < 2.2, `boost from rest omega ${maxW}`)
   run(6)
   assert.equal(f.crash, '')
-  assert.ok(f.speed < 0.6 * speedOfSound(f.pos.y), `post-boost speed ${f.speed}`)
-  report.boost = { maxMach, chargeMin, post: f.speed }
+  report.boostRest = { maxMach, maxW }
 }
 
 // ---- free fall / idle gating / recovery ---------------------------------------
@@ -195,6 +598,7 @@ f.reset('free')
   run(0.6, { lift: -1 })
   assert.equal(f.suit.idle, true)
   assert.ok(f.vel.y < -2, 'falling')
+  assert.ok(Math.abs(f.suit.gLoad) < 0.25, `free fall g-load ${f.suit.gLoad}`)
   run(24.4, { lift: -1 })
   assert.equal(f.crash, '')
   const a = speedOfSound(f.pos.y)
@@ -202,7 +606,7 @@ f.reset('free')
   const vt = Math.sqrt((2 * SUIT_CONSTANTS.mass * 9.80665) / (rho * 0.18))
   assert.ok(f.vel.y < -60 && Math.abs(-f.vel.y - vt) / vt < 0.12, `fall ${f.vel.y} vs ${vt}`)
   const fallV = f.vel.y
-  // Recover by pulling climb (full-sink fall from low altitude must also recover).
+  // Recover by pulling climb.
   let t = 0
   while (t < 20 && f.vel.y < -0.5 && !f.crash) {
     integrate({ ...neutral(), lift: 1 })
@@ -210,49 +614,122 @@ f.reset('free')
   }
   assert.equal(f.crash, '')
   assert.ok(f.vel.y > -0.5 && f.pos.y > 150, `recovered t=${t}`)
-  // Low-altitude recovery: a full-sink fall from 120 m AGL arrests before ground.
-  place(0, 120, 3000)
+  // Let it settle into a hold: no lingering oscillation.
+  run(5)
+  assert.ok(Math.abs(f.vel.y) < 0.5 && f.omega.length() < 0.2, 'recovery settles')
+  // Releasing the sink during a fast fall (no climb pull) still recovers: the
+  // neutral hover assist arrests the descent.
+  place(0, 600, 3000)
+  run(4.5, { lift: -1 })
+  const fastFall = f.vel.y
+  assert.ok(fastFall < -35, `fast fall ${fastFall}`)
+  let tRel = 0
+  while (tRel < 15 && !f.crash && f.vel.y < -0.5) {
+    integrate(neutral())
+    tRel += DT
+  }
+  assert.equal(f.crash, '')
+  assert.ok(tRel < 12 && f.vel.y > -0.5, `release recovery t=${tRel}`)
+  // Low-altitude recovery: a full-sink fall that has barely started at ~28 m AGL
+  // must still arrest well clear of the ground once climb is pulled.
+  place(0, 35, 3000)
   run(1.2, { lift: -1 })
-  let tLow = 0
-  while (tLow < 12 && f.vel.y < -0.5 && !f.crash) {
+  const lowPull = f.agl
+  assert.ok(lowPull < 32 && lowPull > 20 && f.vel.y < -8, `low pull altitude ${lowPull} vy ${f.vel.y}`)
+  let tLow = 0,
+    minAgl = 1e9
+  while (tLow < 12 && !f.crash && f.vel.y < -0.5) {
     integrate({ ...neutral(), lift: 1 })
     tLow += DT
+    minAgl = Math.min(minAgl, f.agl)
   }
   assert.equal(f.crash, '', 'low recovery crash')
-  assert.ok(f.vel.y > -0.5 && f.pos.y > 5, `low recovery t=${tLow} y=${f.pos.y}`)
-  report.freefall = { fallV, vt, a, recoverTime: t, lowRecover: tLow }
+  assert.ok(f.vel.y > -0.5 && f.agl > 5, `low recovery t=${tLow} agl=${f.agl}`)
+  assert.ok(minAgl > 5, `low recovery minimum agl ${minAgl}`)
+  report.freefall = {
+    fallV,
+    vt,
+    a,
+    recoverTime: t,
+    releaseRecover: tRel,
+    lowPullAgl: lowPull,
+    lowMinAgl: minAgl,
+    lowRecover: tLow,
+  }
 }
 
-// ---- idle free fall with dive + glide lift -------------------------------------
+// ---- idle free fall with dive + spread lift -----------------------------------
 place(0, 3000, 3000)
 {
-  // A dive/glide starts with forward momentum (from flight) and idles the lifters.
+  // A dive/glide starts with forward momentum and idles the lifters.
   f.vel.set(0, 0, -30)
   f.sync()
-  for (let t = 0; t < 4 && !f.crash; t += DT) integrate({ ...neutral(), lift: -1, pitch: 0.5 })
+  for (let t = 0; t < 4 / DT && !f.crash; t++) integrate({ ...neutral(), lift: -1, pitch: 0.5 })
   assert.equal(f.crash, '')
   assert.equal(f.suit.idle, true)
   const dive = { vy: f.vel.y, hsp: Math.hypot(f.vel.x, f.vel.z) }
   assert.ok(dive.hsp > 15, `dive keeps forward speed ${dive.hsp}`)
   assert.ok(dive.vy < -15, `dive accelerates downward ${dive.vy}`)
   assert.ok(f.pos.y - SUIT_CONFIG_GEAR() > 100)
-  report.dive = dive
+  // Steady spread glide: body lift gives a real glide ratio (L/D > 1.2).
+  run(10, { lift: -1, pitch: 1 })
+  const glide = { vy: f.vel.y, hsp: Math.hypot(f.vel.x, f.vel.z), ld: 0 }
+  glide.ld = glide.hsp / Math.max(1e-6, -glide.vy)
+  assert.equal(f.crash, '')
+  assert.ok(glide.ld > 1.2, `glide ratio ${glide.ld}`)
+  // Re-lighting the lifters fades the spread lift smoothly: the first tick of
+  // climb demand produces a bounded acceleration step (no discontinuity).
+  const v0 = f.vel.clone()
+  f.step({ ...neutral(), lift: 0.3, pitch: 1 })
+  const firstAccel = Math.hypot(f.vel.x - v0.x, f.vel.y - v0.y, f.vel.z - v0.z) / DT
+  assert.ok(firstAccel < 8, `relight acceleration step ${firstAccel}`)
+  report.glide = { ...glide, relightAccel: firstAccel }
 }
 function SUIT_CONFIG_GEAR() {
   return f.plane.gear
 }
 
+// ---- ground effect -------------------------------------------------------------
+{
+  const s = strips[0]
+  const hoverThrust = (agl0: number) => {
+    f.reset('free')
+    f.pos.set(s.x, s.alt + f.plane.gear + agl0, s.z)
+    f.vel.set(0, 0, 0)
+    f.yaw = s.heading
+    f.orientation.setFromAxisAngle(new Vector3(0, 1, 0), -f.yaw)
+    f.anchor()
+    f.sync()
+    run(2.5)
+    assert.equal(f.crash, '')
+    let sum = 0
+    for (let i = 0; i < 10; i++) sum += f.thrust[i]
+    return sum
+  }
+  const low = hoverThrust(0.8)
+  const mid = hoverThrust(3.6)
+  const high = hoverThrust(50)
+  assert.ok(low < high * 0.95, `ground effect low ${low} vs high ${high}`)
+  assert.ok(low > high * 0.86, `ground effect bounded ${low} vs high ${high}`)
+  near(mid, high, high * 0.01, 'ground effect faded by 3.6 m')
+  report.groundEffect = { low, mid, high, ratio: low / high }
+}
+
 // ---- landing envelope, bounce, crash labels -----------------------------------
 {
   const s = strips[0]
+  const atRunway = (y: number, vel: Vector3, eulerX = 0) => {
+    f.reset('free')
+    f.pos.set(s.x, s.alt + f.plane.gear + y, s.z)
+    f.vel.copy(vel)
+    f.yaw = s.heading
+    f.orientation.setFromAxisAngle(new Vector3(0, 1, 0), -f.yaw)
+    if (eulerX) f.orientation.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), eulerX))
+    f.anchor()
+    f.sync()
+  }
   // Powered sink lands softly on the runway.
-  f.reset('free')
-  f.pos.set(s.x, s.alt + f.plane.gear + 1.2, s.z)
-  f.vel.set(0, 0, 0)
-  f.yaw = s.heading
-  f.orientation.setFromAxisAngle(new Vector3(0, 1, 0), -f.yaw)
-  f.anchor()
-  f.sync()
+  atRunway(1.2, new Vector3(0, 0, 0))
   run(4, { lift: -0.5 })
   assert.equal(f.crash, '')
   assert.ok(f.ground && f.landed, 'soft landing')
@@ -260,42 +737,78 @@ function SUIT_CONFIG_GEAR() {
   // Grounded: neutral stays; climb relaunches.
   run(1)
   assert.ok(f.ground && Math.abs(f.vel.y) < 0.01)
+  assert.equal(f.landing, 'locked')
   run(2, { lift: 1 })
   assert.equal(f.crash, '')
   assert.ok(!f.ground && f.agl > 0.3, 'relaunch')
   report.landing = { rate: f.landingRate, relaunched: f.agl }
-}
-{
-  const s = strips[0]
-  // Hard-impact band -> single bounce (no crash), then second impact crashes.
-  f.reset('free')
-  f.pos.set(s.x, s.alt + f.plane.gear + 0.02, s.z)
-  f.vel.set(0, -4.5, 0)
-  f.yaw = s.heading
-  f.orientation.setFromAxisAngle(new Vector3(0, 1, 0), -f.yaw)
-  f.anchor()
-  f.sync()
+  // Edge, just inside each limit: sink 3.9, gs 6.8, tilt 17° -> lands.
+  atRunway(0.03, new Vector3(0, -3.9, 0))
+  f.step(neutral())
+  assert.equal(f.crash, '')
+  assert.ok(f.ground && f.landed && Math.abs(f.landingRate - 3.9) < 0.05, 'sink edge inside')
+  atRunway(0.03, new Vector3(0, -1, 6.8))
+  for (let i = 0; i < 12 && !f.crash && !f.ground; i++) integrate(neutral())
+  assert.equal(f.crash, '')
+  assert.ok(f.ground && f.landed, 'ground speed edge inside')
+  atRunway(0.03, new Vector3(0, -1, 0), 17 * DEG)
+  for (let i = 0; i < 12 && !f.crash && !f.ground; i++) integrate(neutral())
+  assert.equal(f.crash, '')
+  assert.ok(f.ground && f.landed, 'tilt edge inside')
+  // Soft-fail band -> one bounce, then a second contact crashes.
+  atRunway(0.03, new Vector3(0, -4.5, 0))
   f.step({ ...neutral(), lift: -1 })
   assert.equal(f.crash, '')
   assert.equal(f.landing, 'bounce')
-  // A second bad contact before recovering crashes (only one bounce).
+  assert.ok(f.vel.y > 0.5, 'bounce lifts off')
+  // Second bad contact before recovering crashes (only one bounce).
   f.vel.set(0, -4.6, 0)
   f.pos.y = s.alt + f.plane.gear + 0.02
   f.sync()
   f.step({ ...neutral(), lift: -1 })
   assert.equal(f.crash, 'Hard landing', `second contact crash ${f.crash}`)
-}
-{
-  const s = strips[0]
-  // Excess tilt at contact -> crash.
-  f.reset('free')
-  f.pos.set(s.x, s.alt + f.plane.gear + 0.02, s.z)
-  f.vel.set(0, -1.5, 0)
-  f.orientation.setFromAxisAngle(new Vector3(1, 0, 0), 0.45)
-  f.anchor()
+  // A retry inside the soft-fail band after bouncing above 3 m re-arms the bounce.
+  atRunway(0.03, new Vector3(0, -4.5, 0))
+  f.step({ ...neutral(), lift: -1 })
+  assert.equal(f.landing, 'bounce')
+  run(1.5, { lift: 1 })
+  assert.equal(f.crash, '')
+  assert.ok(f.agl > 3, `recovered agl ${f.agl}`)
+  assert.notEqual(f.landing, 'bounce', 'bounce grace expired')
+  // come back down softly: re-armed bounce or soft landing both allowed; must not crash
+  let tRe = 0
+  while (tRe < 20 && !f.crash && !f.ground && f.landing !== 'bounce') {
+    integrate({ ...neutral(), lift: -0.6 })
+    tRe += DT
+  }
+  assert.equal(f.crash, '', 're-armed landing')
+  assert.ok(f.ground || f.landing === 'bounce', `re-armed contact handled agl=${f.agl}`)
+  // Ground-speed soft band: second contact with 8.5 m/s ground speed -> Hard landing.
+  atRunway(0.03, new Vector3(0, -1, 8.5))
+  for (let i = 0; i < 12 && !f.crash && f.landing !== 'bounce' && !f.ground; i++) integrate(neutral())
+  assert.equal(f.crash, '')
+  assert.equal(f.landing, 'bounce', 'gs soft band bounces')
+  f.vel.set(0, -1, 8.5)
+  f.pos.y = s.alt + f.plane.gear + 0.02
   f.sync()
+  for (let i = 0; i < 12 && !f.crash && !f.ground && f.landing === 'bounce'; i++) integrate(neutral())
+  assert.equal(f.crash, 'Hard landing', `second gs contact ${f.crash}`)
+  // Excess tilt at contact -> Tumble.
+  atRunway(0.03, new Vector3(0, -1.5, 0), 26 * DEG)
   for (let i = 0; i < 8 && !f.crash && !f.ground; i++) integrate({ ...neutral(), lift: -1 })
   assert.equal(f.crash, 'Tumble', `tilt crash ${f.crash}`)
+  // Exceeding the hard band directly -> Hard landing.
+  atRunway(0.03, new Vector3(0, -5.6, 0))
+  f.step(neutral())
+  assert.equal(f.crash, 'Hard landing', `hard sink ${f.crash}`)
+  // Landing readiness: level and gentle at 3 m AGL reads ready; a 40° nose-down
+  // pass at the same height does not.
+  atRunway(3, new Vector3(0, -0.5, 0))
+  f.step(neutral())
+  assert.equal(f.landing, 'ready', 'landing ready when level')
+  atRunway(3, new Vector3(0, -0.5, 0), -40 * DEG)
+  f.step(neutral())
+  assert.notEqual(f.landing, 'ready', 'steep nose-down is not landing ready')
 }
 {
   // Water contact (hovering above water is fine, touching is a crash).
@@ -366,6 +879,26 @@ function SUIT_CONFIG_GEAR() {
   assert.ok(f.crash === 'Steep slope' || f.crash === 'Terrain contact', `slope crash ${f.crash}`)
 }
 
+// ---- torque-free rotation invariants (Euler's equations, midpoint RK2) --------
+{
+  const om = new Vector3(1.2, 0.8, -1.5)
+  const I = SUIT_CONSTANTS.inertia
+  const energy = (w: Vector3) => 0.5 * (I[0] * w.x * w.x + I[1] * w.y * w.y + I[2] * w.z * w.z)
+  const h2 = (w: Vector3) => (I[0] * w.x) ** 2 + (I[1] * w.y) ** 2 + (I[2] * w.z) ** 2
+  const e0 = energy(om),
+    h0 = h2(om)
+  for (let i = 0; i < 600; i++) advanceOmega(om, 0, 0, 0, DT)
+  const eDrift = Math.abs(energy(om) - e0) / e0
+  const hDrift = Math.abs(h2(om) - h0) / h0
+  assert.ok(eDrift < 1e-4, `torque-free energy drift ${eDrift}`)
+  assert.ok(hDrift < 1e-4, `torque-free momentum drift ${hDrift}`)
+  // A constant torque along a principal axis integrates exactly-ish: ω = τ/I t.
+  const om2 = new Vector3()
+  for (let i = 0; i < 120; i++) advanceOmega(om2, I[0] * 2, 0, 0, DT)
+  near(om2.x, 2, 0.001, 'constant torque spin-up')
+  report.rotation = { eDrift, hDrift }
+}
+
 // ---- modes: ground start / launch / abort, approach, course, relaunch --------
 f.reset('takeoff', 3, 0)
 {
@@ -402,6 +935,27 @@ f.reset('approach', 3, 1)
   near(course.elapsed(f), elapsed + 5, 0.001)
   assert.ok(f.pos.distanceTo(GATES[0].pos) < 0.01, 'relaunch to previous gate')
   assert.ok(f.speed > 55 && f.speed < 75, `relaunch speed ${f.speed}`)
+}
+// World seam: braking into a hover hold across the wrap boundary.
+{
+  place(HALF - 25, 800, 0)
+  f.vel.set(25, 0, 0)
+  f.sync()
+  run(4)
+  assert.equal(f.crash, '')
+  assert.ok(f.pos.x < 0, `crossed the seam x=${f.pos.x}`)
+  const x0 = f.pos.x,
+    z0 = f.pos.z,
+    y0 = f.pos.y
+  let drift = 0
+  for (let i = 0; i < Math.round(6 / DT); i++) {
+    integrate(neutral())
+    drift = Math.max(drift, Math.hypot(wrap(f.pos.x - x0), wrap(f.pos.z - z0)))
+  }
+  assert.equal(f.crash, '')
+  assert.ok(drift < 0.5, `seam hold drift ${drift}`)
+  assert.ok(Math.abs(f.pos.y - y0) < 0.5, `seam hold altitude ${f.pos.y - y0}`)
+  assert.ok(f.pos.x > -HALF && f.pos.x < HALF)
 }
 place(600, 500, -HALF + 0.6)
 {
@@ -488,11 +1042,16 @@ place(0, 4950, 3000)
     'Turbine blades',
     'Wind turbine',
     'Lighthouse',
+    'Treetops',
+    'Building',
+    'Airfield building',
+    'Sailboat',
   ])
-  for (let seed = 0; seed < 18; seed++) {
+  for (let seed = 0; seed < 28; seed++) {
     f.reset('free')
     // Half the seeds start high to exercise boost/dash/freefall without instant ground contact.
     if (seed % 2) place(0, 2000 + rnd() * 1500, (rnd() - 0.5) * 8000)
+    let maxW = 0
     for (let k = 0; k < 20 && !f.crash; k++) {
       const part: Partial<Command> = {
         pitch: rnd() * 2 - 1,
@@ -502,15 +1061,22 @@ place(0, 4950, 3000)
         brake: rnd() < 0.2,
         stunt: rnd() < 0.25,
       }
-      run(0.25, part)
+      const cmd = { ...neutral(), ...part }
+      for (let i = 0; i < Math.round(0.25 / DT) && !f.crash; i++) {
+        integrate(cmd)
+        maxW = Math.max(maxW, f.omega.length())
+      }
     }
     assert.ok(labels.has(f.crash), `seed ${seed} crash "${f.crash}"`)
+    assert.ok(maxW <= 6.0001, `seed ${seed} omega ${maxW}`)
   }
+  report.fuzzSeeds = 28
 }
 
 report.ticksChecked = steps
 mkdirSync('verification', { recursive: true })
 writeFileSync('verification/suit.json', JSON.stringify(report, null, 2) + '\n')
-console.log(`PASS suit: ${steps} ticks · hover drift ${report.hover && (report.hover as { drift: number }).drift} · allocator worst ${(report.allocator as { worstResidual: number }).worstResidual}`)
-console.log(report)
-void wrap
+console.log(
+  `PASS suit: ${steps} ticks · hover drift ${report.hover && (report.hover as { drift: number }).drift} · allocator worst ${(report.allocator as { worstResidual: number }).worstResidual}`,
+)
+console.log(JSON.stringify(report, null, 1))

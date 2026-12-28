@@ -86,8 +86,11 @@ function buildBlobGeometry() {
 
 function buildCollarGeometry() {
   const SEG = 18
-  const rings = [-0.86, -0.64, -0.36, -0.06, 0.26, 0.52]
-  const radii = [0.03, 0.16, 0.32, 0.47, 0.57, 0.63]
+  // Cone along the body long axis (+Y = toward the head, which leads in the
+  // prone cruise pose): apex just ahead of the head, opening back over the
+  // torso and legs, so the vapour wraps the flight axis rather than the spine.
+  const rings = [0.96, 0.66, 0.28, -0.1, -0.52, -1.05]
+  const radii = [0.03, 0.15, 0.29, 0.44, 0.55, 0.63]
   const rows = rings.length
   const pos: number[] = []
   const uv: number[] = []
@@ -96,7 +99,7 @@ function buildCollarGeometry() {
     for (let j = 0; j <= SEG; j++) {
       const a = (j / SEG) * TAU
       const r = radii[i]
-      pos.push(Math.cos(a) * r, 0.16 + Math.sin(a) * r * 0.94, rings[i])
+      pos.push(Math.cos(a) * r, rings[i], Math.sin(a) * r * 0.94)
       uv.push(j / SEG, i / (rows - 1))
     }
   }
@@ -454,6 +457,25 @@ export class SuitFx {
     this.shockT = -1
     this.prevMach = 0
     this.randState = 0x9e3779b9
+  }
+
+  // Compile every VFX shader once up front (temporarily showing the hidden
+  // transonic/boost meshes) so the first supersonic frame cannot hitch on a
+  // shader compile.
+  warm(renderer: T.WebGLRenderer, scene: T.Object3D, camera: T.Camera) {
+    this.world.traverse((o) => {
+      o.visible = true
+    })
+    this.collarMesh.visible = true
+    renderer.compile(scene, camera)
+    this.world.traverse((o) => {
+      o.visible = false
+    })
+    this.plumeMesh.visible = true
+    this.glowMesh.visible = true
+    this.blobMesh.visible = true
+    this.partMesh.visible = true
+    this.collarMesh.visible = false
   }
 
   private rand() {

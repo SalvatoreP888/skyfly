@@ -50,6 +50,15 @@ const qa = query.has('qa')
 const manual = qa && query.has('manual')
 const noMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
 const cyclic = (v: number, count: number) => (v + count) % count
+// Suit assist state shared by the HUD readout and QA telemetry: true while the
+// assist is holding a stationary hover (position + altitude anchors engaged).
+const hoverHold = (fl: Flyer) =>
+  !!fl.suit &&
+  !fl.ground &&
+  !fl.suit.idle &&
+  Math.hypot(fl.vel.x, fl.vel.z) < 1.5 &&
+  Math.abs(fl.vel.y) < 1.5 &&
+  Math.hypot(fl.suit.omegaX, fl.suit.omegaY, fl.suit.omegaZ) < 0.5
 
 async function boot() {
   const loader = $('loader')
@@ -498,7 +507,10 @@ async function boot() {
     const menu = !$('home').hidden
     const blend = state === 'flying' ? clamp(clock.accumulator / DT) : 1
     view.render(flight, blend, dt, menu ? scenic : flight.time, menu, cockpit, craft)
-    if (!menu) hud.update(flight, course, view.camera, input.touch, !!input.pad, cockpit, input.steering)
+    if (!menu) {
+      hud.lift = input.command.lift ?? 0
+      hud.update(flight, course, view.camera, input.touch, !!input.pad, cockpit, input.steering)
+    }
     needsPaint = false
   }
   function frame(now: number) {
@@ -621,6 +633,22 @@ async function boot() {
                 idle: flight.suit.idle,
                 mach: flight.suit.mach,
                 speedOfSound: flight.suit.speedOfSound,
+                omegaX: flight.suit.omegaX,
+                omegaY: flight.suit.omegaY,
+                omegaZ: flight.suit.omegaZ,
+                liftVy: flight.vel.y,
+                assist: flight.suit.idle
+                  ? 'freefall'
+                  : flight.ground
+                    ? 'ground'
+                    : flight.suit.boosting
+                      ? 'boost'
+                      : flight.brake > 0.5
+                        ? 'brake'
+                        : hoverHold(flight)
+                          ? 'hover'
+                          : 'flight',
+                hover: hoverHold(flight),
                 thruster: [...flight.suit.thruster],
               }
             : null,

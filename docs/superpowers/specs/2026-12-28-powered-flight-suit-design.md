@@ -179,8 +179,11 @@ chase/visor camera, and deterministic tests.
   visibly/audibly transforms; when the burn ends, drag decelerates the suit back to
   subsonic flight. A regenerating **boost capacitor** (≈8 s of continuous boost, recharges
   in ≈10 s when not boosting) gives boost a rhythm without ever stranding the pilot:
-  normal flight thrust is unlimited and stays subsonic. `burner` reports boost state;
-  thrust tables (dry vs boost) are tuned by the builder to hit the envelope.
+  normal flight thrust is unlimited and stays subsonic. Implementation note: the
+  overdrive engages only under forward demand, draining to empty latches it off even if
+  the button stays held, and it re-arms once the pilot releases Boost with ≥20 % charge.
+  `burner` reports boost state; thrust tables (dry vs boost) are tuned by the builder to
+  hit the envelope.
 - An emergency brake isn't a separate thruster: Brake commands a hard deceleration target
   and the allocator reaches it with reverse-tilted lifters within their limits.
 
@@ -202,8 +205,9 @@ chase/visor camera, and deterministic tests.
 
 - Under Approach A there is no raw mode button, but controlled free fall and aerial
   recovery are player-reachable with no extra binding: **holding the sink demand fully
-  down** (keyboard S, gamepad LT, touch altitude slider fully down) **cuts the main
-  lifters to idle** while the small stabiliser thrusters keep attitude tidy.
+  down** (keyboard **X** — keyboard **S** is a binary 60 % powered sink, gamepad LT,
+  touch altitude slider fully down) **cuts the main lifters to idle** while the small
+  stabiliser thrusters keep attitude tidy.
 - Gravity then takes over: vertical speed accelerates toward aerodynamic terminal
   velocity, the body falls in a limbs-floating free-fall pose, and forward/strafe demand
   tilts the body into a head-first dive or spread-eagle glide where body lift applies.
@@ -410,8 +414,9 @@ Contact and crash rules:
   `stunt` channel as Boost for the suit and `yaw`/`brake`. Mapping for suit:
   - Keyboard + mouse: with mouse steering on, pointer offset commands forward/strafe
     (lateral pointer = strafe, up/down = forward/back); with steering off, ↑/↓ forward/
-    back, ←/→ or A/D strafe; Q/E yaw; W/S (and F = full climb) climb/sink; Space or
-    middle-drag/mouse wheel? → Brake (Space, middle-drag); Shift = Boost. Aircraft
+    back, ←/→ or A/D strafe; Q/E yaw; W/S (and F = full climb) climb/sink — keyboard S
+    is a binary 60 % powered sink and **X** is full-down sink (lifter idle free fall);
+    Space or middle-drag/mouse wheel? → Brake (Space, middle-drag); Shift = Boost. Aircraft
     controls are unchanged; the suit ignores the aircraft `invert` preference for its
     forward axis (up always means forward/climb).
   - Gamepad: left stick = forward/strafe, right stick = look, RT/LT = climb/sink,

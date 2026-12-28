@@ -36,6 +36,8 @@ export class View {
   pitch = 0
   bank = 0
   orbit = 0
+  private landEase = 0 // suit near-ground camera ease (hysteresis state)
+  private boom = -1 // suit chase arm after terrain shortening (m)
   elevation = 0
   constructor(el: HTMLCanvasElement, world: World, clouds: T.Texture, relief: T.Texture[]) {
     this.renderer = new T.WebGLRenderer({
@@ -70,10 +72,10 @@ export class View {
     this.scene.add(rim)
     this.fleet = FLEET.map((_, id) => new Aircraft(id, this.sky))
     this.scene.add(...this.fleet.map((a) => a.root))
-    for (const model of this.fleet)
-      this.cockpit.attachWings(model.wings, model.id === 1, model.wingClip)
+    for (const model of this.fleet) this.cockpit.attachWings(model.wings, model.id === 1, model.wingClip)
     this.suit = new SuitModel(this.sky, world)
     this.scene.add(this.suit.root)
+    this.suit.warm(this.renderer, this.scene, this.camera)
   }
   resize(w = innerWidth, h = innerHeight) {
     this.width = w
@@ -88,6 +90,8 @@ export class View {
     this.pitch = f.gamma
     this.bank = f.bank
     this.orbit = this.elevation = 0
+    this.landEase = 0
+    this.boom = -1
   }
   render(
     f: Flyer,
@@ -131,9 +135,11 @@ export class View {
       )
       body.position.applyQuaternion(cam.quaternion).add(cam.position)
       if (suit)
+        // Front three-quarter hero pose: visor, chest core and nameplate face
+        // the menu camera instead of the backpack.
         body.rotation.set(
           0.03 + Math.sin(0.48 * time) * 0.02,
-          0.52 + 0.08 * Math.sin(time * 0.19),
+          2.62 + 0.1 * Math.sin(time * 0.19),
           0.03 + 0.03 * Math.sin(0.39 * time),
           'YXZ',
         )
@@ -168,28 +174,59 @@ export class View {
         } else {
           // Suit chase boom: yaw follows suit heading; arm/FOV grow with speed.
           const speed = f.speed
-          const lowAg = 1 - smooth(1.2, 6, f.agl)
-          const slow = 1 - smooth(6, 16, speed)
-          let arm = 3.4 + 3.2 * smooth(6, 120, speed) + 0.9 * smooth(120, 300, speed)
-          arm = Math.max(3.1, arm - 0.8 * lowAg * slow)
-          const height = 0.95 - 0.3 * smooth(8, 30, speed) + 0.45 * lowAg * slow
+          // Near-ground landing ease with hysteresis: engages below ~4.5 m AGL
+          // and slow, releases only above 6 m / 16 m/s so it cannot flutter.
+          const easeWanted =
+            this.landEase > 0.5 ? (f.agl < 6 && speed < 16 ? 1 : 0) : f.agl < 4.5 && speed < 12 ? 1 : 0
+          this.landEase = damp(this.landEase, easeWanted, 5, dt)
+          const ease = this.landEase
+          const armWanted = Math.max(
+            3.1,
+            3.4 + 3.2 * smooth(6, 120, speed) + 0.9 * smooth(120, 300, speed) - 0.8 * ease,
+          )
+          const height = 0.95 - 0.3 * smooth(8, 30, speed) + 0.45 * ease
           const yaw = this.yaw - this.orbit
           const fx = Math.sin(yaw),
             fz = -Math.cos(yaw),
             rx = Math.cos(yaw),
             rz = Math.sin(yaw)
-          cam.position.set(
-            p.x - fx * arm + rx * 0.55,
-            p.y + height + this.elevation * 1.2,
-            p.z - fz * arm + rz * 0.55,
-          )
+          const camY = p.y + height + this.elevation * 1.2
+          // Terrain clearance along the boom (chest -> camera, three samples):
+          // shorten the arm at once when blocked, then re-extend slowly.
+          let clearArm = armWanted * 0.72 ** 6
+          for (let k = 0; k <= 6; k++) {
+            const a = armWanted * 0.72 ** k
+            const cx = p.x - fx * a + rx * 0.55,
+              cz = p.z - fz * a + rz * 0.55
+            let ok = camY > Math.max(0, f.world.height(cx, cz)) + 0.5
+            for (let j = 1; j <= 3 && ok; j++) {
+              const t = j / 3
+              const sx = p.x + (cx - p.x) * t,
+                sz = p.z + (cz - p.z) * t,
+                sy = p.y + 0.6 + (camY - p.y - 0.6) * t
+              if (sy < Math.max(0, f.world.height(sx, sz)) + 0.35) ok = false
+            }
+            if (ok) {
+              clearArm = a
+              break
+            }
+            clearArm = a * 0.72
+          }
+          if (this.boom <= 0 || clearArm < this.boom) this.boom = clearArm
+          else this.boom = damp(this.boom, Math.min(clearArm, armWanted), 2.5, dt)
+          const arm = Math.min(this.boom, armWanted)
+          cam.position.set(p.x - fx * arm + rx * 0.55, camY, p.z - fz * arm + rz * 0.55)
           const ground = Math.max(0, f.world.height(cam.position.x, cam.position.z))
           cam.position.y = Math.max(ground + 0.45, cam.position.y)
-          v.set(p.x, p.y + 0.55, p.z).addScaledVector(f.vel, 0.06)
+          // Small velocity look-ahead, clamped so reverse flight or a supersonic
+          // burn cannot push the suit out of frame.
+          v.copy(f.vel).multiplyScalar(0.055)
+          const la = v.length()
+          if (la > 2.6) v.multiplyScalar(2.6 / la)
+          v.set(p.x + v.x, p.y + 0.55 + v.y * 0.4, p.z + v.z)
           cam.lookAt(v)
           cam.rotateZ(clamp(-this.bank, -0.45, 0.45) * 0.22)
-          const fov =
-            56 + 8 * smooth(30, 130, speed) + 9 * smooth(140, 340, speed) + 4 * f.burner
+          const fov = 56 + 8 * smooth(30, 130, speed) + 9 * smooth(140, 340, speed) + 4 * f.burner
           cam.fov = Math.min(78, fov)
         }
       } else if (cockpit) {
@@ -223,14 +260,7 @@ export class View {
       }
     }
     if (suit) this.suit.update(f as SuitFlight, dt, time, menu, this.detail)
-    else
-      plane!.update(
-        time,
-        menu ? 0.65 : f.engine,
-        f.rollInput,
-        this.detail === 0,
-        menu ? 0 : f.burner,
-      )
+    else plane!.update(time, menu ? 0.65 : f.engine, f.rollInput, this.detail === 0, menu ? 0 : f.burner)
     this.renderer.shadowMap.enabled = this.detail > 0 && body.visible
     const sun = this.sky.sunlight
     sun.target.position.copy(body.position)

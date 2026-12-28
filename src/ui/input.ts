@@ -337,7 +337,9 @@ export class Controls {
       // preference only affects fixed-wing pitch.
       c.roll = 0
       c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1)
-      c.strafe = this.touch ? 0 : clamp(k('KeyD') - k('KeyA') + a(0) + this.mouseX, -1, 1)
+      c.strafe = this.touch
+        ? 0
+        : clamp(k('KeyD') - k('KeyA') + k('ArrowRight') - k('ArrowLeft') + a(0) + this.mouseX, -1, 1)
       c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4) + (this.touch ? this.mouseX : 0), -1, 1)
       // Keyboard S is a powered sink (binary keys cannot express "partial");
       // holding X (or a fully pulled analog trigger/slider) cuts the lifters
@@ -359,8 +361,7 @@ export class Controls {
       c.lift = 0
       c.strafe = 0
     }
-    c.stunt =
-      this.stunt || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || b(10) > 0.5
+    c.stunt = this.stunt || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || b(10) > 0.5
     c.throttle = this.throttle
     this.throttle = undefined
     c.brake = this.brake || this.middleBrakeId >= 0 || !!k('Space') || b(0) > 0.5

@@ -65,16 +65,17 @@ try {
   assert.equal((await press(15)).craft, 2)
   assert.equal((await press(15)).craft, 3)
   assert.equal((await press(15)).craft, 0)
-  for (const craft of [0, 1]) {
-    if (craft) assert.equal((await press(15)).craft, craft)
+  for (const craft of [0, 1, 3]) {
+    while ((await press(15)).craft !== craft) {} // D-pad right cycles to the target craft
     const start = await press(0)
     assert.equal(start.mode, 'course')
     await p.evaluate(() => window.sunward.advance(2))
     if (!craft) await p.screenshot({ path: 'verification/channel-start.png' })
-    const result = await p.evaluate(() => {
+    const result = await p.evaluate((isSuit) => {
       const sim = window.sunward
       const pad = window.control
       const log = []
+      const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
       const axis = (x) => Math.sign(x) * (0.118 + 0.882 * Math.pow(Math.min(1, Math.abs(x)), 1 / 1.34))
       const angle = (r) => Math.atan2(Math.sin(r), Math.cos(r))
       let previous = -1,
@@ -102,18 +103,39 @@ try {
         const d = Math.hypot(dx, dz)
         least = Math.min(least, s.agl)
         closest = Math.min(closest, Math.hypot(d, dy))
-        // Route follower supplies only stick positions a player could use.
-        // The test never writes aircraft attitude, position or velocity.
-        const courseError = angle(Math.atan2(dx, -dz) - s.course)
-        const pitch = Math.atan2(dy, Math.max(d, 90))
-        pad.axes[0] = axis(1.42 * courseError)
-        pad.axes[1] = -axis(pitch / (pitch > 0 ? 0.52 : 0.94))
+        if (isSuit) {
+          // Suit pad mapping: left stick forward/strafe, LB/RB yaw, LT/RT sink/climb.
+          const headingError = angle(Math.atan2(dx, -dz) - s.heading)
+          const yaw = clamp(2.2 * headingError, -1, 1)
+          pad.buttons[5].value = Math.max(0, yaw)
+          pad.buttons[5].pressed = yaw > 0.5
+          pad.buttons[4].value = Math.max(0, -yaw)
+          pad.buttons[4].pressed = yaw < -0.5
+          pad.axes[1] = -clamp(1 - Math.abs(headingError) * 0.8, 0.3, 1)
+          pad.axes[0] = 0
+          const lift = clamp((y - s.y) * 0.12, -0.58, 1)
+          pad.buttons[7].value = Math.max(0, lift)
+          pad.buttons[7].pressed = lift > 0.5
+          pad.buttons[6].value = Math.max(0, -lift)
+          pad.buttons[6].pressed = lift < -0.5
+        } else {
+          // Route follower supplies only stick positions a player could use.
+          // The test never writes aircraft attitude, position or velocity.
+          const courseError = angle(Math.atan2(dx, -dz) - s.course)
+          const pitch = Math.atan2(dy, Math.max(d, 90))
+          pad.axes[0] = axis(1.42 * courseError)
+          pad.axes[1] = -axis(pitch / (pitch > 0 ? 0.52 : 0.94))
+        }
         sim.advance(0.1, 60, false)
       }
       pad.axes.fill(0)
+      for (const b of pad.buttons) {
+        b.value = 0
+        b.pressed = false
+      }
       sim.advance(0)
       return { final: sim.read(), log, minGroundClearance: least }
-    })
+    }, craft === 3)
     console.log({
       craft,
       gates: result.final.gate,
@@ -125,6 +147,7 @@ try {
     })
     results.push(result)
     if (!craft) await p.screenshot({ path: 'verification/channel-finish.png' })
+    if (craft === 3) await p.screenshot({ path: 'verification/channel-suit-finish.png' })
     if (result.final.state === 'finish') await press(0)
     if (result.final.state === 'crash') {
       await press(1)
@@ -143,12 +166,16 @@ try {
     JSON.stringify({ browser: browser.version(), response, results, record, disconnected, errors }, null, 2),
   )
   assert.deepEqual(errors, [])
-  assert.equal(results.length, 2)
+  assert.equal(results.length, 3)
+  assert.equal(record.length, 4)
   for (const [i, result] of results.entries()) {
+    const slot = [0, 1, 3][i]
     assert.ok(result.final.complete && result.final.gate === 14 && result.final.state === 'finish')
-    assert.equal(record[i], result.final.elapsed)
+    assert.equal(record[slot], result.final.elapsed)
   }
-  console.log('PASS both controller courses and automatic disconnect pause')
+  console.log(
+    'PASS controller courses for both aircraft and the suit (4 best-time slots) and automatic disconnect pause',
+  )
 } finally {
   await browser.close()
 }

@@ -49,6 +49,7 @@ export class HUD {
   nextTape = 0
   nextStats = 0
   lastHint = ''
+  lift = 0 // live vertical demand (−1..1) driving the touch ALT slider thumb
   constructor(w: World) {
     this.chart = new Chart(w)
   }
@@ -192,12 +193,14 @@ export class HUD {
         el.setAttribute('aria-label', suit ? 'Altitude' : 'Throttle')
         const thumb = el.querySelector('b')!
         if (suit) {
-          // No persistent lift setting: the ALT slider is spring-centred at hover.
-          thumb.style.top = ''
-          el.setAttribute('aria-valuenow', '50')
+          // Spring-centred ALT slider: the thumb rides the live lift demand
+          // (touch, keys, wheel nudge or triggers) and returns to centre on release.
+          const lift = clamp(this.lift, -1, 1)
+          const t = (1 + lift) / 2 // 0 = full sink, 1 = full climb
+          thumb.style.top = 'calc(' + (1 - t) * 100 + '% + ' + (30 * t - 27) + 'px)'
+          el.setAttribute('aria-valuenow', String(Math.round(100 * t)))
         } else {
-          thumb.style.top =
-            'calc(' + (1 - f.throttle) * 100 + '% + ' + (30 * f.throttle - 27) + 'px)'
+          thumb.style.top = 'calc(' + (1 - f.throttle) * 100 + '% + ' + (30 * f.throttle - 27) + 'px)'
           el.setAttribute('aria-valuenow', String(Math.round(100 * f.throttle)))
         }
       }
@@ -270,6 +273,13 @@ export class HUD {
           message = 'Bounce · Land softer'
           warn = true
         } else if (f.brake > 0.64) message = 'Braking'
+        else if (
+          !f.ground &&
+          Math.hypot(f.vel.x, f.vel.z) < 1.5 &&
+          Math.abs(f.vel.y) < 1.5 &&
+          Math.hypot(s.omegaX, s.omegaY, s.omegaZ) < 0.5
+        )
+          message = 'Hover hold · Assist on'
       } else if (f.highAlpha) {
         message = 'High alpha · Release to recover'
       } else if (f.stall) {
@@ -321,10 +331,10 @@ export class HUD {
               : 'W / S to hover · Arrows to fly'
         else if (f.mode === 'free' && t < 7.5 && !cockpit)
           hint = touch
-            ? 'Hold ALT up to lift off · Drag stick to fly'
+            ? 'Drag stick to fly · Slide ALT to climb or sink'
             : pad
-              ? 'RT to lift off · Stick to fly'
-              : 'W to lift off · Arrows fly · Shift boost'
+              ? 'Stick to fly · RT / LT to climb or sink'
+              : '↑ ↓ fly · ← → strafe · W / S climb or sink · Shift boost'
       } else if (steering && t >= this.until && t < this.until + 3.5)
         hint = 'Move left or right to turn · Wheel for power'
       else if (steering && !f.ground) hint = ''
