@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { noise, rng, TAU } from '../simulation/math'
 import cloudAtlas from './clouds.webp'
-import { PERIOD } from '../simulation/world'
+import { PERIOD, type World } from '../simulation/world'
 
 function packedNoise() {
   const S = 256,
@@ -55,6 +55,7 @@ float shade(vec2 at){
   vec4 n=texture2D(uNoise,at/23800.+vec2(-uTime*.00027,.437));
   return mix(.79,1.02,smoothstep(.24,.53,n.b*.75+n.a*.25));
 }
+float dith(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 `
 const SKY = `
 varying vec3 vDir;
@@ -72,11 +73,15 @@ void main(){
     vec2 uv=p*vec2(.059,.124)+vec2(uTime*.00028,.41);
     vec3 n=texture2D(uNoise,uv).gba;
     float streaks=smoothstep(.55,.88,n.y*.68+n.z*.21+n.x*.11);
-    c=mix(c,vec3(1.,.982,.94),streaks*.32*smoothstep(.03,.21,y));
+    vec3 cir=mix(vec3(1.,.982,.94),vec3(1.,.82,.62),uGold);
+    c=mix(c,cir,streaks*.32*smoothstep(.03,.21,y));
   }
   vec3 glow=mix(vec3(1.,.91,.7),vec3(1.,.585,.231),uGold);
   c+=glow*(pow(s,12.)*.15+pow(s,74.)*.18+pow(s,510.)*.31+pow(s,1600.)*.22);
+  float streak=pow(s,18.)*(1.-smoothstep(0.,.045,abs(d.y-uSun.y)));
+  c+=glow*(streak*.10+pow(s,3.)*.045);
   c=mix(c,vec3(1.,.999,.908),smoothstep(.99978,.99985,s));
+  c+=(dith(gl_FragCoord.xy)-.5)/255.;
   gl_FragColor=vec4(c,1.);
 }
 `
@@ -94,9 +99,9 @@ export class Sky {
   clouds: T.Mesh
   sunlight = new T.DirectionalLight(0xfff3d5, 2.35)
   fill = new T.HemisphereLight(0xe4f2ff, 0x95a7aa, 1.66)
-  constructor(scene: T.Scene, texture: T.Texture) {
+  constructor(scene: T.Scene, texture: T.Texture, world?: World) {
     this.mesh = new T.Mesh(
-      new T.SphereGeometry(1, 32, 20),
+      new T.SphereGeometry(1, 64, 40),
       new T.ShaderMaterial({
         uniforms: this.uniforms,
         depthWrite: false,
@@ -129,11 +134,16 @@ export class Sky {
       fragmentShader: `
         uniform vec3 uSun;uniform float uGold;
         varying vec3 vBase,vRay;
+        float dith(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
         void main(){
-          float s=clamp(dot(normalize(vRay),uSun),0.,1.);
+          vec3 rd=normalize(vRay);
+          float s=clamp(dot(rd,uSun),0.,1.);
           vec3 glow=mix(vec3(1.,.91,.7),vec3(1.,.585,.231),uGold);
           vec3 c=vBase+glow*(.15*smoothstep(.80,1.,s)+.3*smoothstep(.977,1.,s)+.27*smoothstep(.994,1.,s));
+          float streak=pow(s,18.)*(1.-smoothstep(0.,.045,abs(rd.y-uSun.y)));
+          c+=glow*(streak*.08+.06*smoothstep(.55,1.,s));
           c=mix(c,vec3(1.,.999,.908),smoothstep(.99972,.99991,s));
+          c+=(dith(gl_FragCoord.xy)-.5)/255.;
           gl_FragColor=vec4(c,1.);
         }`,
     })
@@ -151,8 +161,22 @@ export class Sky {
       const x = Math.cos(a) * r,
         z = Math.sin(a) * r
       const breadth = 1020 + random() ** 1.53 * 4770
-      const y = 962 + random() * 1610 + breadth * 0.128
+      let y = 962 + random() * 1610 + breadth * 0.128
       const id = Math.floor(random() * 4)
+      if (world) {
+        // Keep the whole billboard clear of peaks so clouds never slice slopes.
+        const halfH = breadth * (0.244 + (i % 8) * 0.026) * 0.5
+        let top = -1e9
+        for (const [ox, oz] of [
+          [0, 0],
+          [breadth * 0.35, 0],
+          [-breadth * 0.35, 0],
+          [0, breadth * 0.35],
+          [0, -breadth * 0.35],
+        ] as const)
+          top = Math.max(top, world.height(x + ox, z + oz))
+        y = Math.max(y, top + 120 + halfH)
+      }
       for (let v = 0; v < 4; v++) {
         center.push(x, y, z)
         shape.push(breadth, 0.244 + (i % 8) * 0.026, id)
@@ -176,7 +200,7 @@ export class Sky {
       varying vec2 vUv;varying vec3 vRay;varying float vAlpha;
       void main(){
         vec3 v=position;
-        v.x+=uTime*6.4;
+        v.x+=mod(uTime*6.4,${PERIOD}.0);
         v.xz-=${PERIOD}.0*floor((v.xz-cameraPosition.xz)/${PERIOD}.0+.5);
         vec3 center=v-cameraPosition;
         vec3 across=normalize(vec3(-center.z,0.,center.x));
@@ -199,9 +223,11 @@ export class Sky {
         vec3 a=mix(vec3(.471,.548,.624),vec3(.386,.389,.473),uGold);
         vec3 b=mix(vec3(.987,.971,.93),vec3(.989,.745,.54),uGold);
         vec3 c=mix(a,b,light)+.024*light;
+        c=mix(c,mix(vec3(.92,.62,.44),vec3(.986,.745,.54),light),uGold*.16*(1.-light));
         c=mix(c,horizon(dir),.44*smoothstep(1800.,14400.,length(vRay)));
         c+=pow(spot(dir),22.)*vec3(.28,.21,.113);
-        gl_FragColor=vec4(c,f.a*vAlpha*.91);
+        float ca=pow(f.a*vAlpha*.91,1.3)*.95;
+        gl_FragColor=vec4(c+(dith(gl_FragCoord.xy)-.5)/255.,ca);
       }`,
       }),
     )
@@ -212,9 +238,13 @@ export class Sky {
   }
   setDetail(detail: number) {
     this.mesh.material = detail ? this.dome : this.lite
+    // Economy tiers draw fewer clouds (indices are sequential per cloud).
+    this.clouds.geometry.setDrawRange(0, detail === 0 ? 240 : detail === 1 ? 384 : 546)
   }
   static async load() {
-    return new T.TextureLoader().loadAsync(cloudAtlas)
+    const tex = await new T.TextureLoader().loadAsync(cloudAtlas)
+    tex.anisotropy = 4
+    return tex
   }
   setLight(gold: boolean) {
     this.uniforms.uGold.value = +gold

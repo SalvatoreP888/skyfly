@@ -19,10 +19,10 @@ function asphalt(s: Airfield) {
     for (let i = 0; i < s.length; i += 9) g.fillRect(-s.width / 2, i, s.width, 0.153)
     for (let x = -s.width * 0.5; x < s.width / 2; x += 6) g.fillRect(x, 0, 0.055, s.length)
     g.fillStyle = '#f8f5e5'
-    for (const side of [-1, 1]) g.fillRect(side * (s.width / 2 - 1.83) - 0.225, 0, 0.45, s.length)
+    for (const side of [-1, 1]) g.fillRect(side * (s.width / 2 - 1.83) - 0.35, 0, 0.7, s.length)
     const count = Math.floor((s.length - 235) / 46)
     for (let i = 0; i < count; i++)
-      g.fillRect(-0.394, s.length / 2 + (i - (count - 1) / 2) * 46 - 12, 0.788, 24)
+      g.fillRect(-0.575, s.length / 2 + (i - (count - 1) / 2) * 46 - 12, 1.15, 24)
     for (let side = 0; side < 2; side++) {
       g.save()
       if (!side) {
@@ -94,17 +94,17 @@ export function airfield(s: Airfield, world: World, light: Sky, material: T.Mate
   )
   rw.position.y = 0.035
   group.add(rw)
-  // Taxiways, turnoffs and terminal apron.
-  b.box(0x636d72, -80, -0.196, 0, 23, 0.44, s.length - 140)
-  b.box(0x88928f, -166, -0.208, 0, 165, 0.49, s.length * 0.452)
-  b.box(0xebb847, -80, 0.047, 0, 0.3, 0.022, s.length - 139)
+  // Taxiways, turnoffs and terminal apron (stepped slab tops avoid shimmer).
+  b.box(0x636d72, -80, -0.13, 0, 23, 0.44, s.length - 140)
+  b.box(0x88928f, -166, -0.105, 0, 165, 0.49, s.length * 0.452)
+  b.box(0xebb847, -80, 0.1, 0, 0.3, 0.06, s.length - 139)
   for (const v of [L - 81, -L + 81, 0]) {
-    b.box(0x636d72, (-82 - r) / 2, -0.195, v, 82 - r, 0.442, 21)
-    b.box(0xffc034, (-80 - r) / 2, 0.046, v, 80 - r, 0.022, 0.36)
-    b.box(0xffc034, -r - 18, 0.049, v, 0.41, 0.023, 18)
-    b.box(0xffc034, -r - 19, 0.049, v, 0.41, 0.023, 18)
+    b.box(0x636d72, (-82 - r) / 2, -0.131, v, 82 - r, 0.442, 21)
+    b.box(0xffc034, (-80 - r) / 2, 0.1, v, 80 - r, 0.06, 0.36)
+    b.box(0xffc034, -r - 18, 0.1, v, 0.41, 0.06, 18)
+    b.box(0xffc034, -r - 19, 0.1, v, 0.41, 0.06, 18)
     b.box(0xf7b036, -r - 18, 0.63, v + 14, 3.7, 1.26, 1)
-    b.box(0x393929, -r - 18, 0.68, v + 14.5, 3.38, 0.85, 0.08)
+    b.box(0x393929, -r - 18, 0.68, v + 14.62, 3.38, 0.85, 0.08)
   }
   for (const side of [-1, 1]) {
     for (let i = 0; i < 33; i++) {
@@ -125,6 +125,7 @@ export function airfield(s: Airfield, world: World, light: Sky, material: T.Mate
     b.box(color, x, 11, z, 38.5, 2, 49.4)
     b.box(IRON, x + 19.2, 4.79, z, 0.67, 9.57, 44)
     for (let k = -8; k < 9; k++) b.box(0x70878a, x + 19.6, 4.89, z + k * 2.56, 0.49, 9.78, 2.46)
+    b.box(DARK, x - 19.2, 7.18, z, 0.33, 2, 31)
     for (const side of [-1, 1]) {
       b.box(0x879ba2, x, 13.38, z + side * 12.58, 40, 0.84, 25.81, side * 0.13)
       b.box(DARK, x, 7.18, z + side * 24.7, 31, 2, 0.33)
@@ -136,13 +137,19 @@ export function airfield(s: Airfield, world: World, light: Sky, material: T.Mate
     if (Math.abs(z) > s.length * 0.22) continue
     // Parked light aircraft mark the scale of the apron.
     const x = -141
+    const tint = Math.abs(z) % 2 ? 0xf8cc53 : 0x9fc4d8
     b.box(0xf8cc53, x, 0.068, z, 30, 0.025, 0.31)
-    b.box(PALE, x, 1.3, z, 9.1, 1.22, 1.32)
-    b.box(PALE, x + 0.8, 1.65, z, 1.59, 0.24, 12.5)
+    b.box(tint, x, 1.3, z, 9.1, 1.22, 1.32)
+    b.box(tint, x + 0.8, 1.65, z, 1.59, 0.24, 12.5)
     b.box(RED, x - 3, 1.77, z, 1.26, 0.19, 4.3)
     b.box(RED, x - 3, 2.58, z, 1.17, 1.7, 0.24)
     b.box(DARK, x + 1, 2.09, z, 2, 0.61, 1.19)
-    for (const d of [-1, 1]) b.box(IRON, x + 0.2, 0.413, z + d, 0.65, 0.826, 0.45)
+    b.box(IRON, x + 4.85, 1.3, z, 0.16, 2.3, 0.22)
+    b.ball(RED, x + 4.85, 1.3, z, 0.28)
+    for (const d of [-1, 1]) {
+      b.box(IRON, x + 0.2, 0.413, z + d, 0.65, 0.826, 0.45)
+      b.rod(IRON, [x + 0.8, 1.2, z + d * 0.8], [x + 0.8, 1.62, z + d * 4.4], 0.045, 0.045, 5)
+    }
     obstacle(x, z, 5, 3.2)
   }
   const x = -177,
@@ -161,6 +168,10 @@ export function airfield(s: Airfield, world: World, light: Sky, material: T.Mate
   b.box(0xd5d3ba, x, 4, z + 63, 33, 8, 83)
   b.box(0x649298, x, 6, z + 63, 34, 3, 84)
   b.box(PALE, x, 8.27, z + 63, 36, 0.71, 86)
+  // Terminal entrance face: door, canopy and a window row.
+  b.box(DARK, x + 16.7, 2.6, z + 63, 0.35, 5.2, 4.5)
+  b.box(IRON, x + 18.2, 5.6, z + 63, 3.2, 0.35, 14)
+  for (let k = -30; k <= 30; k += 10) b.box(DARK, x + 16.7, 5, z + 63 + k, 0.3, 1.6, 3.2)
   obstacle(x, z, 9.2, 37)
   for (let i = 0; i < 5; i++) obstacle(x, z + 26 + i * 18, 16, 8.6)
   // Low windsock, two fuel tanks and an apron service van.
@@ -194,6 +205,8 @@ export function makeShadow() {
     g.translate(128, 128)
     g.fillStyle = '#071620'
     g.filter = 'blur(2px)'
+    g.shadowColor = '#071620'
+    g.shadowBlur = 6
     g.beginPath()
     g.ellipse(0, 0, 14, 83, 0, 0, TAU)
     g.fill()

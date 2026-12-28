@@ -236,9 +236,11 @@ const POSE_Q = new Float32Array(POSE_COUNT * N_JOINTS * 4)
 }
 
 // Spring channels: armL(x,z), armR(x,z), legL(x,z), legR(x,z), head(x,z).
+// Per-group tuning: floaty arms, heavier legs, quick helmet — all stable at
+// the fixed 1/60 s sub-step (omega*h <= ~0.18).
 const SPRING_LIMIT = [0.32, 0.28, 0.32, 0.28, 0.22, 0.2, 0.22, 0.2, 0.2, 0.18]
-const SPRING_K = 62
-const SPRING_C = 9.6
+const SPRING_K = [45, 45, 45, 45, 75, 75, 75, 75, 110, 110]
+const SPRING_C = [7.5, 7.5, 7.5, 7.5, 11, 11, 11, 11, 12.5, 12.5]
 
 // Procedural pose evaluator for the Halcyon H1. Pure state machine: evaluates
 // once per rendered frame, springs on a fixed 1/60 s sub-step, deterministic.
@@ -267,6 +269,15 @@ export class SuitAnimator {
   private hasVel = false
   private lookYaw = 0
   private lookPitch = 0
+  private speedSm = 0
+  private boostSm = 0
+  private dStream = 0
+  private chestYaw = 0
+  private prevGrounded = false
+  private prevVy = 0
+  private landDip = 0
+  private landVel = 0
+  private landTimer = 0
   // Scratch (zero allocations in update/blend).
   private qInv = new Quaternion()
   private vB = new Vector3()
@@ -290,6 +301,15 @@ export class SuitAnimator {
     this.hasVel = false
     this.lookYaw = 0
     this.lookPitch = 0
+    this.speedSm = 0
+    this.boostSm = 0
+    this.dStream = 0
+    this.chestYaw = 0
+    this.prevGrounded = false
+    this.prevVy = 0
+    this.landDip = 0
+    this.landVel = 0
+    this.landTimer = 0
     this.rigY = 0
     this.ikFade = 0
     this.crouch = 0
@@ -305,6 +325,20 @@ export class SuitAnimator {
     this.acc = 0
     this.accSm.set(0, 0, 0)
     this.hasVel = false
+    this.speedSm = 0
+    this.boostSm = 0
+    this.dStream = 0
+    this.chestYaw = 0
+    this.prevGrounded = false
+    this.prevVy = 0
+    this.landDip = 0
+    this.landVel = 0
+    this.landTimer = 0
+  }
+
+  // Direction-aware exponential smoothing: poses can snap in fast and relax slowly.
+  private dampDir(cur: number, target: number, attack: number, release: number, dt: number) {
+    return damp(cur, target, target > cur ? attack : release, dt)
   }
 
   // Menu showcase: settle into the upright hover pose with a gentle bob.
@@ -327,14 +361,22 @@ export class SuitAnimator {
     this.rigY = ry + Math.sin(time * 1.25) * 0.035
     this.crouch = 0
     this.blend(time)
-    // Heroic hover flourishes: relaxed floating arms and a slow scan.
-    this.addEuler(J.UPPER_L, 0, 0, -0.05 + 0.035 * Math.sin(time * 1.3))
-    this.addEuler(J.UPPER_R, 0, 0, 0.05 + 0.035 * Math.sin(time * 1.3 + 0.8))
-    this.addEuler(J.FOREARM_L, 0.05 * Math.sin(time * 1.1 + 0.4), 0, 0)
-    this.addEuler(J.FOREARM_R, 0.05 * Math.sin(time * 1.1 + 1.7), 0, 0)
-    this.addEuler(J.CHEST, 0.018 * Math.sin(time * 0.9), 0, 0)
-    this.addEuler(J.SPINE, 0, 0, 0.015 * Math.sin(time * 0.7))
-    this.addEuler(J.HEAD, 0, 0.06 * Math.sin(time * 0.5), 0)
+    // Heroic hover flourishes on one breathing rhythm: floating arms, weight
+    // shift, and a slow occasional glance (sin^3 scan).
+    const b = Math.sin(time * 0.95)
+    const scan = Math.sin(time * 0.45)
+    this.addEuler(J.HIPS, 0, 0, 0.018 * Math.sin(time * 0.42))
+    this.addEuler(J.UPPER_L, 0.02 * b, 0, -0.05 - 0.035 * b)
+    this.addEuler(J.UPPER_R, 0.02 * b, 0, 0.05 + 0.035 * b)
+    this.addEuler(J.FOREARM_L, 0.05 * Math.sin(time * 0.95 + 0.4), 0, 0)
+    this.addEuler(J.FOREARM_R, 0.05 * Math.sin(time * 0.95 + 1.7), 0, 0)
+    this.addEuler(J.SHOULDER_L, 0, 0, -0.02 * b)
+    this.addEuler(J.SHOULDER_R, 0, 0, 0.02 * b)
+    this.addEuler(J.THIGH_L, 0.02 * b, 0, -0.01 * b)
+    this.addEuler(J.THIGH_R, -0.02 * b, 0, 0.01 * b)
+    this.addEuler(J.CHEST, 0.02 * b, 0, 0)
+    this.addEuler(J.SPINE, 0, 0, 0.012 * b)
+    this.addEuler(J.HEAD, 0.01 * b, 0.14 * scan * scan * scan, 0)
   }
 
   // clearance: metres between the soles and the surface below the root.
@@ -373,18 +415,29 @@ export class SuitAnimator {
 
     const air = grounded ? 0 : 1
     const pk = Math.max(s.thrust, f.engine)
-    this.dCruise = damp(this.dCruise, smooth(7, 24, hSpeed) * air, 8, adt)
-    this.dIdle = damp(this.dIdle, s.idle && air ? 1 : 0, 5, adt)
-    this.dFlare = damp(this.dFlare, smooth(0.12, 0.72, f.brake) * air, 8, adt)
+    this.dCruise = this.dampDir(this.dCruise, smooth(7, 24, hSpeed) * air, 9, 6, adt)
+    this.dIdle = this.dampDir(this.dIdle, s.idle && air ? 1 : 0, 5, 4, adt)
+    // The airbrake pose only blooms at low speed (as in the sim); at pace the
+    // brake gets a partial flare instead of spreading wide open.
+    const flareGate = 1 - 0.75 * smooth(45, 85, hSpeed)
+    this.dFlare = this.dampDir(this.dFlare, smooth(0.12, 0.72, f.brake) * air * flareGate, 12, 5, adt)
     const rise = smooth(0.1, 1.4, vel.y)
-    this.dTake = damp(
+    this.dTake = this.dampDir(
       this.dTake,
       air * (1 - smooth(1.8, 6.5, clearance)) * (1 - smooth(4, 10, hSpeed)) * smooth(0.3, 0.72, pk) * rise,
-      8,
+      9,
+      7,
       adt,
     )
-    this.dBank = damp(this.dBank, clamp(roll / 0.55, -1, 1) * air, 8, adt)
-    this.dCrouch = damp(this.dCrouch, grounded ? 0.18 + 0.77 * smooth(0.05, 0.55, pk) : 0, 8, adt)
+    this.dBank = this.dampDir(this.dBank, clamp(roll / 0.55, -1, 1) * air, 10, 6, adt)
+    this.dCrouch = this.dampDir(this.dCrouch, grounded ? 0.18 + 0.77 * smooth(0.05, 0.55, pk) : 0, 10, 7, adt)
+    // Streamline envelope: arms/legs tuck progressively with speed and overdrive.
+    this.speedSm = damp(this.speedSm, speed, 6, adt)
+    this.boostSm = damp(this.boostSm, s.boosting ? 1 : 0, 5, adt)
+    const streamT =
+      clamp(smooth(24, 140, speed) * 0.72 + clamp(s.boost, 0, 1) * 0.45, 0, 1) * air * (s.idle ? 0.15 : 1)
+    this.dStream = damp(this.dStream, streamT, 6, adt)
+    this.chestYaw = damp(this.chestYaw, clamp(-s.omegaY * 0.1, -0.18, 0.18), 6, adt)
 
     this.composeWeights()
     const w = this.weights
@@ -399,26 +452,38 @@ export class SuitAnimator {
     const tg = this.targets
     const armX = clamp(0.15 * sfz - 0.11 * gx - 0.035 * gl + 0.05 * f.brake, -0.32, 0.32)
     const armZ = clamp(-0.14 * sfx + 0.1 * gz, -0.28, 0.28)
+    // Yaw counter-swing: in a turn the two sides trail differentially.
+    const yawT = clamp(s.omegaY * 0.055, -0.13, 0.13)
     tg[0] = armX
-    tg[1] = armZ
+    tg[1] = clamp(armZ - yawT, -0.28, 0.28)
     tg[2] = armX
-    tg[3] = armZ
+    tg[3] = clamp(armZ + yawT, -0.28, 0.28)
     const legX = clamp(0.1 * sfz - 0.08 * gx + 0.04 * f.brake, -0.22, 0.22)
     const legZ = clamp(-0.09 * sfx + 0.07 * gz, -0.2, 0.2)
-    tg[4] = legX
+    tg[4] = clamp(legX - yawT * 0.6, -0.22, 0.22)
     tg[5] = legZ
-    tg[6] = legX
+    tg[6] = clamp(legX + yawT * 0.6, -0.22, 0.22)
     tg[7] = legZ
     tg[8] = clamp(-0.11 * sfz - 0.1 * gx - 0.025 * gl, -0.2, 0.2)
     tg[9] = clamp(0.1 * sfx - 0.09 * gz, -0.18, 0.18)
     this.stepSprings(adt)
 
-    // Head look toward the airstream (slightly).
+    // Head look toward the airstream (slightly), damped and slew-limited so
+    // velocity jitter never reaches the helmet, with a small turn lead.
     const idle = w[POSE_IDLE]
     const lookBase = smooth(3, 18, speed) * (1 - 0.75 * idle)
     const hb = Math.sqrt(this.vB.x * this.vB.x + this.vB.z * this.vB.z)
-    this.lookYaw = clamp(Math.atan2(-this.vB.x, -this.vB.z), -0.5, 0.5) * 0.33 * lookBase
-    this.lookPitch = clamp(Math.atan2(this.vB.y, hb + 0.01), -0.32, 0.46) * 0.3 * lookBase
+    const wantYaw =
+      clamp(Math.atan2(-this.vB.x, -this.vB.z), -0.5, 0.5) * 0.33 * lookBase +
+      clamp(s.omegaY, -2, 2) * 0.045 * lookBase
+    const wantPitch = clamp(Math.atan2(this.vB.y, hb + 0.01), -0.32, 0.46) * 0.3 * lookBase
+    const prevYaw = this.lookYaw
+    const prevPitch = this.lookPitch
+    this.lookYaw = damp(this.lookYaw, clamp(wantYaw, -0.55, 0.55), 10, adt)
+    this.lookPitch = damp(this.lookPitch, clamp(wantPitch, -0.4, 0.5), 10, adt)
+    const maxStep = 2.6 * adt
+    this.lookYaw = prevYaw + clamp(this.lookYaw - prevYaw, -maxStep, maxStep)
+    this.lookPitch = prevPitch + clamp(this.lookPitch - prevPitch, -maxStep, maxStep)
 
     // Two-bone leg IK fade: full on the ground, gone above ~4 m or fast.
     const wantIk = (1 - smooth(2.2, 4.6, clearance)) * (1 - smooth(7, 13, speed)) * (1 - 0.85 * idle)
@@ -427,6 +492,19 @@ export class SuitAnimator {
     let ry = 0
     for (let i = 0; i < POSE_COUNT; i++) ry += w[i] * RIG_Y[i]
     ry += Math.sin(time * 1.55) * 0.01 * (w[POSE_HOVER] + 0.5 * w[POSE_TAKEOFF])
+    // Landing absorption: a springy hip dip on touchdown, scaled by impact
+    // sink rate, with a short re-trigger guard for bounces.
+    if (grounded && !this.prevGrounded && this.prevVy < -1.1 && this.landTimer <= 0) {
+      const impact = clamp(-this.prevVy, 1.1, 9)
+      this.landVel -= 0.45 + impact * 0.4
+      this.landTimer = 0.45
+    }
+    this.landTimer = Math.max(0, this.landTimer - adt)
+    this.landVel += (-this.landDip * 120 - this.landVel * 11) * adt
+    this.landDip = clamp(this.landDip + this.landVel * adt, -0.14, 0.04)
+    ry += this.landDip
+    this.prevGrounded = grounded
+    this.prevVy = vel.y
     this.rigY = ry
     this.blend(time)
   }
@@ -493,15 +571,15 @@ export class SuitAnimator {
         const lim = SPRING_LIMIT[i]
         const x = this.springs[i]
         const v = this.springVel[i]
-        const a = (this.targets[i] - x) * SPRING_K - v * SPRING_C
+        const a = (this.targets[i] - x) * SPRING_K[i] - v * SPRING_C[i]
         let nv = v + a * FIXED_H
         let nx = x + nv * FIXED_H
         if (nx > lim) {
           nx = lim
-          if (nv > 0) nv = 0
+          if (nv > 0) nv *= 0.25
         } else if (nx < -lim) {
           nx = -lim
-          if (nv < 0) nv = 0
+          if (nv < 0) nv *= 0.25
         }
         this.springs[i] = nx
         this.springVel[i] = nv
@@ -555,27 +633,87 @@ export class SuitAnimator {
     const sp = this.springs
     const idle = w[POSE_IDLE]
     const legW = 1 - this.ikFade * 0.92
+    // Streamline tuck grows with speed/overdrive; free-fall flutter strengthens
+    // with airspeed so the limbs trail and stir in the slipstream.
+    const tuck = this.dStream * (1 - idle * 0.7) * (1 - w[POSE_FLARE] * 0.55) * (1 - this.crouch * 0.7)
+    const flutter = idle * (0.35 + 0.65 * smooth(8, 55, this.speedSm))
     // Arms trail/brace and float in free fall.
     this.addEuler(
       J.UPPER_L,
-      sp[0] + idle * 0.06 * Math.sin(time * 1.3 + 0.4),
+      sp[0] + flutter * 0.06 * Math.sin(time * 1.3 + 0.4) - 0.2 * tuck,
       0,
-      sp[1] + idle * (-0.07 + 0.05 * Math.sin(time * 1.8)),
+      sp[1] + flutter * (-0.07 + 0.05 * Math.sin(time * 1.8)) + 0.22 * tuck,
     )
     this.addEuler(
       J.UPPER_R,
-      sp[2] + idle * 0.06 * Math.sin(time * 1.3 + 2.1),
+      sp[2] + flutter * 0.06 * Math.sin(time * 1.3 + 2.1) - 0.2 * tuck,
       0,
-      sp[3] + idle * (0.07 + 0.05 * Math.sin(time * 1.8 + 1.1)),
+      sp[3] + flutter * (0.07 + 0.05 * Math.sin(time * 1.8 + 1.1)) - 0.22 * tuck,
     )
-    this.addEuler(J.FOREARM_L, sp[0] * 0.35 + idle * 0.08 * Math.sin(time * 2.1 + 0.7), 0, sp[1] * 0.25)
-    this.addEuler(J.FOREARM_R, sp[2] * 0.35 + idle * 0.08 * Math.sin(time * 2.1 + 2.8), 0, sp[3] * 0.25)
-    this.addEuler(J.THIGH_L, (sp[4] + idle * 0.05 * Math.sin(time * 1.5 + 0.2)) * legW, 0, sp[5] * legW)
-    this.addEuler(J.THIGH_R, (sp[6] + idle * 0.05 * Math.sin(time * 1.5 + 1.9)) * legW, 0, sp[7] * legW)
-    this.addEuler(J.SHIN_L, (-sp[4] * 0.45 - idle * 0.06 * Math.sin(time * 1.5 + 0.9)) * legW, 0, 0)
-    this.addEuler(J.SHIN_R, (-sp[6] * 0.45 - idle * 0.06 * Math.sin(time * 1.5 + 2.6)) * legW, 0, 0)
-    // Chest breathing.
-    this.addEuler(J.CHEST, 0.012 * Math.sin(time * 1.35) * (w[POSE_HOVER] + 0.4), 0, 0)
+    this.addEuler(
+      J.FOREARM_L,
+      sp[0] * 0.35 + flutter * 0.08 * Math.sin(time * 2.1 + 0.7) - 0.18 * tuck,
+      0,
+      sp[1] * 0.25,
+    )
+    this.addEuler(
+      J.FOREARM_R,
+      sp[2] * 0.35 + flutter * 0.08 * Math.sin(time * 2.1 + 2.8) - 0.18 * tuck,
+      0,
+      sp[3] * 0.25,
+    )
+    // Wrist lag slaved from the arm springs (counter-whip) + idle flutter.
+    this.addEuler(J.HAND_L, -sp[0] * 0.42 + flutter * 0.07 * Math.sin(time * 2.6 + 1.2), 0, -sp[1] * 0.3)
+    this.addEuler(J.HAND_R, -sp[2] * 0.42 + flutter * 0.07 * Math.sin(time * 2.6 + 2.9), 0, -sp[3] * 0.3)
+    this.addEuler(
+      J.THIGH_L,
+      (sp[4] + flutter * 0.05 * Math.sin(time * 1.5 + 0.2)) * legW,
+      0,
+      (sp[5] + 0.07 * tuck) * legW,
+    )
+    this.addEuler(
+      J.THIGH_R,
+      (sp[6] + flutter * 0.05 * Math.sin(time * 1.5 + 1.9)) * legW,
+      0,
+      (sp[7] - 0.07 * tuck) * legW,
+    )
+    this.addEuler(
+      J.SHIN_L,
+      (-sp[4] * 0.45 - flutter * 0.06 * Math.sin(time * 1.5 + 0.9) + 0.12 * tuck) * legW,
+      0,
+      0,
+    )
+    this.addEuler(
+      J.SHIN_R,
+      (-sp[6] * 0.45 - flutter * 0.06 * Math.sin(time * 1.5 + 2.6) + 0.12 * tuck) * legW,
+      0,
+      0,
+    )
+    // Ankle whip + toe point at speed (IK overrides feet near the ground).
+    this.addEuler(J.FOOT_L, (-sp[4] * 0.45 - 0.3 * tuck) * legW, 0, 0)
+    this.addEuler(J.FOOT_R, (-sp[6] * 0.45 - 0.3 * tuck) * legW, 0, 0)
+    // Shoulder shrug under load, torso slaved lag + counter-yaw, landing flare.
+    const shrug = clamp((this.sf.y - 1) * 0.05, -0.05, 0.12) + tuck * 0.05
+    this.addEuler(J.SHOULDER_L, 0, 0, -shrug)
+    this.addEuler(J.SHOULDER_R, 0, 0, shrug)
+    const chestPitch = (sp[0] + sp[2]) * 0.11 + tuck * 0.03
+    const chestRoll = (sp[1] + sp[3]) * 0.09
+    this.addEuler(J.CHEST, chestPitch, this.chestYaw, chestRoll)
+    this.addEuler(J.SPINE, chestPitch * 0.5, this.chestYaw * 0.5, chestRoll * 0.5)
+    const landFlare = clamp(-this.landDip * 1.4, 0, 0.18)
+    if (landFlare > 0.001) {
+      this.addEuler(J.UPPER_L, 0, 0, -landFlare)
+      this.addEuler(J.UPPER_R, 0, 0, landFlare)
+      this.addEuler(J.FOREARM_L, -landFlare * 0.5, 0, 0)
+      this.addEuler(J.FOREARM_R, -landFlare * 0.5, 0, 0)
+      this.addEuler(J.HEAD, landFlare * 0.6, 0, 0)
+    }
+    if (tuck > 0.001) this.addEuler(J.HEAD, 0.08 * tuck, 0, 0)
+    // Chest breathing: deeper at rest, held at speed/boost, panting after a
+    // hard touchdown (landDip is negative while compressed).
+    const breathAmp =
+      0.012 * (1.15 - 0.5 * clamp(this.speedSm / 140, 0, 1) - 0.35 * this.boostSm) - this.landDip * 0.04
+    this.addEuler(J.CHEST, breathAmp * Math.sin(time * 1.35) * (w[POSE_HOVER] + 0.4), 0, 0)
     // Head look + spring lag (split across neck and head).
     this.addEuler(J.NECK, this.lookPitch * 0.4 + sp[8] * 0.35, this.lookYaw * 0.4, sp[9] * 0.35)
     this.addEuler(J.HEAD, this.lookPitch * 0.6 + sp[8] * 0.65, this.lookYaw * 0.6, sp[9] * 0.65)

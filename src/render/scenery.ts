@@ -27,7 +27,7 @@ void main(){
 }`
 const FRAG = `varying vec3 vLit;void main(){gl_FragColor=vec4(vLit,1.);}`
 
-function suspensionBridge(world: World, b: Batch) {
+function suspensionBridge(world: World, b: Batch, grounds: Grounds) {
   const { h, width, x, z, tower } = bridge,
     R = width / 2
   const deck = 0x3b5059,
@@ -47,6 +47,7 @@ function suspensionBridge(world: World, b: Batch) {
       b.box(0xde5732, xx, tower - 6, z, 15, 9, 24)
       b.box(red, xx, h - 14, z, 14, 13, 26)
       b.box(red, xx, 52, z, 13, 8, 26)
+      grounds.shade(xx, zz, tower * 0.4, 12)
     }
     for (const [left, right, minH, maxH, mode] of [
       [-R, -460, h + 3, tower, 0],
@@ -61,18 +62,20 @@ function suspensionBridge(world: World, b: Batch) {
       for (let i = 0; i < 32; i++) {
         const a = at(i),
           q = at(i + 1)
-        b.rod(red, a, q, 1.73, 1.73, 6)
-        if (i) b.rod(0xe9976c, a, [a[0], h, a[2]], 0.566, 0.566, 4)
+        b.rod(red, a, q, 1.73, 1.73, 8)
+        if (i) b.rod(0xe9976c, a, [a[0], h, a[2]], 0.566, 0.566, 6)
       }
     }
   }
   for (const d of [-991, -820, -640, 640, 820, 991]) {
     b.box(0x788783, x + d, (h - 9) / 2, z, 13, h - 6, 21)
     world.addObstacle(x + d, z, 10, h, 'Bridge pier')
+    grounds.shade(x + d, z, h * 0.45, 9)
   }
 }
-function lighthouse(w: World, b: Batch, x: number, z: number) {
+function lighthouse(w: World, b: Batch, x: number, z: number, grounds: Grounds) {
   const y = w.height(x, z)
+  grounds.shade(x, z, 50, 9)
   b.rod(0x888484, [x, y - 6, z], [x, y + 1, z], 18, 15, 15)
   for (let j = 0; j < 4; j++) {
     b.rod(j % 2 === 0 ? CREAM : RED, [x, y + 1 + j * 11, z], [x, y + 12 + j * 11, z], 8 - j, 7 - j, 16)
@@ -90,8 +93,9 @@ function lighthouse(w: World, b: Batch, x: number, z: number) {
   b.box(RED, x + 12, y + 7.6, z, 12, 1.48, 16)
   w.addObstacle(x, z, 6.1, y + 59, 'Lighthouse')
 }
-function turbine(w: World, b: Batch, x: number, z: number, height: number) {
+function turbine(w: World, b: Batch, x: number, z: number, height: number, grounds: Grounds) {
   const y = w.height(x, z)
+  grounds.shade(x, z, height, 7)
   b.rod(CREAM, [x, y - 8, z], [x, y + height, z], 3.4, 1.5, 8)
   b.box(CREAM, x, y + height, z, 4.65, 4.65, 10)
   b.ball(0xf5f5d3, x, y + height, z + 5, 3)
@@ -116,8 +120,8 @@ function boats(w: World, b: Batch, seed: number, cx: number, cz: number, count: 
     b.tri(CREAM, [-2.4, 1.94, -7], [2.4, 1.94, -7], [0, 1.94, -11.8], true)
     b.box(SEA, 0, 2.43, 0.86, 3.55, 1.23, 5.76)
     b.rod(INK, [0, 1.91, 0], [0, 19, 0], 0.123, 0.123, 5)
-    b.tri(i % 2 ? 0xf5ce56 : CREAM, [0, 18.8, 0], [0, 3.2, -8.6], [0.83, 3.2, -0.58], true)
-    b.tri(i % 3 ? CREAM : RED, [0.14, 18.2, 0.37], [1.45, 3.63, 0.41], [0.14, 3.35, 6.81], true)
+    b.tri(i % 2 ? 0xf5ce56 : CREAM, [0, 18.8, 0], [0, 3.2, 8.6], [0.83, 3.2, 0.58], true)
+    b.tri(i % 3 ? CREAM : RED, [0.14, 18.2, -0.37], [1.45, 3.63, -0.41], [0.14, 3.35, -6.81], true)
     if (i % 4 === 0) {
       b.tri(0x91e8df, [-2, 0.3, 3], [-6, 0.33, 24], [-2.69, 0.31, 16], true)
       b.tri(0x91e8df, [2, 0.32, 3], [6, 0.34, 24], [2.69, 0.33, 16], true)
@@ -133,10 +137,11 @@ export class Scenery {
   trees: ReturnType<typeof forest>
   shadow = makeShadow()
   rings: T.Group[] = []
+  ringBrightMat!: T.MeshBasicMaterial
   constructor(
     readonly scene: T.Scene,
     readonly w: World,
-    sky: Sky,
+    readonly sky: Sky,
   ) {
     const mat = new T.ShaderMaterial({
       uniforms: sky.uniforms,
@@ -145,10 +150,10 @@ export class Scenery {
     })
     for (const s of strips) this.add(airfield(s, w, sky, mat), s.x, s.z, 9200)
     const main = new Batch(false)
-    suspensionBridge(w, main)
-    lighthouse(w, main, 763, 132)
-    lighthouse(w, main, 434, -1293)
-    lighthouse(w, main, 2896, 930)
+    suspensionBridge(w, main, this.grounds)
+    lighthouse(w, main, 763, 132, this.grounds)
+    lighthouse(w, main, 434, -1293, this.grounds)
+    lighthouse(w, main, 2896, 930, this.grounds)
     for (const [cx, cz, nx, nz, seed] of [
       [443, 719, 12, 14, 423],
       [382, -717, 11, 15, 918],
@@ -171,11 +176,11 @@ export class Scenery {
     }
     const prop = blades.finish()
     for (let i = 0; i < 8; i++) {
-      const at = turbine(w, main, -737 - 84 * i, 1298 - i * 170, 79 + 8 * Math.sin(i))
+      const at = turbine(w, main, -737 - 84 * i, 1298 - i * 170, 79 + 8 * Math.sin(i), this.grounds)
       const rotor = new T.Mesh(prop, mat)
       rotor.position.copy(at)
       this.rotors.push(rotor)
-      this.add(rotor, at.x, at.z, 6200)
+      this.add(rotor, at.x, at.z, 11800)
     }
     this.add(new T.Mesh(main.finish(), mat), 0, 0, 11800)
     for (const [cx, cz] of [
@@ -195,8 +200,9 @@ export class Scenery {
     this.trees = forest(w, sky, this.grounds)
     for (const t of this.trees) scene.add(t.mesh)
     scene.add(this.shadow)
-    const ringGeo = new T.TorusGeometry(1, 0.036, 7, 80)
+    const ringGeo = new T.TorusGeometry(1, 0.036, 10, 128)
     const bright = new T.MeshBasicMaterial({ color: 0xffb225 })
+    this.ringBrightMat = bright
     const rim = new T.MeshBasicMaterial({ color: 0xfff6da })
     const trace = new T.MeshBasicMaterial({
       color: 0xfbe9af,
@@ -204,10 +210,16 @@ export class Scenery {
       opacity: 0.49,
       depthWrite: false,
     })
-    const stripe = new T.TorusGeometry(1, 0.038, 6, 7, Math.PI * 0.095)
+    const traceFar = new T.MeshBasicMaterial({
+      color: 0xfbe9af,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+    })
+    const stripe = new T.TorusGeometry(1, 0.038, 8, 10, Math.PI * 0.095)
     for (let i = 0; i < 3; i++) {
       const g = new T.Group()
-      g.add(new T.Mesh(ringGeo, i === 0 ? bright : trace))
+      g.add(new T.Mesh(ringGeo, i === 0 ? bright : i === 2 ? traceFar : trace))
       if (!i)
         for (let j = 0; j < 8; j++) {
           const m = new T.Mesh(stripe, rim)
@@ -232,16 +244,22 @@ export class Scenery {
       item.object.position.x = dx + x
       item.object.position.z = dz + z
     }
-    for (let i = 0; i < this.rotors.length; i++) this.rotors[i].rotation.z = 1.3 * i + t * 0.57
+    for (let i = 0; i < this.rotors.length; i++)
+      this.rotors[i].rotation.z = 1.3 * i + t * (0.5 + (i % 4) * 0.07)
+    // Tree fade ends exactly at each tier's cutoff; thinning is gradual.
+    const treeFar = detail === 0 ? 3270 : detail === 1 ? 4720 : 5650
+    const treeRet = detail === 0 ? 0.25 : detail === 1 ? 0.58 : 0.82
+    if (this.trees.length)
+      (this.trees[0].mesh.material.uniforms.uTreeFar as { value: number }).value = treeFar
     for (const o of this.trees) {
       const dx = wrap(o.x - x),
         dz = wrap(o.z - z),
         dist = Math.hypot(dx, dz)
-      o.mesh.visible = dist < (detail === 0 ? 3270 : detail === 1 ? 4720 : 6160)
+      o.mesh.visible = dist < treeFar
       if (!o.mesh.visible) continue
       o.mesh.position.set(dx + x, 0, dz + z)
-      const count =
-        dist < 1680 ? o.count : Math.ceil(o.count * (detail === 0 ? 0.25 : detail === 1 ? 0.58 : 0.82))
+      const ret = dist < 1680 ? 1 : 1 - (1 - treeRet) * smooth(1680, treeFar, dist)
+      const count = Math.ceil(o.count * ret)
       o.mesh.geometry.setDrawRange(0, count * 6)
     }
     for (let i = 0; i < this.rings.length; i++) {
@@ -252,20 +270,34 @@ export class Scenery {
       g.position.copy(target.pos)
       g.scale.setScalar(target.r)
       g.rotation.y = Math.atan2(target.normal.x, target.normal.z)
+      if (i === 0) {
+        // Slowly rotating rim stripes + gentle next-gate pulse.
+        for (let j = 1; j < g.children.length; j++)
+          g.children[j].rotation.z = (j - 1) * Math.PI * 0.25 - 0.15 + t * 0.35
+        this.ringBrightMat.color.setHex(0xffb225).multiplyScalar(0.92 + 0.12 * Math.sin(t * 3.2))
+      }
     }
-    this.shadow.visible =
-      !menu &&
-      f.agl < 115 &&
-      (f.world.airfield(f.pos.x, f.pos.z, 100) !== undefined || f.world.height(f.pos.x, f.pos.z) < 0)
-    if (this.shadow.visible) {
-      this.shadow.position.set(
-        f.pos.x - f.agl * 0.3,
-        f.pos.y - f.agl - f.plane.gear + 0.092,
-        f.pos.z + f.agl * 0.31,
-      )
-      this.shadow.rotation.y = -f.course
-      this.shadow.material.opacity = 0.42 * (1 - smooth(1, 115, f.agl))
-      this.shadow.scale.x = clamp(Math.cos(f.bank), 0.3, 1)
+    // Fake ground shadow for aircraft only (the suit has its own FX glow):
+    // sun-azimuth offset, gentle-slope gate so the flat decal never slices hills.
+    let shadowOk = !menu && f.plane.kind !== 'suit' && f.agl < 115
+    if (shadowOk) {
+      const sun = this.sky.uniforms.uSun.value
+      const sx = f.pos.x - sun.x * f.agl * 0.45
+      const sz = f.pos.z - sun.z * f.agl * 0.45
+      const hc = Math.max(0, f.world.height(sx, sz))
+      shadowOk =
+        Math.abs(Math.max(0, f.world.height(sx + 3, sz)) - hc) < 2 &&
+        Math.abs(Math.max(0, f.world.height(sx, sz + 3)) - hc) < 2 &&
+        Math.abs(Math.max(0, f.world.height(sx - 3, sz - 3)) - hc) < 2
+      if (shadowOk) {
+        this.shadow.position.set(sx, hc + 0.18, sz)
+        this.shadow.rotation.y = -f.course
+        this.shadow.material.opacity = 0.42 * (1 - smooth(1, 115, f.agl))
+        const widen = 1 + f.agl * 0.004
+        this.shadow.scale.x = clamp(Math.cos(f.bank), 0.3, 1) * widen
+        this.shadow.scale.z = widen
+      }
     }
+    this.shadow.visible = shadowOk
   }
 }

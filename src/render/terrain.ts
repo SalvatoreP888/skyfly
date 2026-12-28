@@ -27,7 +27,10 @@ void main(){
   float a=exp(-d*.000102*low*(1.+.7*pow(spot(ray/max(1.,d)),5.)));
   a*=1.-smoothstep(uFar*.62,uFar,d);
   #ifdef ECONOMY
-    air=mix(air,mix(vec3(.798,.85,.861),vec3(.793,.71,.653),uGold),smoothstep(.2,.95,1.-a))*(1.-a);
+    float amtE=1.-a;
+    vec3 horE=mix(vec3(.798,.85,.861),vec3(.793,.71,.653),uGold);
+    horE=mix(horE,mix(vec3(.355,.562,.721),vec3(.477,.52,.601),uGold),smoothstep(.71,1.,amtE)*(1.-exp(-max(0.,ray.y/max(1.,d))*5.8)));
+    air=mix(air,horE,smoothstep(.2,.95,amtE))*(1.-a);
   #endif
   vFog=vec4(air,a);
   gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
@@ -54,16 +57,28 @@ void main(){
   #ifndef ECONOMY
     float dist=length(cameraPosition-vPos);
     vec4 coarse=texture2D(uNoise,(p+vPos.yy*vec2(.11,.52))/730.);
-    vec4 detail=texture2D(uNoise,(p+vPos.yy*vec2(.06,1.2))/24.);
-    vec4 rock=texture2D(uNoise,vec2(p.x+p.y*.73,vPos.y*3.61+p.x*.61-p.y*.36)/338.);
+    float detFade=1.-smoothstep(1200.,3800.,dist);
     float stone=smoothstep(.069,.23,vSlope+.09*grass);
-    vec4 cliff=texture2D(uNoise,vec2(p.x-p.y*.617,vPos.y*2.4+p.x*.195+p.y*.146)/119.);
-    float ridges=abs(cliff.g*2.-1.)-.265;
-    weight+=stone*(.342*ridges+.34*(grain.r-.5)+.319*(rock.b-.5));
-    weight*=1.+.32*(coarse.g-.5)+.22*(coarse.a-.5)+.19*(detail.a-.5)+.117*(detail.r-.5);
-    weight+=stone*((rock.g-.5)*.56+(rock.a-.5)*.23);
+    // Snow caps (bright relief above ~900 m on gentle slopes) suppress stone
+    // shading; steep slopes shift toward grey rock colour, not just brightness.
+    float snow=smoothstep(.72,.9,dot(base,vec3(.299,.587,.114)))*smoothstep(880.,1150.,vPos.y)*(1.-smoothstep(.1,.28,vSlope));
+    stone*=1.-snow;
+    vec3 rockCol=mix(vec3(.42,.40,.37),vec3(.56,.51,.45),grain.r);
+    base=mix(base,rockCol,stone*.4*detFade);
+    base=mix(base,vec3(.93,.95,.99)*(.9+.14*grain.g),snow*.8);
+    if(dist<4500.){
+      vec4 detail=texture2D(uNoise,(p+vPos.yy*vec2(.06,1.2))/24.);
+      vec4 rock=texture2D(uNoise,vec2(p.x+p.y*.73,vPos.y*3.61+p.x*.61-p.y*.36)/338.);
+      vec4 cliff=texture2D(uNoise,vec2(p.x-p.y*.617,vPos.y*2.4+p.x*.195+p.y*.146)/119.);
+      float ridges=abs(cliff.g*2.-1.)-.265;
+      weight+=stone*(.342*ridges+.34*(grain.r-.5)+.319*(rock.b-.5))*detFade;
+      weight*=1.+(.32*(coarse.g-.5)+.22*(coarse.a-.5))*(.3+.7*detFade)+(.19*(detail.a-.5)+.117*(detail.r-.5))*detFade;
+      weight+=stone*((rock.g-.5)*.56+(rock.a-.5)*.23)*detFade;
+    } else {
+      weight*=1.+(.32*(coarse.g-.5)+.22*(coarse.a-.5))*.3;
+    }
     // Field boundaries follow the airfield valleys on the lowland terraces.
-    float meadow=smoothstep(8.,32.,h)*(1.-smoothstep(69.,137.,h))*(1.-smoothstep(.005,.024,vSlope));
+    float meadow=smoothstep(8.,32.,h)*(1.-smoothstep(69.,137.,h))*(1.-smoothstep(.005,.024,vSlope))*(1.-smoothstep(2500.,6000.,dist));
     if(meadow>.01){
       vec2 q=mat2(.92388,.38268,-.38268,.92388)*p/vec2(119.,178.);
       q+=.13*(coarse.ba-.5);
@@ -79,7 +94,7 @@ void main(){
   vec2 lots=texture2D(uGrounds,p/8192.+.5).rg;
   base=mix(base,mix(vec3(.407,.391,.343),vec3(.376,.312,.256),uGold),lots.g);
   weight*=1.-.82*lots.r;
-  gl_FragColor=vec4(base*weight*vFog.a+vFog.rgb,1.);
+  gl_FragColor=vec4(base*weight*vFog.a+vFog.rgb+(dith(gl_FragCoord.xy)-.5)/255.,1.);
 }
 `
 const SEA = `
@@ -103,7 +118,8 @@ void main(){
   vec4 wave=texture2D(uNoise,uv*vec2(.0028,.0091)+vec2(.007,-.019)*t);
   vec4 wave2=texture2D(uNoise,uv*vec2(.009,.029)+vec2(-.009,.025)*t);
   vec4 fine=texture2D(uNoise,p*vec2(.025,.089)+vec2(.011,.071)*t);
-  vec2 surface=vec2(wave.g+wave2.b-1.,wave.a+wave2.g-1.)+.72*(fine.ag-.5);
+  float fineFade=1.-.75*smoothstep(700.,3000.,d);
+  vec2 surface=vec2(wave.g+wave2.b-1.,wave.a+wave2.g-1.)+.72*(fine.ag-.5)*fineFade;
   float pattern=wave.g*.46+wave2.a*.26+fine.g*.28;
   vec3 n=normalize(vec3(surface.x*.192,1.,surface.y*.227));
   float reflection=.095+.68*pow(1.-sat(dot(-dir,n)),4.);
@@ -115,7 +131,7 @@ void main(){
   // Estimate the reflected coastline from the coarse relief field. The
   // glossy lobe is deliberately broad and breaks up with the wave normals.
   float shoreHorizon=0.;
-  if(R.y<.72){
+  if(R.y<.72 && d<9500.){
     vec2 coastDir=normalize(R.xz);
     float dist=275.;
     for(int i=0;i<7;i++){
@@ -131,13 +147,14 @@ void main(){
   float band=sin(depth*3.4+wave.g*5.-t*2.1);
   float foam=(1.-smoothstep(-1.,1.9,depth-1.27*wave.a))*.68;
   foam+=smoothstep(.78,.997,band)*(1.-smoothstep(.7,4.,depth))*.44;
-  foam=clamp(foam,0.,.78)*(1.-smoothstep(2200.,5000.,d));
+  foam=clamp(foam,0.,.78)*(.55+.45*fine.g)*(1.-smoothstep(900.,2600.,d));
   blue=mix(blue,mix(vec3(.894,.944,.936),vec3(1.,.843,.717),uGold),foam);
   float sun=sat(dot(R,uSun));
   float glare=pow(sat(dot(reflect(dir,vec3(0.,1.,0.)),uSun)),26.);
   vec3 shine=mix(vec3(1.,.938,.782),vec3(1.,.655,.352),uGold);
   blue+=shine*(glare*(.148+.25*smoothstep(.55,.76,pattern))+1.85*pow(sun,1210.)+.148*pow(sun,75.));
-  gl_FragColor=vec4(haze(blue,ray),1.);
+  blue+=shine*pow(sat(wave.b*fine.r*2.6-.85),6.)*pow(sun,6.)*.8;
+  gl_FragColor=vec4(haze(blue,ray)+(dith(gl_FragCoord.xy)-.5)/255.,1.);
 }
 `
 const LOW_SEA = `
@@ -145,6 +162,7 @@ uniform sampler2D uDepth,uNoise;
 uniform float uTime,uGold,uFar;
 uniform vec3 uSun;
 varying vec3 vPos;
+float dith(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 void main(){
   vec3 ray=vPos-cameraPosition;
   float dist=length(ray);
@@ -161,14 +179,17 @@ void main(){
   float crest=smoothstep(.67,.90,wave.g);
   blue*=.93+.106*a.b+wave.a*.061;
   blue+=.098*crest+.06*(wave.b-.5);
-  blue=mix(blue,vec3(.94,.99,.98),.78*(1.-smoothstep(-.75,2.8,depth-1.2*wave.a)));
+  blue=mix(blue,vec3(.94,.99,.98),.55*(.7+.3*wave.a)*(1.-smoothstep(-.75,2.8,depth-1.2*wave.a)));
   vec3 shine=mix(vec3(1.,.959,.799),vec3(1.,.564,.22),uGold);
   float sun=clamp(dot(dir*vec3(1.,-1.,1.),uSun),0.,1.);
-  blue*=mix(vec3(1.),vec3(.82,.815,.89),uGold);
+  blue*=mix(vec3(1.),vec3(.86,.76,.72),uGold);
   blue+=shine*smoothstep(.9,1.,sun)*(.11+1.2*crest);
   float haze=max(.43*smoothstep(0.,7800.,dist),smoothstep(.53*uFar,uFar,dist));
-  vec3 sky=mix(vec3(.798,.85,.861),vec3(.816,.712,.65),uGold);
-  gl_FragColor=vec4(mix(blue,sky,haze),1.);
+  float hs=clamp(dot(dir,uSun),0.,1.);
+  vec3 sky=mix(vec3(.798,.85,.861),vec3(1.,.934,.798),pow(hs,5.)*.85);
+  sky=mix(sky,mix(vec3(.793,.71,.653),vec3(1.,.772,.511),pow(hs,3.5)),uGold);
+  sky=mix(sky,mix(vec3(.355,.562,.721),vec3(.477,.52,.601),uGold),smoothstep(.25,1.,max(0.,dir.y))*.45);
+  gl_FragColor=vec4(mix(blue,sky,haze)+(dith(gl_FragCoord.xy)-.5)/255.,1.);
 }
 `
 
@@ -182,6 +203,8 @@ type Tile = {
   mesh: T.Mesh
   levels: T.BufferGeometry[]
   fine?: T.BufferGeometry
+  hi?: boolean
+  lod?: number
 }
 export class Terrain {
   tiles: Tile[] = []
@@ -199,7 +222,7 @@ export class Terrain {
     for (const map of images) {
       map.flipY = false
       map.wrapS = map.wrapT = T.RepeatWrapping
-      map.anisotropy = 1
+      map.anisotropy = 8
     }
     return images
   }
@@ -215,7 +238,8 @@ export class Terrain {
     this.depth = new T.DataTexture(data, N, N, T.RedFormat)
     this.depth.wrapS = this.depth.wrapT = T.RepeatWrapping
     this.depth.magFilter = T.LinearFilter
-    this.depth.minFilter = T.LinearFilter
+    this.depth.minFilter = T.LinearMipmapLinearFilter
+    this.depth.generateMipmaps = true
     this.depth.needsUpdate = true
     const vert = `varying vec3 vPos,vNorm;
       void main(){
@@ -334,6 +358,7 @@ export class Terrain {
     this.material.uniforms.uRelief.value = this.maps[this.sky.uniforms.uGold.value]
     this.surface.material = detail === 0 ? this.lowWater : this.water
     this.drawRadius = detail === 0 ? 9700 : detail === 1 ? 13500 : 16500
+    let builtFine = false
     for (const t of this.tiles) {
       const dx = wrap(t.cx - x),
         dz = wrap(t.cz - z),
@@ -342,36 +367,36 @@ export class Terrain {
       if (!t.mesh.visible) continue
       t.mesh.position.set(dx + x, 0, dz + z)
       t.mesh.material = detail === 0 ? this.low : this.material
-      if (r < (detail === 2 ? 1890 : close ? 1540 : detail === 1 ? 1050 : 0)) {
-        if (!t.fine) {
+      // Fine-geometry LOD with hysteresis and a one-per-frame build budget.
+      const fineR = detail === 2 ? 1890 : close ? 1540 : detail === 1 ? 1050 : 0
+      if (fineR > 0) {
+        if (!t.hi && r < fineR - 250) t.hi = true
+        else if (t.hi && r > fineR + 250) t.hi = false
+      } else t.hi = false
+      if (t.hi) {
+        if (!t.fine && !builtFine) {
           t.fine = this.tile(t.i, t.j, 1)
           this.cache.add(t)
+          builtFine = true
         }
-        t.mesh.geometry = t.fine
-      } else {
-        const lod = detail
-          ? r < 3970
-            ? 0
-            : r < 7710
-              ? 1
-              : r < 13400
-                ? 2
-                : 3
-          : r < (close ? 1910 : 1030)
-            ? 0
-            : r < 2820
-              ? 1
-              : r < 5720
-                ? 2
-                : 3
-        t.mesh.geometry = t.levels[lod]
+        if (t.fine) {
+          t.mesh.geometry = t.fine
+          continue
+        }
       }
+      const th = detail === 0 ? [close ? 1910 : 1030, 2820, 5720] : [3970, 7710, 13400]
+      let lod = t.lod ?? (r < th[0] ? 0 : r < th[1] ? 1 : r < th[2] ? 2 : 3)
+      while (lod > 0 && r < th[lod - 1] - 300) lod--
+      while (lod < 3 && r > th[lod] + 300) lod++
+      t.lod = lod
+      t.mesh.geometry = t.levels[lod]
     }
-    if (this.cache.size > 8)
+    if (this.cache.size > 20)
       for (const t of this.cache) {
-        if (Math.hypot(wrap(t.cx - x), wrap(t.cz - z)) > 2870) {
+        if (Math.hypot(wrap(t.cx - x), wrap(t.cz - z)) > 3400) {
           t.fine?.dispose()
           t.fine = undefined
+          t.hi = false
           this.cache.delete(t)
         }
       }

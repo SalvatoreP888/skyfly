@@ -12,6 +12,7 @@ export class Grounds {
     this.map.magFilter = T.LinearFilter
     this.map.minFilter = T.LinearMipmapLinearFilter
     this.map.generateMipmaps = true
+    this.map.anisotropy = 4
     this.map.needsUpdate = true
   }
   stamp(x: number, z: number, rx: number, rz: number, strength: number, channel = 0) {
@@ -20,10 +21,10 @@ export class Grounds {
     if (u < 8 || u > 2040 || v < 8 || v > 2040) return
     rx *= 0.25
     rz *= 0.25
-    const x0 = Math.max(0, Math.floor(u - rx)),
-      z0 = Math.max(0, Math.floor(v - rz))
-    for (let j = z0; j <= Math.min(2047, v + rz); j++)
-      for (let i = x0; i <= Math.min(2047, u + rx); i++) {
+    const x0 = Math.max(8, Math.floor(u - rx)),
+      z0 = Math.max(8, Math.floor(v - rz))
+    for (let j = z0; j <= Math.min(2039, v + rz); j++)
+      for (let i = x0; i <= Math.min(2039, u + rx); i++) {
         const w = clamp((1 - ((i + 0.5 - u) / rx) ** 2 - ((j + 0.5 - v) / rz) ** 2) * 1.82)
         const k = 2 * (i + j * 2048) + channel
         this.bytes[k] = Math.max(this.bytes[k], strength * w)
@@ -77,7 +78,7 @@ function cottage(
       b.tri(roof, ul, l, ur)
       b.tri(roof, q, ur, l)
     }
-    const p: P = [side * (w + 0.018), h - 2.45, -d * 0.74],
+    const p: P = [side * (w + 0.15), h - 2.45, -d * 0.74],
       s: P = [p[0], h - 0.68, d * 0.74]
     b.tri(0x243641, p, [p[0], s[1], p[2]], s, true)
     b.tri(0x243641, p, s, [s[0], p[1], s[2]], true)
@@ -89,7 +90,7 @@ function cottage(
       true,
     )
     for (let i = -1; i < 2; i++) {
-      const zz = side * (d + 0.022),
+      const zz = side * (d + 0.15),
         ww = w * 0.163
       const a: P = [w * i * 0.61 - ww, h - 2.52, zz],
         c: P = [w * i * 0.61 + ww, h - 0.81, zz]

@@ -553,3 +553,15 @@ by a warm-up visibility bug) now render from plumes, afterburners, boost aura,
 trails, vapour collar, shock ring and supersonic streaks; the chase camera is
 closer and more kinetic, and the visor gains speed-rush lines. Details:
 `2026-12-28-suit-visual-overhaul.md`.
+
+## Addendum 3 (2026-12-28): fleet-wide graphics overhaul
+
+An eight-agent audit (suit model/animation/FX, terrain/sea/sky, scenery,
+renderer, aircraft/cockpit, HUD) produced a second visual pass: luminance-scaled
+suit reflections and face/chest/backpack/limb fixes, speed-streamline and
+landing-absorption animation, plume/collar/trail/camera FX fixes (including
+suit FX leaking into plane mode), anisotropic terrain, distance-faded land
+detail, dithered skies, terrain-clearing golden-bellied clouds, swaying trees,
+corrected sails, an inverted-afterburner fix, mipmapped cockpit panel, a
+whole-frame cinematic grade, and pre-compiled economy shaders. Deliberately no
+global tonemapping/post chain. Details: `2026-12-28-graphics-fleet-overhaul.md`.

@@ -1,5 +1,7 @@
 import * as T from 'three'
 import { Batch, canvasMap } from './batch'
+import { economyCoat } from './aircraft'
+import type { Sky } from './sky'
 import { Flight } from '../simulation/flight'
 import { clamp, TAU } from '../simulation/math'
 
@@ -40,7 +42,7 @@ function dial(g: Ctx, x: number, y: number, r: number) {
   dot(g, 0, 0, 98, '#67727a')
   dot(g, 0, 0, 95, '#263540')
   const glass = g.createLinearGradient(-50, -94, 62, 42)
-  glass.addColorStop(0, '#273237')
+  glass.addColorStop(0, '#1a222a')
   glass.addColorStop(0.5, '#0d1319')
   glass.addColorStop(1, '#11181c')
   g.fillStyle = glass
@@ -174,7 +176,7 @@ function instruments(g: Ctx, f: Flight) {
   g.restore()
   for (let j = 0; j < 6; j++) {
     dot(g, 78 + j * 58, 323, 16, '#0e1b24')
-    dot(g, 78 + j * 58, 323, 12, j === 4 ? '#e1543e' : '#87949e')
+    dot(g, 78 + j * 58, 323, 12, j === 4 ? (f.burner > 0.5 ? '#e1543e' : '#54626e') : '#87949e')
   }
   text(g, f.plane.name.toUpperCase(), 640, 332, 25)
   for (let i = 0; i < 10; i++) {
@@ -191,6 +193,12 @@ export class Cockpit {
   hood: T.Mesh
   rim: T.Mesh
   last = -1
+  private skyRef?: Sky
+  private wingSwaps: { mesh: T.Mesh; high: T.Material; low?: T.Material }[] = []
+  private lastDetail = -1
+  bindSky(sky: Sky) {
+    this.skyRef = sky
+  }
   constructor() {
     this.scene.add(new T.HemisphereLight(0xe9f4ff, 0x829499, 1.62))
     const light = new T.DirectionalLight(0xffedc3, 1.86)
@@ -243,9 +251,9 @@ export class Cockpit {
     this.rim = new T.Mesh(b.finish(), new T.MeshPhongMaterial({ vertexColors: true }))
     this.scene.add(this.rim)
     this.panel = canvasMap(1280, 360, () => {})
-    this.panel.generateMipmaps = false
-    this.panel.minFilter = T.LinearFilter
-    this.panel.anisotropy = 1
+    this.panel.generateMipmaps = true
+    this.panel.minFilter = T.LinearMipmapLinearFilter
+    this.panel.anisotropy = 4
     const dash = new T.Mesh(new T.PlaneGeometry(1.004, 0.282), new T.MeshBasicMaterial({ map: this.panel }))
     dash.position.set(0, -0.393, -0.643)
     dash.rotation.x = -0.073
@@ -261,6 +269,7 @@ export class Cockpit {
       const mesh = new T.Mesh(outside, wing.material)
       mesh.position.set(0, -0.812, 0.138)
       group.add(mesh)
+      this.wingSwaps.push({ mesh, high: mesh.material as T.Material })
     }
     if (highWing) {
       const bars = new Batch()
@@ -268,13 +277,35 @@ export class Cockpit {
         bars.rod(0xb6b9b1, [side * 0.51, -1.13, -0.09], [side * 3.52, 0.102, -0.442], 0.048)
         bars.rod(0xb6b9b1, [side * 0.51, -1.13, -0.09], [side * 3.52, 0.102, 0.48], 0.048)
       }
-      group.add(new T.Mesh(bars.finish(), new T.MeshPhongMaterial({ vertexColors: true })))
+      const barsMesh = new T.Mesh(bars.finish(), new T.MeshPhongMaterial({ vertexColors: true }))
+      group.add(barsMesh)
+      this.wingSwaps.push({ mesh: barsMesh, high: barsMesh.material })
       group.position.set(0, 0.105, 0.294)
     }
     this.wings.push(group)
     this.scene.add(group)
   }
-  render(renderer: T.WebGLRenderer, f: Flight, aspect: number, orbit: number, elevation: number, t: number) {
+  render(
+    renderer: T.WebGLRenderer,
+    f: Flight,
+    aspect: number,
+    orbit: number,
+    elevation: number,
+    t: number,
+    detail = 2,
+  ) {
+    // Cockpit wing clones follow the chase-view economy swap.
+    if (detail !== this.lastDetail) {
+      this.lastDetail = detail
+      if (this.skyRef)
+        for (const s of this.wingSwaps) {
+          if (detail === 0) {
+            if (!s.low && (s.high as T.MeshPhongMaterial).isMeshPhongMaterial)
+              s.low = economyCoat(s.high as T.MeshPhongMaterial, this.skyRef)
+            if (s.low) s.mesh.material = s.low
+          } else s.mesh.material = s.high
+        }
+    }
     if (t - this.last > 1 / 24 || this.last > t || this.last < 0) {
       instruments(this.panel.image.getContext('2d')!, f)
       this.panel.needsUpdate = true

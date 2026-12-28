@@ -2,7 +2,7 @@ import { type Mode, CRAFT, type Flyer } from '../simulation/flight'
 import { Camera, Vector3 } from 'three'
 import { World, wrap, strips } from '../simulation/world'
 import { Course, stamp, GATES } from '../simulation/course'
-import { DEG, clamp, wrapAngle } from '../simulation/math'
+import { DEG, clamp, smooth, wrapAngle } from '../simulation/math'
 import { Chart } from './chart'
 import { icon } from './icons'
 import { $, key, modes, suitedModes } from './layout'
@@ -49,6 +49,8 @@ export class HUD {
   nextTape = 0
   nextStats = 0
   lastHint = ''
+  lastNotice = ''
+  arrowA = 0
   lift = 0 // live vertical demand (−1..1) driving the touch ALT slider thumb
   constructor(w: World) {
     this.chart = new Chart(w)
@@ -64,6 +66,12 @@ export class HUD {
     $('modeName').textContent = suit ? suitedModes[mode] : modes[mode]
     $('fieldPicker').hidden = !['takeoff', 'approach'].includes(mode)
     $('fieldName').textContent = strips[field].name
+    for (const id of ['craftName', 'modeName', 'fieldName']) {
+      const el = $(id)
+      el.classList.remove('pop')
+      void el.offsetWidth
+      el.classList.add('pop')
+    }
     if (suit) {
       $('description').textContent =
         mode === 'free'
@@ -95,6 +103,7 @@ export class HUD {
     $('notice').hidden = true
     $('bearing').hidden = true
     this.lastHint = ''
+    this.lastNotice = ''
     $('hint').hidden = true
   }
   inform(f: Flyer, msg: string, duration = 2.25) {
@@ -127,17 +136,21 @@ export class HUD {
       return
     }
     el.hidden = false
+    const label = el.querySelector('span')!
+    const distText = dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'
+    label.textContent = gate ? 'G' + (c.index + 1) + ' · ' + distText : pin!.name + ' · ' + distText
     const H = innerHeight,
       W = innerWidth
     const px = front ? (point.x * 0.5 + 0.5) * W : dir > 0 ? W : 0,
       py = front ? (0.5 - 0.5 * point.y) * H : H * 0.42
-    el.style.left = clamp(px, 65, W - 65) + 'px'
+    const halfW = el.offsetWidth / 2 + 6
+    el.style.left = clamp(px, halfW, W - halfW) + 'px'
     el.style.top = clamp(py, 0.254 * H, 0.72 * H) + 'px'
     const arrow = el.querySelector('i')!
-    arrow.style.transform =
-      'rotate(' + (front ? Math.atan2(point.x * W, point.y * H) : Math.sign(dir) * 1.6) + 'rad)'
-    const label = el.querySelector('span')!
-    label.textContent = dist >= 1000 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'
+    const want = front ? Math.atan2(point.x * W, point.y * H) : Math.sign(dir) * 1.6
+    const delta = Math.atan2(Math.sin(want - this.arrowA), Math.cos(want - this.arrowA))
+    this.arrowA += delta
+    arrow.style.transform = 'rotate(' + this.arrowA + 'rad)'
   }
   update(
     f: Flyer,
@@ -172,10 +185,17 @@ export class HUD {
         text('boost', Math.round(charge * 100) + '%')
         $('boostFill').style.transform = 'scaleX(' + charge + ')'
         $('suitBoost').classList.toggle('on', s.boosting)
-        // Visor speed rush: radial streaks and warm edge glow grow with speed/Boost.
+        // Speed rush drives the visor spokes and the whole-frame warm grade;
+        // quantised to 0.1 steps so the CSS animation tempo never restarts.
         const visor = $('visor')
-        const rush = clamp((f.speed - 65) / 230, 0, 1) + 0.25 * (s.boosting ? 1 : 0)
-        visor.style.setProperty('--rush', rush.toFixed(3))
+        const rushRaw = clamp(
+          (f.speed - 65) / 230 + (s.boosting && f.speed > 30 ? 0.2 : 0) + 0.15 * smooth(0.85, 1.05, s.mach),
+          0,
+          1,
+        )
+        const rush = Math.round(rushRaw * 10) / 10
+        visor.style.setProperty('--rush', rush.toFixed(1))
+        $('flight').style.setProperty('--rush', rush.toFixed(1))
         visor.classList.toggle('rushOn', rush > 0.06)
         visor.classList.toggle('boostOn', s.boosting)
         // Stabilizer state chip: STAB ON / OFF / RECOVER (guard righting the suit).
@@ -189,6 +209,7 @@ export class HUD {
           chip.classList.toggle('rec', stab === 'RECOVER')
           $('stab').classList.toggle('off', stab === 'OFF')
           $('stab').classList.toggle('rec', stab === 'RECOVER')
+          $('stab').setAttribute('aria-pressed', String(stab !== 'OFF'))
         }
         text('gload', (s.gLoad < 0 ? '' : '+') + s.gLoad.toFixed(1) + ' G')
         text('altMsl', 'MSL ' + Math.round(f.pos.y * (metric ? 1 : 3.28084)).toLocaleString('en-US'))
@@ -336,6 +357,15 @@ export class HUD {
         text('notice', message)
         $('notice').classList.toggle('danger', warn)
       }
+      if (message !== this.lastNotice) {
+        this.lastNotice = message
+        if (message) {
+          const n = $('notice')
+          n.classList.remove('pop')
+          void n.offsetWidth
+          n.classList.add('pop')
+        }
+      }
       $('notice').hidden = !message
       let hint = ''
       if (suit) {
@@ -393,9 +423,15 @@ export class HUD {
               'Power</span>'
       }
       if (hint !== this.lastHint) {
-        $('hint').innerHTML = hint
-        $('hint').hidden = !hint
+        const hEl = $('hint')
+        hEl.innerHTML = hint
+        hEl.hidden = !hint
         this.lastHint = hint
+        if (hint) {
+          hEl.classList.remove('pop')
+          void hEl.offsetWidth
+          hEl.classList.add('pop')
+        }
       }
     }
     if (t >= this.nextTape) {

@@ -37,7 +37,9 @@ export function softwareRasterizer() {
   const info = gl.getExtension('WEBGL_debug_renderer_info')
   const software =
     !!info &&
-    /SwiftShader|llvmpipe|software rasterizer|softpipe/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+    /SwiftShader|llvmpipe|lavapipe|software rasterizer|softpipe|basic render driver/i.test(
+      gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+    )
   gl.getExtension('WEBGL_lose_context')?.loseContext()
   return software
 }

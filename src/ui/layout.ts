@@ -54,6 +54,7 @@ export function shell() {
     </div>
   </div>
   <section id="flight" hidden aria-label="Flight instruments">
+    <div id="grade"><i></i></div>
     <div id="visor" hidden><i class="rush"></i><i class="ring"></i><i class="reticle"></i><i class="marker"></i></div>
     <div id="instruments">
       <div id="compass"><canvas id="tape" width="760" height="100"></canvas><b id="heading"></b></div>
@@ -75,7 +76,7 @@ export function shell() {
       <div id="slider" aria-label="Throttle" role="slider" aria-valuemin="0" aria-valuemax="100"><i></i><b></b><span>THR</span></div>
       <button id="stunt">Stunt</button>
       <button id="brake">Brake</button>
-      <button id="stab" aria-label="Toggle stabilizer" title="Stabilizer (Z)">Stab</button>
+      <button id="stab" aria-label="Toggle stabilizer" aria-pressed="true" title="Stabilizer (Z)">Stab</button>
     </div>
     <div id="mouse" hidden><i></i></div>
     <div class="notice" id="notice" role="status" hidden></div>

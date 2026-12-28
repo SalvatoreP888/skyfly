@@ -18,7 +18,7 @@ const trailing = new T.Euler(),
   v = new T.Vector3()
 export class View {
   scene = new T.Scene()
-  camera = new T.PerspectiveCamera(56, 1, 0.48, 36000)
+  camera = new T.PerspectiveCamera(56, 1, 0.48, 26000)
   sky: Sky
   scenery: Scenery
   course = new Course()
@@ -48,17 +48,21 @@ export class View {
       stencil: false,
     })
     this.renderer.info.autoReset = false
-    this.sky = new Sky(this.scene, clouds)
+    // The world shaders are display-referred by design; lock the pipeline so a
+    // future three.js default change cannot silently shift only Phong craft.
+    this.renderer.toneMapping = T.NoToneMapping
+    this.renderer.outputColorSpace = T.SRGBColorSpace
+    this.sky = new Sky(this.scene, clouds, world)
     // Only the selected aircraft casts into this small, tightly fitted map.
     // Terrain and scenery lighting are baked independently.
     const key = this.sky.sunlight
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFSoftShadowMap
     key.castShadow = true
-    key.shadow.mapSize.set(512, 512)
+    key.shadow.mapSize.set(this.software ? 512 : 1024, this.software ? 512 : 1024)
     const ortho = key.shadow.camera
-    ortho.left = ortho.bottom = -6.3
-    ortho.right = ortho.top = 6.3
+    ortho.left = ortho.bottom = -7.4
+    ortho.right = ortho.top = 7.4
     ortho.near = 1
     ortho.far = 29
     ortho.updateProjectionMatrix()
@@ -72,10 +76,27 @@ export class View {
     this.scene.add(rim)
     this.fleet = FLEET.map((_, id) => new Aircraft(id, this.sky))
     this.scene.add(...this.fleet.map((a) => a.root))
+    this.cockpit.bindSky(this.sky)
     for (const model of this.fleet) this.cockpit.attachWings(model.wings, model.id === 1, model.wingClip)
     this.suit = new SuitModel(this.sky, world)
     this.scene.add(this.suit.root, this.suit.overlay)
     this.suit.warm(this.renderer, this.scene, this.camera)
+    // Pre-compile economy-tier variants (terrain/sea lite + cockpit scene) so
+    // the first Auto downgrade, afterburner or cockpit toggle never hitches.
+    try {
+      for (const t of this.terrain.tiles) t.mesh.material = this.terrain.low
+      this.terrain.surface.material = this.terrain.lowWater
+      this.sky.mesh.material = this.sky.lite
+      this.renderer.compile(this.scene, this.camera)
+      this.renderer.compile(this.cockpit.scene, this.cockpit.camera)
+      for (const t of this.terrain.tiles) t.mesh.material = this.terrain.material
+      this.terrain.surface.material = this.terrain.water
+      this.sky.mesh.material = this.sky.dome
+    } catch {
+      for (const t of this.terrain.tiles) t.mesh.material = this.terrain.material
+      this.terrain.surface.material = this.terrain.water
+      this.sky.mesh.material = this.sky.dome
+    }
   }
   resize(w = innerWidth, h = innerHeight) {
     this.width = w
@@ -110,6 +131,8 @@ export class View {
     this.sky.uniforms.uTime.value = time
     this.sky.setDetail(this.detail)
     this.suit.root.visible = suit && (menu || !cockpit)
+    // World-space suit FX must never leak frozen plumes into plane flights.
+    this.suit.overlay.visible = suit
     for (const a of this.fleet) a.root.visible = !suit && a === plane
     if (!suit) body.visible = menu || !cockpit
     if (menu) {
@@ -161,10 +184,16 @@ export class View {
         this.pitch = damp(this.pitch, f.gamma, 4.2, dt)
         this.bank = damp(this.bank, f.bank, 4.5, dt)
         if (cockpit) {
-          // Helmet visor: eye socket position, view along the heading/velocity.
+          // Helmet visor: eye socket position, view along the heading/velocity,
+          // widening with speed and shaking faintly under power.
           const fov = aspect > 1 ? 74 : 82
-          cam.fov = fov
+          cam.fov = fov + 5 * smooth(60, 250, f.speed) + 3 * f.burner
           cam.position.copy(EYE).applyQuaternion(q).add(p)
+          const cshake = 0.6 * (0.004 + 0.014 * f.burner) * smooth(30, 280, f.speed)
+          if (cshake > 0.0001) {
+            cam.position.x += (Math.sin(time * 47.3) + 0.5 * Math.sin(time * 71.9)) * cshake
+            cam.position.y += (Math.cos(time * 53.9) + 0.5 * Math.sin(time * 83.1)) * cshake
+          }
           cam.rotation.set(
             clamp(this.pitch * 0.55, -0.6, 0.6) + this.elevation,
             -(this.yaw - this.orbit),
@@ -195,25 +224,36 @@ export class View {
           const side = 0.45
           const camY = p.y + height + this.elevation * 1.2
           // Terrain clearance along the boom (chest -> camera, three samples):
-          // shorten the arm at once when blocked, then re-extend slowly.
-          let clearArm = armWanted * 0.72 ** 6
-          for (let k = 0; k <= 6; k++) {
-            const a = armWanted * 0.72 ** k
+          // shorten the arm at once when blocked, then re-extend slowly. Two
+          // bisection steps turn the 28% probe pops into ~7% glides.
+          const fits = (a: number) => {
             const cx = p.x - fx * a + rx * side,
               cz = p.z - fz * a + rz * side
-            let ok = camY > Math.max(0, f.world.height(cx, cz)) + 0.5
-            for (let j = 1; j <= 3 && ok; j++) {
+            if (camY <= Math.max(0, f.world.height(cx, cz)) + 0.5) return false
+            for (let j = 1; j <= 3; j++) {
               const t = j / 3
               const sx = p.x + (cx - p.x) * t,
                 sz = p.z + (cz - p.z) * t,
                 sy = p.y + 0.6 + (camY - p.y - 0.6) * t
-              if (sy < Math.max(0, f.world.height(sx, sz)) + 0.35) ok = false
+              if (sy < Math.max(0, f.world.height(sx, sz)) + 0.35) return false
             }
-            if (ok) {
+            return true
+          }
+          let clearArm = armWanted * 0.72 ** 6
+          let blockedArm = armWanted
+          for (let k = 0; k <= 6; k++) {
+            const a = armWanted * 0.72 ** k
+            if (fits(a)) {
               clearArm = a
               break
             }
+            blockedArm = a
             clearArm = a * 0.72
+          }
+          for (let k = 0; k < 2; k++) {
+            const mid = Math.sqrt(clearArm * blockedArm)
+            if (fits(mid)) clearArm = mid
+            else blockedArm = mid
           }
           if (this.boom <= 0 || clearArm < this.boom) this.boom = clearArm
           else this.boom = damp(this.boom, Math.min(clearArm, armWanted), 2.5, dt)
@@ -236,7 +276,7 @@ export class View {
           cam.lookAt(v)
           cam.rotateZ(clamp(-this.bank, -0.5, 0.5) * 0.3)
           const fov = 54 + 6.5 * smooth(30, 130, speed) + 8 * smooth(140, 340, speed) + 5 * f.burner
-          cam.fov = Math.min(73.5, fov)
+          cam.fov = Math.min(78, fov + (aspect < 0.8 ? 5 : 0))
         }
       } else if (cockpit) {
         cam.fov = aspect > 1 ? 78 : 87
@@ -293,6 +333,6 @@ export class View {
     this.renderer.info.reset()
     this.renderer.render(this.scene, cam)
     if (!menu && cockpit && !suit)
-      this.cockpit.render(this.renderer, f as Flight, aspect, this.orbit, this.elevation, time)
+      this.cockpit.render(this.renderer, f as Flight, aspect, this.orbit, this.elevation, time, this.detail)
   }
 }

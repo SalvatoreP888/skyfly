@@ -174,6 +174,7 @@ export class Controls {
         $('stunt').classList.add('on')
       } else if (mode === 'slider') {
         this.powerId = e.pointerId
+        $('slider').classList.add('grab')
       } else if (!this.drag) {
         const fixed = mode === 'stick'
         this.stickRadius = fixed ? rect.width * 0.33 : 80
@@ -185,6 +186,7 @@ export class Controls {
           touch: fixed,
         }
         $('mouse').hidden = fixed
+        if (fixed) $('stick').classList.add('grab')
         $('mouse').style.left = this.drag.x + 'px'
         $('mouse').style.top = this.drag.y + 'px'
       }
@@ -233,6 +235,7 @@ export class Controls {
       }
       if (this.powerId === e.pointerId) {
         this.powerId = -1
+        $('slider').classList.remove('grab')
         // The suit's ALT slider is spring-centred: releasing returns to hover.
         this.liftTouch = 0
       }
@@ -285,6 +288,7 @@ export class Controls {
     this.drag = undefined
     this.mouseX = this.mouseY = 0
     $('stick').querySelector('b')!.style.transform = ''
+    $('stick').classList.remove('grab')
     $('mouse').hidden = true
   }
   clear() {
@@ -299,6 +303,8 @@ export class Controls {
     this.liftTouch = this.liftNudge = 0
     $('brake').classList.remove('on')
     $('stunt').classList.remove('on')
+    $('slider').classList.remove('grab')
+    $('stick').classList.remove('grab')
   }
   poll() {
     let pad: Gamepad | null = null

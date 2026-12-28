@@ -83,18 +83,21 @@ function crowns() {
     g.restore()
   }
   const tex = new T.CanvasTexture(canvas)
+  tex.anisotropy = 4
   return tex
 }
 export function forest(w: World, sky: Sky, grounds: Grounds) {
   const random = rng(6472)
   const material = new T.ShaderMaterial({
-    uniforms: { ...sky.uniforms, uFoliage: { value: crowns() } },
+    uniforms: { ...sky.uniforms, uFoliage: { value: crowns() }, uTreeFar: { value: 5650 } },
     vertexShader:
       AIR +
       `
       attribute vec4 treeData;
+      uniform float uTreeFar;
       varying vec2 vTexture;
       varying vec3 vSunlit,vFog;
+      float hash12(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
       void main(){
         vec4 iTree=treeData*.125;
         int idx=gl_VertexID&3;
@@ -102,17 +105,29 @@ export function forest(w: World, sky: Sky, grounds: Grounds) {
         vec3 p=(modelMatrix*vec4(iTree.xyz,1.)).xyz;
         vec3 delta=cameraPosition-p;
         float d=length(delta);
-        float variety=fract(iTree.x*.311+iTree.z*.172);
-        float id=floor(variety*(p.y<137.?4.:2.));
+        vec2 cell=floor(iTree.xz*1.7);
+        float variety=hash12(cell);
+        float bright=hash12(cell+19.19);
+        float cells=mix(4.,2.,smoothstep(90.,230.,p.y));
+        float id=floor(variety*cells); if(id>3.)id=3.;
+        float flip=step(.5,hash12(cell+7.7));
+        float wJit=.9+.2*hash12(cell+3.1);
+        float hJit=.92+.16*hash12(cell+11.3);
         vec3 across=normalize(vec3(delta.z,0.,-delta.x)+vec3(.001,0.,0.));
         vec3 up=normalize(vec3(0.,1.,0.)-normalize(delta)*sat(delta.y/d)*.61);
-        float scale=1.-smoothstep(2750.,5650.,d);
-        vec3 at=p+(across*(corner.x-.5)*(id<2.?.74:.85)+up*corner.y)*iTree.w*scale;
-        float light=(.42+.59*corner.y)*(.69+fract(iTree.z*.52)*.44);
+        float scale=1.-smoothstep(uTreeFar*.52,uTreeFar,d);
+        vec3 at=p+(across*(corner.x-.5)*(id<2.?.74:.85)*wJit+up*corner.y*hJit)*iTree.w*scale;
+        float ph=iTree.x*.37+iTree.z*.51;
+        float bend=corner.y*corner.y*scale;
+        at.x+=(sin(uTime*1.35+ph)*.6+sin(uTime*2.3+ph*1.7)*.4)*bend*iTree.w*.012;
+        at.z+=cos(uTime*1.07+ph*1.3)*bend*iTree.w*.008;
+        float light=(.42+.59*corner.y)*(.69+bright*.44);
         vSunlit=haze(vec3(1.),p-cameraPosition)-haze(vec3(0.),p-cameraPosition);
         vSunlit*=mix(vec3(.847,.912,.838),vec3(.852,.649,.548),uGold)*light;
+        vSunlit*=mix(vec3(.92,1.,.88),vec3(1.07,.99,.87),fract(bright*7.31));
         vFog=haze(vec3(0.),p-cameraPosition);
-        vTexture=vec2((corner.x*.974+.013+id)*.25,corner.y);
+        float uu=mix(corner.x,1.-corner.x,flip);
+        vTexture=vec2((uu*.974+.013+id)*.25,corner.y);
         gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);
       }`,
     fragmentShader: `

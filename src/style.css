@@ -41,6 +41,7 @@ body {
   --line: rgba(235, 239, 240, 0.27);
   --padX: max(28px, 3.2vw, env(safe-area-inset-left), env(safe-area-inset-right));
   --padY: max(24px, 3.7vh, env(safe-area-inset-top), env(safe-area-inset-bottom));
+  --sliderH: clamp(122px, 25vh, 204px);
   --mono: Plex, monospace;
   --bold: italic 900 1em/0.91 Barlow, Impact, sans-serif;
 }
@@ -312,20 +313,22 @@ h1 {
 }
 #loader i {
   display: block;
+  width: 180px;
   height: 3px;
   background: var(--gold);
+  transform-origin: left;
   animation: loading 1.25s ease-in-out infinite;
 }
 @keyframes loading {
   from {
-    width: 1px;
+    transform: scaleX(0.01);
     opacity: 0;
   }
   50% {
     opacity: 1;
   }
   to {
-    width: 180px;
+    transform: scaleX(1);
     opacity: 0;
   }
 }
@@ -344,7 +347,6 @@ h1 {
   display: flex;
   align-items: center;
   flex-direction: column;
-  filter: drop-shadow(0 2px 4px #0b162959);
 }
 #tape {
   width: min(34vw, 380px);
@@ -417,6 +419,7 @@ h1 {
   width: 4.1em;
   height: 0.38em;
   background: #091f3199;
+  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 2px;
   overflow: hidden;
 }
@@ -452,6 +455,16 @@ h1 {
   left: var(--padX);
   top: var(--padY);
   text-shadow: 0 2px 7px #0a172ac7;
+  background: rgba(8, 22, 31, 0.55);
+  padding: 6px 10px;
+  border-radius: 8px;
+  border-left: 3px solid var(--gold);
+}
+@media (max-aspect-ratio: 93/100) {
+  #objective {
+    border-left: none;
+    border-right: 3px solid var(--gold);
+  }
 }
 #objective .cap {
   font-size: 13px;
@@ -519,6 +532,34 @@ h1 {
 .notice.danger {
   color: white;
   background: #bd3a31;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  font-weight: 800;
+}
+.notice.pop {
+  animation: noticeIn 0.22s ease-out;
+}
+.context.pop {
+  animation: hintIn 0.18s ease-out;
+}
+@keyframes noticeIn {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+}
+@keyframes hintIn {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
 }
 #bearing {
   position: absolute;
@@ -539,6 +580,7 @@ h1 {
   height: 15px;
   background: var(--gold);
   clip-path: polygon(50% 0%, 100% 100%, 50% 78%, 0% 100%);
+  transition: transform 0.15s linear;
 }
 .cockpit #instruments {
   background: linear-gradient(#0b172633 0%, transparent 18%);
@@ -833,9 +875,48 @@ h1 {
 #slider {
   right: var(--padX);
   width: 54px;
-  height: clamp(122px, 25vh, 204px);
+  height: var(--sliderH);
   border-radius: 16px;
   bottom: calc(var(--padY) + 52px);
+}
+/* Gold hover-centre detent for the suit's spring-centred ALT slider. */
+body.suit #slider:before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 2px;
+  transform: translate(-50%, -50%);
+  background: var(--gold);
+  border-radius: 1px;
+  box-shadow: 0 0 6px rgba(245, 185, 103, 0.8);
+  pointer-events: none;
+  z-index: 1;
+}
+#stick.grab b {
+  background: var(--gold);
+}
+#slider.grab b {
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 2px 9px #05213586;
+}
+#stick:after {
+  content: 'STEER';
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.75);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+body.suit #stick:after {
+  content: 'FLY';
 }
 #slider i {
   height: calc(100% - 30px);
@@ -885,10 +966,10 @@ h1 {
 #stab {
   position: absolute;
   right: calc(var(--padX) + 76px);
-  bottom: calc(var(--padY) + 50px);
+  bottom: calc(var(--padY) + 52px);
   width: 68px;
-  height: 32px;
-  font-size: 12px;
+  height: 40px;
+  font-size: 13px;
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1192,8 +1273,9 @@ h1 {
     width: min(33vh, 18vw);
   }
   #slider {
+    --sliderH: clamp(90px, 32vh, 156px);
     width: 48px;
-    height: clamp(90px, 32vh, 156px);
+    height: var(--sliderH);
   }
   #brake,
   #stunt {
@@ -1201,7 +1283,7 @@ h1 {
     height: 39px;
   }
   #stab {
-    height: 30px;
+    height: 38px;
   }
   #chart {
     max-width: 61vh;
@@ -1212,7 +1294,10 @@ h1 {
   }
   .notice {
     font-size: 13px;
-    top: 20%;
+    top: 23%;
+  }
+  #stabChip {
+    padding: 0 6px;
   }
   .cockpit .context {
     top: auto;
@@ -1359,7 +1444,7 @@ h1 {
   }
   /* The suit's wrapped substats reach ~padY + 170px; keep the notice below them. */
   .suit .notice {
-    top: calc(var(--padY) + 184px);
+    top: calc(var(--padY) + 190px);
   }
   .context,
   .touch .context,
@@ -1567,7 +1652,7 @@ h1 {
 @media (max-width: 560px) and (orientation: portrait) {
   /* Keep the hint clear of the spring-centred ALT slider (top ~ padY + 194px). */
   .touch #hint {
-    bottom: calc(var(--padY) + 204px);
+    bottom: calc(var(--padY) + 52px + var(--sliderH) + 12px);
     max-width: calc(100vw - 2 * var(--padX));
     box-sizing: border-box;
     flex-wrap: wrap;
@@ -1618,6 +1703,18 @@ h1 {
 #stabChip {
   white-space: nowrap;
   letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(6, 20, 28, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+#stabChip.off {
+  background: rgba(58, 36, 18, 0.65);
+  border-color: rgba(255, 179, 107, 0.5);
+}
+#stabChip.rec {
+  background: rgba(66, 44, 10, 0.6);
+  border-color: rgba(255, 224, 120, 0.55);
 }
 #stabChip b {
   margin-left: 0.3em;
@@ -1639,6 +1736,80 @@ h1 {
     flex-wrap: wrap;
     max-width: 49vw;
     gap: 0.6em 0.45em;
+  }
+}
+
+/* Cinematic grade: subtle vignette + speed/boost warmth under all cameras. */
+#grade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+#grade:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 78% 72% at 50% 46%, transparent 58%, rgba(3, 12, 17, 0.26) 100%);
+}
+#grade i {
+  position: absolute;
+  inset: 0;
+  opacity: calc(var(--rush, 0) * 0.45);
+  background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 62%, rgba(255, 150, 60, 0.16) 100%);
+}
+/* Stacking contract: canvas < grade/visor < instruments < touch < notices < panel < loader. */
+#instruments {
+  z-index: 1;
+}
+#touch {
+  z-index: 2;
+}
+.notice {
+  z-index: 3;
+}
+#panel {
+  z-index: 4;
+}
+#fps {
+  z-index: 0;
+}
+/* Menu entrance: staggered fade-rise on inner blocks (never .menu itself). */
+.brand {
+  animation: menuIn 0.55s ease-out both;
+}
+.selection > * {
+  animation: menuIn 0.55s ease-out both;
+}
+.selection > *:nth-child(2) {
+  animation-delay: 0.06s;
+}
+.selection > *:nth-child(3) {
+  animation-delay: 0.12s;
+}
+.selection > *:nth-child(4) {
+  animation-delay: 0.18s;
+}
+.selection > *:nth-child(5) {
+  animation-delay: 0.24s;
+}
+.picker strong.pop {
+  animation: menuIn 0.18s ease-out;
+}
+@keyframes menuIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-aspect-ratio: 93/100) {
+  .step {
+    height: 44px;
   }
 }
 
@@ -1687,7 +1858,8 @@ body.visor #visor {
     inset 0 0 0 1.5px rgba(168, 240, 255, 0.25),
     inset 0 0 80px rgba(72, 200, 232, 0.15);
 }
-/* Radial rush lines inside the visor lens at speed; warmed during Boost. */
+/* Radial rush lines inside the visor lens at speed; warmed during Boost.
+   Two sparse spoke layers push outward (scale + fade) instead of breathing. */
 #visor .rush {
   position: absolute;
   inset: 3.4vh 4.2vw 5.2vh;
@@ -1695,35 +1867,54 @@ body.visor #visor {
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
-  transform: scale(1.04);
-  background: repeating-conic-gradient(
-    from 3deg at 50% 50%,
-    transparent 0deg 5.2deg,
-    rgba(190, 244, 255, 0.16) 5.35deg 5.8deg,
-    transparent 5.95deg 11.4deg
-  );
+  transform: scale(1.02);
+  background:
+    repeating-conic-gradient(
+      from 3deg at 50% 50%,
+      transparent 0deg 8.6deg,
+      rgba(190, 244, 255, 0.16) 8.75deg 9.1deg,
+      transparent 9.25deg 18deg
+    ),
+    repeating-conic-gradient(
+      from 9deg at 50% 50%,
+      transparent 0deg 13.4deg,
+      rgba(255, 220, 170, 0.1) 13.55deg 13.9deg,
+      transparent 14.05deg 28deg
+    );
   -webkit-mask-image: radial-gradient(ellipse 64% 60% at 50% 50%, transparent 40%, #000 92%);
   mask-image: radial-gradient(ellipse 64% 60% at 50% 50%, transparent 40%, #000 92%);
 }
 #visor.rushOn .rush {
   opacity: calc(var(--rush, 0.4) * 0.75);
-  animation: visorRush 0.72s ease-in-out infinite;
+  animation: visorRush calc(0.95s - var(--rush, 0) * 0.45s) linear infinite;
+  will-change: transform;
 }
 #visor.boostOn .rush {
-  background: repeating-conic-gradient(
-    from 3deg at 50% 50%,
-    transparent 0deg 5.2deg,
-    rgba(255, 220, 170, 0.2) 5.35deg 5.8deg,
-    transparent 5.95deg 11.4deg
-  );
+  background:
+    repeating-conic-gradient(
+      from 3deg at 50% 50%,
+      transparent 0deg 8.6deg,
+      rgba(255, 220, 170, 0.2) 8.75deg 9.1deg,
+      transparent 9.25deg 18deg
+    ),
+    repeating-conic-gradient(
+      from 9deg at 50% 50%,
+      transparent 0deg 13.4deg,
+      rgba(255, 220, 170, 0.12) 13.55deg 13.9deg,
+      transparent 14.05deg 28deg
+    );
 }
 @keyframes visorRush {
-  0%,
-  100% {
-    transform: scale(1.03);
+  0% {
+    transform: scale(1.02);
+    opacity: calc(var(--rush, 0.4) * 0.55);
   }
-  50% {
-    transform: scale(1.09);
+  70% {
+    opacity: calc(var(--rush, 0.4) * 0.75);
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
   }
 }
 #visor .ring:before {
@@ -1734,6 +1925,20 @@ body.visor #visor {
   top: -2px;
   height: 1px;
   background: linear-gradient(90deg, transparent, rgba(190, 246, 255, 0.55), transparent);
+}
+/* Warm engine glow bleeding around the visor rim while boosting. */
+#visor .ring:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 60px rgba(255, 170, 80, 0.35);
+  opacity: 0;
+  transition: opacity 0.3s ease-out;
+  pointer-events: none;
+}
+#visor.boostOn .ring:after {
+  opacity: calc(var(--rush, 0) * 0.8);
 }
 #visor .reticle,
 #visor .marker {
@@ -1805,5 +2010,8 @@ body.visor #visor {
   #visor * {
     animation: none !important;
     transition: none !important;
+  }
+  #visor.rushOn .rush {
+    opacity: calc(var(--rush, 0) * 0.25) !important;
   }
 }

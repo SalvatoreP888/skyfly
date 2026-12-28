@@ -7,7 +7,7 @@ import type { Sky } from './sky'
 const NAVY = 0x112840,
   ALLOY = 0xaec5c9,
   RUBBER = 0x16202d,
-  WHITE = 0xfff8df
+  WHITE = 0xb9bcba
 function logo(g: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
   g.save()
   g.translate(x, y)
@@ -263,7 +263,7 @@ function band(
     b.rod(c, at(mix(start, end, j / 16)), at(mix(start, end, (j + 1) / 16)), w, w, 5)
 }
 export function finishCoat(map: T.Texture, sky: Sky) {
-  const material = new T.MeshPhongMaterial({ map, shininess: 76, specular: 0x3e444b, side: T.DoubleSide })
+  const material = new T.MeshPhongMaterial({ map, shininess: 76, specular: 0x55626a, side: T.DoubleSide })
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, sky.uniforms)
     shader.fragmentShader =
@@ -274,7 +274,7 @@ export function finishCoat(map: T.Texture, sky: Sky) {
       vec3 N=inverseTransformDirection(normal,viewMatrix);
       vec3 V=inverseTransformDirection(normalize(vViewPosition),viewMatrix);
       vec3 R=reflect(-V,N);
-      float fres=pow(1.-clamp(dot(N,V),0.,1.),4.);
+      float fres=pow(1.-clamp(dot(N,V),0.,1.),3.4);
       vec3 dome=mix(vec3(.63,.73,.79),vec3(.076,.199,.395),smoothstep(.04,1.,R.y));
       dome=mix(dome,vec3(.779,.474,.275),uGold*(1.-smoothstep(.1,.69,R.y)));
       vec3 env=mix(vec3(.009,.042,.046),dome,smoothstep(-.10,.075,R.y));
@@ -286,7 +286,9 @@ export function finishCoat(map: T.Texture, sky: Sky) {
       env+=vec3(.199,.206,.211)*line;
       vec3 glint=mix(vec3(1.,.913,.75),vec3(1.,.64,.27),uGold);
       float s=clamp(dot(R,uSun),0.,1.);
-      outgoingLight=mix(outgoingLight*.926,env,.062+.48*fres)+glint*(1.23*pow(s,238.)+.12*pow(s,39.));
+      outgoingLight=mix(outgoingLight*.926,env,.07+.52*fres)+glint*(1.35*pow(s,215.)+.06*pow(s,39.));
+      float klum=dot(outgoingLight,vec3(.299,.587,.114));
+      outgoingLight*=1.-smoothstep(.8,1.6,klum)*.18;
       #include <opaque_fragment>
     `,
     )
@@ -294,10 +296,10 @@ export function finishCoat(map: T.Texture, sky: Sky) {
   return material
 }
 export const solid = () => new T.MeshPhongMaterial({ vertexColors: true, shininess: 46, specular: 0x404751 })
-const spinnerMap = () =>
+const spinnerMap = (blades: number) =>
   canvasMap(256, 256, (g) => {
     g.translate(128, 128)
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < blades; i++) {
       for (let p = 0; p < 100; p++) {
         g.rotate(0.009)
         g.fillStyle = 'rgba(24,41,55,' + (0.0005 + (0.013 * p) / 100) + ')'
@@ -305,13 +307,16 @@ const spinnerMap = () =>
         g.fillStyle = 'rgba(255,245,187,' + (0.009 * p) / 100 + ')'
         g.fillRect(-9, -122, 18, 11)
       }
-      g.rotate(Math.PI / 2 - 0.9)
+      g.rotate(TAU / blades - 0.9)
     }
-    g.lineWidth = 4
-    g.strokeStyle = '#fff8c72e'
-    g.beginPath()
-    g.arc(0, 0, 120, 0, TAU)
-    g.stroke()
+    // Fade the rim instead of a hard drawn circle.
+    const fade = g.createRadialGradient(0, 0, 96, 0, 0, 128)
+    fade.addColorStop(0, 'rgba(0,0,0,0)')
+    fade.addColorStop(1, 'rgba(0,0,0,0.85)')
+    g.globalCompositeOperation = 'destination-out'
+    g.fillStyle = fade
+    g.fillRect(-128, -128, 256, 256)
+    g.globalCompositeOperation = 'source-over'
   })
 
 // The lightweight paint shader keeps the same panel work and silhouette.
@@ -376,10 +381,14 @@ export function canopyGlass(sky: Sky) {
       vec3 N=normalize(wn),D=normalize(wp-cameraPosition),R=reflect(D,N);
       float fres=pow(1.-abs(dot(N,D)),3.);
       vec3 color=mix(vec3(.033,.098,.154),vec3(.123,.434,.591),smoothstep(-.15,.75,R.y));
-      color+=vec3(.45,.54,.6)*smoothstep(.94,1.,1.-abs(R.y-.07));
-      color+=vec3(1.,.916,.71)*pow(max(0.,dot(R,uSun)),96.);
-      color=mix(color,vec3(.97,.64,.323),uGold*.32*max(0.,R.y));
-      gl_FragColor=vec4(color*.89+.22*fres,.66+.29*fres);
+      color+=vec3(.22,.27,.3)*smoothstep(.94,1.,1.-abs(R.y-.07));
+      float sunAmt=max(0.,dot(R,uSun));
+      vec3 glint=mix(vec3(1.,.916,.71),vec3(1.,.62,.3),uGold);
+      color+=glint*pow(sunAmt,96.);
+      color=mix(color,vec3(.97,.64,.323),uGold*.32*max(max(0.,R.y),pow(sunAmt,3.)*.7));
+      float faceDim=gl_FrontFacing?1.:.55;
+      color*=faceDim;
+      gl_FragColor=vec4(color*.89+.22*fres,(.52+.34*fres)*(gl_FrontFacing?1.:.7));
     }`,
   })
 }
@@ -389,9 +398,9 @@ function jetBodyMap(paint: string) {
     g.fillStyle = paint
     g.fillRect(0, 0, 1536, 768)
     const wash = g.createLinearGradient(0, 0, 0, 768)
-    wash.addColorStop(0, '#fff3')
-    wash.addColorStop(0.5, '#0003')
-    wash.addColorStop(1, '#fffa')
+    wash.addColorStop(0, '#fff2')
+    wash.addColorStop(0.5, '#0002')
+    wash.addColorStop(1, '#0006')
     g.fillStyle = wash
     g.fillRect(0, 0, 1536, 768)
     const navy = '#14253a',
@@ -417,6 +426,19 @@ function jetBodyMap(paint: string) {
       }
       g.fillStyle = 'rgba(22,32,46,.3)'
       for (const y of [214, 392, 560]) g.fillRect(300, y, 130, 80)
+      g.strokeStyle = 'rgba(22,32,46,.5)'
+      g.lineWidth = 2.2
+      for (const [x, y, w, h] of [
+        [180, 180, 150, 90],
+        [560, 360, 170, 100],
+        [240, 520, 140, 84],
+      ] as const)
+        g.strokeRect(x, y, w, h)
+      const soot = g.createLinearGradient(700, 0, 768, 0)
+      soot.addColorStop(0, 'rgba(20,16,12,0)')
+      soot.addColorStop(1, 'rgba(20,16,12,.5)')
+      g.fillStyle = soot
+      g.fillRect(700, 250, 68, 140)
       g.restore()
     }
     for (const side of [0, 1]) {
@@ -685,7 +707,9 @@ export class Aircraft {
     this.root.add(new T.Mesh(bits.finish(), solid()))
     const blade = new Batch()
     for (let i = 0; i < (id ? 2 : 3); i++) {
-      blade.transform = new T.Matrix4().makeRotationZ((i * TAU) / (id ? 2 : 3))
+      blade.transform = new T.Matrix4()
+        .makeRotationZ((i * TAU) / (id ? 2 : 3))
+        .multiply(new T.Matrix4().makeRotationY(0.44))
       blade.ball(NAVY, 0, 0.574, 0, 0.073, 0.512, 0.025, 12)
       blade.box(WHITE, 0, 1.019, 0, 0.085, 0.04, 0.034)
       blade.box(primary, 0, 0.956, 0, 0.119, 0.055, 0.034)
@@ -694,7 +718,7 @@ export class Aircraft {
     this.disk = new T.Mesh(
       new T.PlaneGeometry(2.27, 2.27),
       new T.MeshBasicMaterial({
-        map: spinnerMap(),
+        map: spinnerMap(id ? 2 : 3),
         transparent: true,
         depthWrite: false,
         side: T.DoubleSide,
@@ -875,7 +899,7 @@ export class Aircraft {
       // Elevons on the wing trailing edges.
       const elevon = new T.Mesh(
         new T.BoxGeometry(1.35, 0.035, 0.2),
-        new T.MeshPhongMaterial({ color: primary }),
+        new T.MeshPhongMaterial({ color: new T.Color(primary).multiplyScalar(0.8) }),
       )
       elevon.position.set(side * 2.6, 0.09, 2.62)
       this.root.add(elevon)
@@ -888,6 +912,8 @@ export class Aircraft {
       bits.box(0x0b1016, side * 0.575, 0.02, -0.42, 0.125, 0.29, 0.06)
       bits.rod(ALLOY, [side * 0.5, 0.2, -0.44], [side * 0.63, 0.2, -0.44], 0.02)
       bits.rod(ALLOY, [side * 0.63, 0.2, -0.44], [side * 0.63, -0.16, -0.44], 0.02)
+      bits.rod(ALLOY, [side * 0.5, -0.16, -0.44], [side * 0.63, -0.16, -0.44], 0.02)
+      bits.rod(ALLOY, [side * 0.5, -0.16, -0.44], [side * 0.5, 0.2, -0.44], 0.02)
     }
     // Jet pipe with alloy lip and dark throat.
     bits.rod(0x2a3238, [0, 0.08, 3.9], [0, 0.08, 4.44], 0.3, 0.25, 24)
@@ -963,17 +989,16 @@ export class Aircraft {
       blending: T.AdditiveBlending,
       side: T.DoubleSide,
       uniforms: { uTime: { value: 0 }, uBurner: { value: 0 } },
-      vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader: `uniform float uTime,uBurner;varying vec2 vUv;
+      vertexShader: `varying vec2 vUv;varying float vAlong;void main(){vUv=uv;vAlong=clamp(position.z/2.3,0.,1.);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader: `uniform float uTime,uBurner;varying vec2 vUv;varying float vAlong;
       void main(){
-        float along=1.-vUv.y;
+        float along=vAlong;
         float glow=pow(1.-along,1.5);
         float wave=.8+.2*sin(uTime*53.+along*13.+vUv.x*6.2832);
         vec3 col=mix(vec3(1.,.24,.04),vec3(1.,.72,.3),glow);
         col=mix(col,vec3(1.,.95,.74),smoothstep(.72,1.,glow)*.8);
         col=mix(col,vec3(.45,.68,1.),smoothstep(.3,0.,along)*.55);
-        float edge=.55+.45*sin(vUv.x*3.14159);
-        float a=glow*wave*edge*uBurner;
+        float a=glow*wave*uBurner;
         gl_FragColor=vec4(col*a*1.55,a);
       }`,
     })
@@ -984,6 +1009,18 @@ export class Aircraft {
     this.jetFlame = flame
     this.jetFlameMat = flameMat
     this.root.add(flame)
+    const throat = new T.Mesh(
+      new T.CircleGeometry(0.19, 20),
+      new T.MeshBasicMaterial({
+        color: 0xff8c3a,
+        transparent: true,
+        opacity: 0.38,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    throat.position.set(0, 0.08, 4.36)
+    this.root.add(throat)
   }
   update(t: number, power: number, roll: number, economy: boolean, burner = 0) {
     if (economy !== this.economy) {
@@ -1001,8 +1038,9 @@ export class Aircraft {
         this.jetFlameMat.uniforms.uBurner.value = burner
       }
     } else {
-      this.prop.rotation.z = t * (power > 0.08 ? 17 : 4.6) + power * 1.5
-      this.disk!.visible = power > 0.08
+      // Blades spin; the blur disc stays still (a rotating disc strobes).
+      this.blades.rotation.z = t * (power > 0.08 ? 17 : 4.6) + power * 1.5
+      this.disk!.visible = power > 0.2
       this.blades.visible = !this.disk!.visible
     }
     this.nav.visible = t % 1.47 < 0.06 || (t + 0.14) % 1.47 < 0.042

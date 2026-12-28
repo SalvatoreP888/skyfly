@@ -15,8 +15,8 @@ const BASE_RAD = [0.082, 0.082, 0.048, 0.048, 0.086, 0.086, 0.058, 0.058, 0.042,
 // --- Geometry templates (all prebuilt once in the constructor). ------------
 
 function buildPlumeGeometry() {
-  const R = 8
-  const L = 4
+  const R = 12
+  const L = 6
   const pos: number[] = []
   const uv: number[] = []
   const idx: number[] = []
@@ -146,10 +146,10 @@ function buildStreakGeometry() {
   return g
 }
 
-const PARTICLE_COUNT = 64
+const PARTICLE_COUNT = 128
 const AURA_SIZE = 1
 const TRAIL_COUNT = 4
-const TRAIL_N = 18
+const TRAIL_N = 40
 const TRAIL_LIFE = 1.0
 const TRAIL_DT = 0.03
 const TRAIL_SOURCES = [4, 5, 0, 1] // back L/R, sole L/R
@@ -569,10 +569,12 @@ export class SuitFx {
     if (!this.world.visible) this.world.visible = true
     this.plumeMesh.visible = anyPower
     this.glowMesh.visible = anyPower
-    this.plumeMat.uniforms.uTime.value = time
+    // Menu idle runs the plume flicker in slow motion against the breathing pose.
+    const fxTime = menu ? time * 0.35 : time
+    this.plumeMat.uniforms.uTime.value = fxTime
     this.plumeMat.uniforms.uDetail.value = detail
     this.plumeMat.uniforms.uWarm.value = warm
-    this.glowMat.uniforms.uTime.value = time
+    this.glowMat.uniforms.uTime.value = fxTime
     this.glowMat.uniforms.uWarm.value = warm
 
     // ---- Ground glow blob (always, when near the surface) -----------------
@@ -588,8 +590,8 @@ export class SuitFx {
     const blobOp = gfade * (0.09 + 0.42 * down) * (0.78 + 0.32 * warm)
     if (blobOp > 0.008) {
       this.blobMesh.visible = true
-      this.blobMesh.position.set(pos.x, groundY + 0.07, pos.z)
-      const br = 0.85 + 1.25 * down + 0.9 * warm
+      this.blobMesh.position.set(pos.x, groundY + 0.12, pos.z)
+      const br = (0.85 + 1.25 * down + 0.9 * warm) * (1.15 - 0.3 * gfade)
       this.blobMesh.scale.set(br, 1, br)
       this.blobMat.uniforms.uOpacity.value = blobOp
       const c = this.blobMat.uniforms.uColor.value as T.Color
@@ -614,9 +616,11 @@ export class SuitFx {
           const r3 = this.rand()
           const r4 = this.rand()
           const ang = r1 * TAU
-          const rad = (0.22 + 0.62 * r2) * (water ? 1.55 : 1) * (0.7 + 0.4 * down)
-          const sx = pos.x + Math.cos(ang) * rad
-          const sz = pos.z + Math.sin(ang) * rad
+          // Downwash originates at the boots, not the body centre.
+          const boot = r1 > 0.5 ? this.upos[0] : this.upos[1]
+          const rad = (0.08 + 0.42 * r2) * (water ? 1.35 : 1) * (0.7 + 0.4 * down)
+          const sx = boot.x + Math.cos(ang) * rad
+          const sz = boot.z + Math.sin(ang) * rad
           let sy: number
           if (water) sy = 0.03 + 0.06 * r3
           else sy = Math.max(0, this.ground.height(sx, sz)) + 0.04 + 0.04 * r3
@@ -699,6 +703,8 @@ export class SuitFx {
         this.partDataAttr.needsUpdate = true
       }
     } else {
+      // Drop stale puffs so returning to this tier never resurrects them.
+      this.pLife.fill(0)
       this.partMesh.visible = false
     }
 
@@ -714,9 +720,12 @@ export class SuitFx {
       const wantTrail = speed > 55 || warm > 0.25
       this.trailStrength = smooth(55, 125, speed) * 0.92 + 0.22 * warm
       if (wantTrail) {
+        // Distance-based sampling keeps Mach-1 ribbons smooth instead of
+        // 10 m chords (frame travel bounds the densest spacing).
+        const trailDt = clamp(2.2 / Math.max(speed, 20), 0.008, TRAIL_DT)
         this.trailTimer += dt
-        if (this.trailTimer >= TRAIL_DT) {
-          this.trailTimer %= TRAIL_DT
+        if (this.trailTimer >= trailDt) {
+          this.trailTimer %= trailDt
           for (let t = 0; t < TRAIL_COUNT; t++) {
             const base = t * TRAIL_N
             const cnt = Math.min(this.tCount[t] + 1, TRAIL_N)
@@ -826,8 +835,8 @@ export class SuitFx {
       this.collarMat.uniforms.uTime.value = time
     }
 
-    // Mach-1 shock ring pop + sustained supersonic shimmer.
-    if (high) {
+    // Mach-1 shock ring pop + sustained supersonic shimmer (touch tier too).
+    if (detail >= 1 && !menu) {
       if (this.prevMach < 1 && mach >= 1) this.shockT = 0
       let popA = 0
       let popScale = 0
@@ -837,7 +846,7 @@ export class SuitFx {
         if (prog >= 1) this.shockT = -1
         else {
           popA = Math.pow(1 - prog, 1.6) * 0.85
-          popScale = 2.0 + 6.2 * prog
+          popScale = 2.0 + 4.0 * prog
         }
       }
       const susA = mach > 1.02 ? 0.085 + 0.03 * Math.sin(time * 31) : 0
@@ -852,7 +861,7 @@ export class SuitFx {
       }
       this.ringMesh.visible = ringA > 0.008
       if (this.ringMesh.visible) {
-        this.ringMesh.position.copy(pos)
+        this.ringMesh.position.copy(pos).addScaledVector(dir, 0.85)
         this.ringMesh.quaternion.setFromUnitVectors(Z_AXIS, dir)
         this.ringMesh.scale.set(ringScale, ringScale, 1)
         this.ringMat.uniforms.uOpacity.value = ringA
@@ -865,7 +874,7 @@ export class SuitFx {
     this.prevMach = mach
 
     // Heat-shimmer veil behind the boosters.
-    const backPower = Math.max(power[4], power[5])
+    const backPower = Math.max(power[4], power[5], 0.9 * warm * smooth(8, 55, speed))
     const veilAmt = high ? smooth(0.2, 0.75, warm) * smooth(0.2, 0.6, backPower) : 0
     this.veilMesh.visible = veilAmt > 0.02
     if (this.veilMesh.visible) {
@@ -884,11 +893,11 @@ export class SuitFx {
     }
 
     // Engine bloom aura around the suit while boosting.
-    const auraAmt = high || detail >= 1 ? clamp(warm * (0.42 + 0.25 * smooth(50, 240, speed)), 0, 0.7) : 0
+    const auraAmt = high || detail >= 1 ? clamp(warm * (0.42 + 0.25 * smooth(50, 240, speed)), 0, 0.5) : 0
     this.auraMesh.visible = auraAmt > 0.02
     if (this.auraMesh.visible) {
       ;(this.auraMat.uniforms.uCenter.value as T.Vector3).copy(pos)
-      this.auraMat.uniforms.uSize.value = 2.7 + 0.65 * warm + 0.35 * smooth(120, 320, speed)
+      this.auraMat.uniforms.uSize.value = 2.5 + 0.5 * warm + 0.3 * smooth(120, 320, speed)
       this.auraMat.uniforms.uTime.value = time
       this.auraMat.uniforms.uAmt.value = auraAmt
       this.auraMat.uniforms.uWarm.value = warm
@@ -913,6 +922,7 @@ const PLUME_VERT = `
 uniform vec3 uPos[10];
 uniform vec4 uQuat[10];
 uniform vec4 uShape[10];
+uniform float uDetail;
 attribute float aIndex;
 attribute float aShell;
 attribute float aKind;
@@ -924,14 +934,17 @@ void main(){
   vec4 sh = uShape[i];
   vec4 q = uQuat[i];
   float z = position.z;
-  float prof = (0.42 + 0.58 * smoothstep(0.0, 0.10, z)) * pow(max(1.0 - z, 0.0), 0.72);
-  if (aShell > 0.5) prof *= 1.72;
+  float prof = 0.42 + 0.58 * smoothstep(0.0, 0.10, z);
+  if (aShell > 0.5) prof *= 1.55 * (0.72 + 0.38 * sin(3.14159 * z)) * pow(max(1.0 - z, 0.0), 0.35);
+  else prof *= pow(max(1.0 - z, 0.0), 0.55);
   vec3 radial = qrot(q, vec3(position.x, position.y, 0.0));
   vec3 axis = qrot(q, vec3(0.0, 0.0, 1.0));
   vec3 wp = uPos[i] + axis * (z * sh.x * (aShell > 0.5 ? 0.86 : 1.0)) + radial * (sh.y * prof);
+  // Economy tier: collapse the outer shell to the socket (zero-area, no fill).
+  if (aShell > 0.5 && uDetail < 0.5) wp = uPos[i];
   vec3 vd = normalize(cameraPosition - wp);
   float edge = abs(dot(normalize(radial), vd));
-  vFade = pow(clamp(1.0 - edge * 0.92, 0.0, 1.0), 1.55);
+  vFade = pow(clamp(1.0 - edge * 0.92, 0.0, 1.0), 2.1);
   // Fade plumes as they approach the camera so exhaust streaming past a close
   // chase camera stays a glow instead of filling the screen.
   vFade *= smoothstep(0.6, 2.2, distance(cameraPosition, wp));
@@ -961,17 +974,18 @@ void main(){
   vec3 inner = mix(vec3(0.62, 0.93, 1.0), vec3(1.0, 0.64, 0.24), warm);
   vec3 outer = mix(vec3(0.18, 0.52, 1.0), vec3(1.0, 0.22, 0.04), warm);
   vec3 col = vShell > 0.5 ? outer : inner;
+  if (vKind > 1.5) col = mix(col, vec3(0.5, 0.62, 0.68), 0.4);
   float dia = 1.0;
   if (uDetail > 1.5 && vShell < 0.5) {
     float d = 0.5 + 0.5 * cos(along * 34.0 - 1.2 + sin(uTime * 31.0 + vSeed) * 0.35);
-    dia = mix(1.0, pow(d, 3.0) * 1.9 + 0.35, smoothstep(0.25, 0.8, vPower) * (0.55 + 0.45 * warm));
+    dia = mix(1.0, pow(d, 4.0) * 1.3 + 0.35, smoothstep(0.25, 0.8, vPower) * (0.55 + 0.45 * warm));
   }
   float gain = (vShell > 0.5 ? (uDetail < 0.5 ? 0.0 : 0.46) : 1.02) * vGain;
   float a = glow * wave * vFade * gain * p * dia;
   vec3 hot = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.9, 0.68), warm);
   col = mix(col, hot, smoothstep(0.2, 0.0, along) * 0.55);
   if (a < 0.004) discard;
-  gl_FragColor = vec4(col * a * (1.35 - 0.1 * warm), a);
+  gl_FragColor = vec4(col * a * (1.18 - 0.08 * warm), a);
 }`
 
 const GLOW_VERT = `
@@ -998,6 +1012,7 @@ void main(){
   vec3 wp = c + (rt * position.x + up * position.y) * size;
   vUv = position.xy;
   vA = smoothstep(0.015, 0.25, p) * (0.3 + 0.58 * p) * (1.0 + 0.38 * uWarm * isBoost);
+  vA *= smoothstep(0.2, 1.0, distance(cameraPosition, c));
   vKind = aKind;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`
@@ -1061,6 +1076,7 @@ void main(){
   float d = length(vUv);
   if (d > 1.0) discard;
   float a = smoothstep(1.0, 0.15, d) * vA;
+  a *= 0.78 + 0.22 * sin(atan(vUv.y, vUv.x + 1e-5) * 3.0 + vKind * 7.0);
   if (a < 0.008) discard;
   vec3 col = mix(vec3(0.80, 0.74, 0.64), vec3(0.93, 0.97, 1.0), vKind);
   col *= 0.82 + 0.18 * smoothstep(1.0, 0.2, d);
@@ -1115,8 +1131,8 @@ void main(){
   float n = 0.5 + 0.5 * sin(ang * 5.0 + uTime * 9.0 + along * 11.0) * sin(ang * 3.0 - uTime * 6.0 + along * 7.0);
   float shape = smoothstep(0.0, 0.3, along) * (1.0 - smoothstep(0.45, 1.0, along));
   vec3 vd = normalize(cameraPosition - vPos);
-  float fres = abs(dot(normalize(vN), vd));
-  float a = shape * (0.16 + 0.38 * n) * (0.16 + 0.84 * pow(fres, 1.25)) * uVap * 0.5;
+  float rim = 1.0 - abs(dot(normalize(vN), vd));
+  float a = shape * (0.16 + 0.38 * n) * (0.16 + 0.84 * pow(rim, 1.5)) * uVap * 0.65;
   if (a < 0.006) discard;
   gl_FragColor = vec4(0.86, 0.93, 1.0, a);
 }`
@@ -1136,7 +1152,7 @@ void main(){
   float r = length(p);
   float band = smoothstep(0.66, 0.81, r) * (1.0 - smoothstep(0.83, 0.98, r));
   float shimmer = 0.82 + 0.18 * sin(atan(p.y, p.x + 1e-5) * 9.0 + uTime * 24.0);
-  float haze = (1.0 - smoothstep(0.2, 0.86, r)) * 0.07;
+  float haze = (1.0 - smoothstep(0.2, 0.86, r)) * 0.02;
   float a = (band * shimmer + haze) * uOpacity;
   if (a < 0.004) discard;
   gl_FragColor = vec4(vec3(0.82, 0.94, 1.0) * a * 1.35, a);
@@ -1177,11 +1193,11 @@ void main(){
   vec3 upRef = abs(uDir.y) > 0.95 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
   vec3 e1 = normalize(cross(uDir, upRef));
   vec3 e2 = cross(uDir, e1);
-  float sp = fract(aSeed + uTime * (0.55 + uSpeed * 0.0026));
+  float sp = fract(aSeed + uTime * (0.35 + uSpeed * 0.0075));
   float along = mix(1.0, -1.0, sp);
   vec3 radial = e1 * aOff.x + e2 * aOff.y;
-  float seg = 1.8 + 1.8 * fract(aSeed * 7.3) + uSpeed * 0.004;
-  vec3 center = uOrigin + uDir * (along * 24.0) + radial;
+  float seg = 1.8 + 1.8 * fract(aSeed * 7.3) + uSpeed * 0.01;
+  vec3 center = uOrigin + uDir * (along * 24.0 + 8.0) + radial;
   vec3 side = cross(uDir, cameraPosition - center);
   float sl = length(side);
   side = sl > 1e-5 ? side / sl : e1;
@@ -1202,26 +1218,29 @@ const AURA_VERT = `
 uniform vec3 uCenter;
 uniform float uSize;
 varying vec2 vUv;
+varying float vFade;
 void main(){
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   vec3 wp = uCenter + (right * position.x + up * position.y) * uSize;
   vUv = uv;
+  vFade = smoothstep(0.6, 2.2, distance(cameraPosition, uCenter));
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`
 
 const AURA_FRAG = `
 uniform float uTime, uAmt, uWarm;
 varying vec2 vUv;
+varying float vFade;
 void main(){
   vec2 p = vUv * 2.0 - 1.0;
   float r = length(p);
   float halo = pow(max(1.0 - r, 0.0), 2.0);
   float ring = smoothstep(0.18, 0.42, r) * (1.0 - smoothstep(0.48, 0.78, r));
-  float rays = pow(0.5 + 0.5 * sin(atan(p.y, p.x + 1e-5) * 9.0 + uTime * 7.0), 5.0);
+  float rays = pow(0.5 + 0.5 * sin(atan(p.y, p.x + 1e-5) * 9.0 + uTime * 1.5), 5.0);
   float streak = rays * smoothstep(0.18, 0.42, r) * (1.0 - smoothstep(0.62, 0.95, r));
-  float a = (halo * 0.42 + ring * 0.11 + streak * 0.18 * halo) * uAmt;
+  float a = (halo * 0.42 + ring * 0.11 + streak * 0.07 * halo) * uAmt * vFade;
   if (a < 0.004) discard;
-  vec3 col = mix(mix(vec3(0.3, 0.78, 1.0), vec3(1.0, 0.5, 0.18), uWarm), vec3(1.0, 0.96, 0.88), halo * 0.7);
+  vec3 col = mix(mix(vec3(0.3, 0.78, 1.0), vec3(1.0, 0.5, 0.18), uWarm), vec3(1.0, 0.96, 0.88), halo * 0.3);
   gl_FragColor = vec4(col * a * 1.2, a);
 }`

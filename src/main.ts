@@ -162,8 +162,11 @@ async function boot() {
     if (adjust < 2.35) return
     const old = view.resolution
     if (smoothed > 22.7) {
-      view.resolution = Math.max(adaptiveFloor(), old * (smoothed > 36 ? 0.75 : 0.88))
-      if (view.detail > 0) view.detail--
+      // Cheaper first (resolution), detail only at the resolution floor so a
+      // slow stretch never cliffs every material/shadow/water mode at once.
+      if (old > adaptiveFloor() + 0.015)
+        view.resolution = Math.max(adaptiveFloor(), old * (smoothed > 36 ? 0.75 : 0.88))
+      else if (view.detail > 0) view.detail--
       adjust = 0
     } else if (smoothed < 17.35 && adjust > 7) {
       view.resolution = Math.min(qualityCeiling, old + 0.11)

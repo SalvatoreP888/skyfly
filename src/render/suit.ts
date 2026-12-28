@@ -17,6 +17,7 @@ export const SOLES_Y = -0.97
 // plates, pearl ceramic inlays, plasma-cyan glow and molten orange marks.
 const TEAL = 0x1b666a
 const GOLD = 0xd9a441
+const BRONZE = 0x9a6b28
 const GRAPHITE = 0x0a0f12
 const GRAPH = 0x1c272b
 const STEEL = 0x94a6ad
@@ -24,6 +25,7 @@ const ORANGE = 0xff7a24
 const DARK = 0x040809
 const PLASMA = 0x5df4ff
 
+const X_AXIS = new T.Vector3(1, 0, 0)
 const Z_AXIS = new T.Vector3(0, 0, 1)
 const UP_AXIS = new T.Vector3(0, 1, 0)
 
@@ -118,7 +120,7 @@ function drawAtlas(g: CanvasRenderingContext2D) {
       g.moveTo(x0 + x + 3, y0)
       g.lineTo(x0 + x + 3 + ((x % 3) - 1) * 4, y0 + h)
       g.stroke()
-      g.strokeStyle = 'rgba(224,176,86,0.42)'
+      g.strokeStyle = 'rgba(224,176,86,0.15)'
       g.lineWidth = 1.2
       g.beginPath()
       g.moveTo(x0 + x + (x % 2 ? 9 : -9), y0 + 24)
@@ -160,13 +162,8 @@ function drawAtlas(g: CanvasRenderingContext2D) {
     g.fillRect(x0 + 354, y0 + 58, 5, 78)
     g.fillRect(x0 + 92, y0 + 154, 88, 2.4)
     g.fillRect(x0 + 392, y0 + 236, 74, 2.4)
-    g.fillStyle = 'rgba(240,232,212,0.86)'
-    g.font = '700 22px Outfit, sans-serif'
-    g.textAlign = 'left'
-    g.fillText('HX-01', x0 + 200, y0 + 298)
-    g.font = '600 11px monospace'
-    g.fillStyle = 'rgba(240,232,212,0.52)'
-    g.fillText('HALCYON LIFT WORKS · VECTOR ARRAY', x0 + 200, y0 + 314)
+    // (No stencil text on the repeating armour rect — branding lives on the
+    // dedicated nameplate patch and the gold plates.)
     g.strokeStyle = 'rgba(238,230,208,0.85)'
     g.lineWidth = 4
     for (let i = 0; i < 3; i++) {
@@ -504,8 +501,18 @@ class Part {
 
 // Elliptical loft around +Y. Rings: [y, rx, rz, cx, cz] ordered bottom -> top;
 // j sweeps the angle so default winding faces outward. u wraps the atlas seam.
-function loftY(part: Part, rect: Rect, rings: number[][], cols: number) {
+function loftY(
+  part: Part,
+  rect: Rect,
+  rings: number[][],
+  cols: number,
+  win?: readonly [number, number, number, number],
+) {
   const rows = rings.length - 1
+  const u0 = win ? win[0] : 0,
+    v0 = win ? win[1] : 0,
+    u1 = win ? win[2] : 1,
+    v1 = win ? win[3] : 1
   part.addPatch(
     rows,
     cols,
@@ -513,7 +520,13 @@ function loftY(part: Part, rect: Rect, rings: number[][], cols: number) {
     (i, j) => {
       const r = rings[i]
       const t = (j / cols) * TAU
-      return [r[3] + r[1] * Math.sin(t), r[0], r[4] + r[2] * Math.cos(t), j / cols, i / rows]
+      return [
+        r[3] + r[1] * Math.sin(t),
+        r[0],
+        r[4] + r[2] * Math.cos(t),
+        u0 + (j / cols) * (u1 - u0),
+        v0 + (i / rows) * (v1 - v0),
+      ]
     },
     false,
     true,
@@ -571,10 +584,10 @@ function coreGeometry(): T.BufferGeometry {
     else for (let i = 0; i < p.count; i++) idx.push(base + i)
     g.dispose()
   }
-  add(new T.CircleGeometry(0.062, 24), 0.01, 0.03, 0.04)
-  add(new T.RingGeometry(0.052, 0.062, 24, 1), 0.1, 0.52, 0.68)
-  add(new T.RingGeometry(0.044, 0.049, 24, 1), 0.42, 0.88, 0.98)
-  add(new T.CircleGeometry(0.034, 20), 0.008, 0.025, 0.034)
+  add(new T.CircleGeometry(0.062, 8), 0.01, 0.03, 0.04)
+  add(new T.RingGeometry(0.052, 0.062, 8, 1), 0.1, 0.52, 0.68)
+  add(new T.RingGeometry(0.044, 0.049, 8, 1), 0.42, 0.88, 0.98)
+  add(new T.CircleGeometry(0.034, 8), 0.008, 0.025, 0.034)
   for (let i = 0; i < 8; i++) {
     const bar = new T.PlaneGeometry(0.006, 0.016)
     bar.translate(0, 0.036, 0)
@@ -640,13 +653,13 @@ function nozzleCapsGeometry(): T.BufferGeometry {
 // Sculpted gold faceplate wrapping the front of the helmet (±64°).
 function faceMask(part: Part) {
   const rows = [
-    [0.022, 0.073, 0.093, 0.012],
-    [0.05, 0.09, 0.099, 0.012],
-    [0.082, 0.102, 0.103, 0.012],
-    [0.112, 0.106, 0.107, 0.012],
-    [0.142, 0.109, 0.111, 0.012],
-    [0.172, 0.106, 0.111, 0.012],
-    [0.2, 0.092, 0.108, 0.012],
+    [0.022, 0.073, 0.097, 0.012],
+    [0.05, 0.09, 0.103, 0.012],
+    [0.082, 0.102, 0.107, 0.012],
+    [0.112, 0.106, 0.111, 0.012],
+    [0.142, 0.109, 0.115, 0.012],
+    [0.172, 0.106, 0.115, 0.012],
+    [0.2, 0.092, 0.112, 0.012],
   ]
   const cols = 12
   part.addPatch(
@@ -692,7 +705,7 @@ export function buildSuitGeometry(): {
     const q = P(J.HIPS)
     loftY(
       q,
-      R_MARK,
+      R_ARMOR,
       [
         [-0.168, 0.045, 0.05, 0, 0.0],
         [-0.148, 0.09, 0.082, 0, 0.0],
@@ -704,7 +717,7 @@ export function buildSuitGeometry(): {
       ],
       20,
     )
-    // Slim brushed gold belt band with a dark framed buckle.
+    // Slim brushed gold belt band (clean brushed strip, no stencil text).
     loftY(
       q,
       R_GOLD,
@@ -715,12 +728,12 @@ export function buildSuitGeometry(): {
         [0.142, 0.121, 0.088, 0, 0.0],
       ],
       20,
+      [0.78, 0.08, 0.95, 0.3],
     )
     const b = new Batch()
-    b.ball(TEAL, 0, -0.062, -0.086, 0.048, 0.072, 0.028, 12)
+    b.ball(GRAPH, 0, -0.058, -0.082, 0.042, 0.062, 0.022, 12)
     b.box(GOLD, 0, -0.028, -0.103, 0.052, 0.013, 0.014, 0.12)
-    b.box(GOLD, 0, -0.098, -0.096, 0.02, 0.03, 0.012, -0.25)
-    b.ball(GOLD, 0, 0.105, -0.1, 0.034, 0.024, 0.014, 10)
+    b.box(GOLD, 0, 0.105, -0.104, 0.05, 0.026, 0.014)
     b.ball(GRAPH, 0, 0.015, 0.09, 0.1, 0.09, 0.048, 12)
     b.box(GOLD, 0, 0.075, 0.096, 0.082, 0.022, 0.018)
     b.box(TEAL, 0, 0.03, 0.092, 0.066, 0.032, 0.022, -0.15)
@@ -728,7 +741,6 @@ export function buildSuitGeometry(): {
       b.ball(GRAPHITE, s * 0.1, -0.052, 0, 0.064, 0.064, 0.068, 10)
       b.ball(TEAL, s * 0.132, -0.012, 0.002, 0.034, 0.088, 0.09, 10)
       b.ball(GOLD, s * 0.154, 0.02, -0.004, 0.016, 0.062, 0.07, 10)
-      b.box(ORANGE, s * 0.168, 0.036, -0.02, 0.008, 0.028, 0.016)
       b.ball(GRAPH, s * 0.15, -0.066, 0.012, 0.028, 0.058, 0.068, 10)
       b.rod(GRAPH, [s * 0.14, -0.02, 0.08], [s * 0.163, -0.022, 0.112], 0.036, 0.044, 10)
       b.rod(STEEL, [s * 0.16, -0.022, 0.108], [s * 0.171, -0.023, 0.124], 0.046, 0.04, 10)
@@ -749,13 +761,11 @@ export function buildSuitGeometry(): {
     for (let i = 0; i < 3; i++) {
       const y = [0.012, 0.05, 0.088][i]
       const w = 0.106 - i * 0.008
-      b.ball(TEAL, 0, y, -0.064, w, 0.024, 0.04, 10)
-      b.box(GOLD, 0, y, -0.094, 0.024, 0.015, 0.014)
+      b.ball(TEAL, 0, y, -0.05, w, 0.018, 0.032, 10)
     }
     for (const s of [-1, 1]) {
       b.ball(TEAL, s * 0.1, 0.06, -0.012, 0.03, 0.078, 0.07, 9)
       b.box(GOLD, s * 0.118, 0.062, -0.024, 0.012, 0.058, 0.04, 0, 0, s * 0.2)
-      b.box(ORANGE, s * 0.123, 0.02, -0.03, 0.007, 0.018, 0.014)
     }
     b.ball(GRAPH, 0, 0.06, 0.086, 0.06, 0.1, 0.034, 10)
     for (const y of [0.022, 0.062, 0.102]) b.box(TEAL, 0, y, 0.096, 0.068, 0.022, 0.018)
@@ -767,7 +777,7 @@ export function buildSuitGeometry(): {
     const q = P(J.CHEST)
     loftY(
       q,
-      R_TAG,
+      R_ARMOR,
       [
         [0.0, 0.112, 0.09, 0, 0.0],
         [0.035, 0.142, 0.106, 0, -0.003],
@@ -782,10 +792,9 @@ export function buildSuitGeometry(): {
     )
     const b = new Batch()
     for (const s of [-1, 1]) {
-      // Gold pectoral plates framing the reactor.
-      b.ball(GOLD, s * 0.086, 0.262, -0.128, 0.08, 0.052, 0.038, 12)
-      b.ball(TEAL, s * 0.104, 0.168, -0.132, 0.064, 0.05, 0.032, 10)
-      b.box(ORANGE, s * 0.152, 0.212, -0.13, 0.008, 0.048, 0.008, 0, 0, s * 0.25)
+      // Flattened gold pectoral plates framing the reactor.
+      b.ball(GOLD, s * 0.086, 0.262, -0.124, 0.092, 0.042, 0.024, 12)
+      b.box(TEAL, s * 0.104, 0.168, -0.128, 0.09, 0.045, 0.016, 0.1, 0, -s * 0.18)
       b.ball(TEAL, s * 0.205, 0.235, 0.004, 0.062, 0.072, 0.08, 10)
       b.box(GOLD, s * 0.155, 0.318, 0.0, 0.082, 0.026, 0.125, 0, 0, -s * 0.26)
       b.box(GRAPH, s * 0.212, 0.14, 0.0, 0.026, 0.095, 0.078)
@@ -796,13 +805,13 @@ export function buildSuitGeometry(): {
     b.box(GOLD, 0, 0.342, -0.079, 0.092, 0.036, 0.03, 0.42)
     b.box(GRAPH, 0, 0.337, -0.102, 0.05, 0.024, 0.02, 0.42)
     // Reactor bezel.
-    b.rod(GRAPH, [0, 0.205, -0.108], [0, 0.205, -0.152], 0.09, 0.079, 16)
-    b.rod(GOLD, [0, 0.205, -0.15], [0, 0.205, -0.17], 0.079, 0.071, 16)
-    b.rod(DARK, [0, 0.205, -0.166], [0, 0.205, -0.178], 0.065, 0.06, 16)
+    b.rod(GRAPH, [0, 0.205, -0.1], [0, 0.205, -0.144], 0.09, 0.079, 8)
+    b.rod(GOLD, [0, 0.205, -0.142], [0, 0.205, -0.162], 0.079, 0.071, 8)
+    b.rod(DARK, [0, 0.205, -0.158], [0, 0.205, -0.17], 0.065, 0.06, 8)
     // Backpack frame and twin vectoring boosters.
     b.ball(GRAPH, 0, 0.215, 0.13, 0.146, 0.135, 0.066, 12)
     b.box(GRAPH, 0, 0.205, 0.192, 0.05, 0.21, 0.028)
-    for (const y of [0.15, 0.19, 0.23, 0.27]) b.box(GOLD, 0, y, 0.206, 0.036, 0.016, 0.012)
+    for (const y of [0.15, 0.19, 0.23, 0.27]) b.box(BRONZE, 0, y, 0.206, 0.036, 0.016, 0.012)
     b.box(GOLD, 0, 0.305, 0.168, 0.042, 0.085, 0.018, -0.22)
     for (const s of [-1, 1]) {
       b.rod(GRAPH, [s * 0.078, 0.228, 0.125], [s * 0.098, 0.228, 0.198], 0.056, 0.072, 14)
@@ -812,6 +821,9 @@ export function buildSuitGeometry(): {
       b.ball(TEAL, s * 0.148, 0.21, 0.132, 0.05, 0.135, 0.072, 10)
       b.box(GOLD, s * 0.172, 0.26, 0.136, 0.016, 0.082, 0.08, -0.12, 0, s * 0.12)
       b.box(ORANGE, s * 0.18, 0.175, 0.15, 0.008, 0.024, 0.034)
+      // Swept booster winglets with gold tips (chase-camera silhouette).
+      b.box(GRAPH, s * 0.21, 0.245, 0.165, 0.16, 0.013, 0.07, -0.12, -s * 0.4, s * 0.06)
+      b.box(GOLD, s * 0.278, 0.255, 0.142, 0.045, 0.015, 0.05, -0.12, -s * 0.4, s * 0.06)
     }
     b.box(GRAPH, 0, 0.108, 0.132, 0.17, 0.036, 0.058)
     b.box(GOLD, 0, 0.108, 0.164, 0.1, 0.014, 0.012)
@@ -846,9 +858,11 @@ export function buildSuitGeometry(): {
     )
     faceMask(q)
     const b = new Batch()
-    // Brow ridge, forehead crest and dark backing behind the visor.
-    b.ball(GOLD, 0, 0.178, -0.078, 0.086, 0.022, 0.036, 12)
+    // Angled brow plates with a centre notch, forehead crest, nose wedge.
+    for (const s of [-1, 1])
+      b.box(GOLD, s * 0.046, 0.176, -0.09, 0.078, 0.016, 0.022, -0.18, s * 0.22, -s * 0.14)
     b.box(GOLD, 0, 0.207, -0.08, 0.026, 0.03, 0.022, -0.45)
+    b.box(GOLD, 0, 0.118, -0.102, 0.02, 0.04, 0.014, -0.1)
     b.ball(GRAPHITE, 0, 0.134, -0.035, 0.09, 0.032, 0.055, 10)
     for (const s of [-1, 1]) {
       // Temple hinge and swept-back gold ear fins.
@@ -857,9 +871,9 @@ export function buildSuitGeometry(): {
       b.box(TEAL, s * 0.108, 0.118, 0.022, 0.016, 0.034, 0.054, 0.05)
       b.ball(STEEL, s * 0.088, 0.083, -0.01, 0.02, 0.033, 0.038, 10)
     }
-    // Mouth vent slits and jaw hinge.
-    b.box(GRAPH, 0, 0.067, -0.089, 0.052, 0.012, 0.016, 0.25)
-    b.box(STEEL, 0, 0.05, -0.088, 0.04, 0.007, 0.012, 0.2)
+    // Single recessed chin vent + side jaw vents (no bright bar).
+    b.box(GRAPHITE, 0, 0.056, -0.094, 0.04, 0.01, 0.01, 0.22)
+    for (const s of [-1, 1]) b.box(GRAPH, s * 0.052, 0.062, -0.088, 0.018, 0.008, 0.01, 0.15, 0, s * 0.3)
     // Crown stripe, rear fin and neck seal.
     b.box(GOLD, 0, 0.23, 0.03, 0.024, 0.018, 0.12, -0.32)
     b.box(TEAL, 0, 0.196, 0.086, 0.038, 0.05, 0.08, -0.55)
@@ -869,8 +883,8 @@ export function buildSuitGeometry(): {
     q.addBatch(b)
     const gb = glow(J.HEAD)
     for (const s of [-1, 1]) {
-      gb.box(PLASMA, s * 0.047, 0.136, -0.118, 0.044, 0.011, 0.012, 0, 0, s * 0.24)
-      gb.box(0xd8fdff, s * 0.047, 0.136, -0.121, 0.03, 0.005, 0.008, 0, 0, s * 0.24)
+      gb.box(PLASMA, s * 0.047, 0.136, -0.103, 0.044, 0.011, 0.007, 0, 0, s * 0.24)
+      gb.box(0xd8fdff, s * 0.047, 0.136, -0.105, 0.03, 0.005, 0.004, 0, 0, s * 0.24)
     }
   }
 
@@ -900,6 +914,9 @@ export function buildSuitGeometry(): {
       b.ball(GOLD, cx + s * 0.02, 0.118, cz, 0.068, 0.032, 0.092, 12)
       b.ball(TEAL, s * 0.086, 0.022, cz, 0.04, 0.078, 0.088, 10)
       b.box(ORANGE, s * 0.132, 0.02, cz, 0.008, 0.03, 0.014)
+      // Rear lamellar fin breaking the pauldron dome silhouette.
+      b.box(TEAL, s * 0.1, 0.1, 0.07, 0.028, 0.085, 0.05, -0.45, 0, s * 0.15)
+      b.box(GOLD, s * 0.115, 0.135, 0.085, 0.02, 0.04, 0.035, -0.45, 0, s * 0.15)
       b.rod(GOLD, [cx, -0.096, cz], [cx, -0.076, cz], 0.088, 0.098, 16)
       b.ball(GRAPHITE, 0, -0.03, 0, 0.058, 0.058, 0.058, 10)
       b.rod(GRAPH, [s * 0.076, -0.06, 0.052], [s * 0.086, -0.096, 0.06], 0.032, 0.04, 10)
@@ -928,7 +945,6 @@ export function buildSuitGeometry(): {
       b.ball(GOLD, s * 0.05, -0.17, -0.006, 0.018, 0.07, 0.042, 10)
       b.rod(GOLD, [0, -0.105, 0], [0, -0.082, 0], 0.066, 0.069, 12)
       b.box(GRAPH, 0, -0.15, 0.056, 0.04, 0.085, 0.018)
-      b.box(ORANGE, s * 0.063, -0.095, -0.015, 0.008, 0.03, 0.016)
       uq.addBatch(b)
     }
     // Forearm / gauntlet.
@@ -953,13 +969,13 @@ export function buildSuitGeometry(): {
       b.box(TEAL, 0, -0.15, -0.076, 0.055, 0.11, 0.024, 0.04)
       b.rod(GOLD, [0, -0.246, 0], [0, -0.222, 0], 0.054, 0.062, 12)
       b.box(GRAPH, s * 0.032, -0.13, 0.06, 0.036, 0.08, 0.022)
-      b.box(ORANGE, s * 0.065, -0.095, -0.02, 0.007, 0.03, 0.014)
       b.box(GOLD, 0, -0.02, -0.058, 0.044, 0.04, 0.02, 0.1)
+      b.box(GOLD, 0, -0.14, 0.082, 0.03, 0.11, 0.016, 0.06)
       fq.addBatch(b)
       const gb = glow(L ? J.FOREARM_L : J.FOREARM_R)
-      gb.box(PLASMA, s * 0.084, -0.16, -0.004, 0.008, 0.09, 0.012)
-      gb.ball(PLASMA, 0, -0.062, 0.04, 0.019, 0.019, 0.008, 10)
-      gb.ball(0xd8fdff, 0, -0.062, 0.046, 0.009, 0.009, 0.005, 8)
+      gb.box(PLASMA, s * 0.093, -0.16, -0.004, 0.008, 0.09, 0.012)
+      gb.ball(PLASMA, 0, -0.062, 0.082, 0.019, 0.019, 0.008, 10)
+      gb.ball(0xd8fdff, 0, -0.062, 0.088, 0.009, 0.009, 0.005, 8)
     }
     // Hand.
     const hq = P(L ? J.HAND_L : J.HAND_R)
@@ -1001,12 +1017,11 @@ export function buildSuitGeometry(): {
     )
     {
       const b = new Batch()
-      b.ball(TEAL, 0, -0.16, -0.07, 0.074, 0.15, 0.044, 12)
-      b.ball(GOLD, s * 0.078, -0.15, -0.002, 0.028, 0.115, 0.062, 12)
-      b.box(ORANGE, s * 0.103, -0.12, -0.02, 0.007, 0.032, 0.018)
+      b.ball(TEAL, 0, -0.16, -0.06, 0.074, 0.15, 0.044, 12)
+      b.ball(BRONZE, s * 0.078, -0.15, -0.002, 0.028, 0.115, 0.062, 12)
+      b.box(GOLD, 0, -0.12, -0.112, 0.07, 0.014, 0.012, 0.08)
       b.ball(GRAPHITE, 0, -0.438, 0, 0.06, 0.06, 0.064, 10)
-      b.ball(GOLD, 0, -0.436, -0.066, 0.044, 0.056, 0.028, 10)
-      b.box(GRAPH, 0, -0.437, -0.092, 0.022, 0.028, 0.012, 0.12)
+      b.ball(GOLD, 0, -0.434, -0.058, 0.05, 0.05, 0.018, 10)
       b.rod(GRAPH, [0, -0.02, 0], [0, 0.045, 0], 0.066, 0.07, 12)
       b.rod(GOLD, [0, 0.0, 0], [0, 0.024, 0], 0.082, 0.086, 12)
       b.box(GRAPH, 0, -0.3, 0.088, 0.05, 0.09, 0.018)
@@ -1030,14 +1045,12 @@ export function buildSuitGeometry(): {
     {
       const b = new Batch()
       b.ball(TEAL, 0, -0.18, -0.062, 0.052, 0.155, 0.04, 12)
-      b.ball(GOLD, 0, -0.17, -0.086, 0.02, 0.105, 0.018, 10)
-      b.ball(GOLD, s * 0.06, -0.18, 0.006, 0.022, 0.105, 0.055, 10)
+      b.ball(BRONZE, s * 0.06, -0.18, 0.006, 0.022, 0.105, 0.055, 10)
       b.ball(GRAPH, 0, -0.2, 0.066, 0.05, 0.12, 0.036, 10)
       b.ball(GRAPHITE, 0, -0.398, 0, 0.046, 0.048, 0.05, 10)
       b.rod(GOLD, [0, -0.4, 0], [0, -0.368, 0], 0.052, 0.062, 12)
       b.rod(GRAPH, [0, -0.04, 0], [0, -0.008, 0], 0.075, 0.069, 12)
       b.rod(GOLD, [0, -0.018, 0], [0, -0.006, 0], 0.073, 0.067, 12)
-      b.box(ORANGE, s * 0.074, -0.13, -0.01, 0.007, 0.03, 0.016)
       sq.addBatch(b)
       const gb = glow(L ? J.SHIN_L : J.SHIN_R)
       gb.box(PLASMA, s * 0.03, -0.17, -0.096, 0.008, 0.08, 0.008)
@@ -1055,9 +1068,9 @@ export function buildSuitGeometry(): {
       b.ball(GRAPHITE, 0, -0.056, -0.04, 0.057, 0.018, 0.128, 10)
       b.rod(GRAPH, [0, -0.06, -0.015], [0, -0.074, -0.015], 0.048, 0.054, 12)
       b.rod(STEEL, [0, -0.071, -0.015], [0, -0.076, -0.015], 0.056, 0.05, 12)
-      b.box(GOLD, 0, -0.008, -0.035, 0.074, 0.014, 0.028, 0.22)
-      b.box(GOLD, 0, -0.01, 0.064, 0.03, 0.045, 0.028, 0.35)
-      b.box(ORANGE, s * 0.06, -0.03, -0.03, 0.008, 0.02, 0.04)
+      b.box(BRONZE, 0, -0.008, -0.035, 0.074, 0.014, 0.028, 0.22)
+      b.box(BRONZE, 0, -0.01, 0.064, 0.03, 0.045, 0.028, 0.35)
+      b.box(GRAPH, 0, -0.045, 0.075, 0.03, 0.07, 0.05, -0.3)
       bq.addBatch(b)
     }
   }
@@ -1077,7 +1090,7 @@ export function buildSuitGeometry(): {
 // gold mode with the aircraft finish, with a stronger environment reflection,
 // Fresnel sheen and sharp sun glints for painted metal and brushed gold.
 function suitCoat(map: T.Texture, sky: Sky) {
-  const material = new T.MeshPhongMaterial({ map, shininess: 96, specular: 0x8ea1a8, side: T.FrontSide })
+  const material = new T.MeshPhongMaterial({ map, shininess: 96, specular: 0x5a6a72, side: T.FrontSide })
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, sky.uniforms)
     shader.fragmentShader =
@@ -1088,7 +1101,7 @@ function suitCoat(map: T.Texture, sky: Sky) {
       vec3 N=inverseTransformDirection(normal,viewMatrix);
       vec3 V=inverseTransformDirection(normalize(vViewPosition),viewMatrix);
       vec3 R=reflect(-V,N);
-      float fres=pow(1.-clamp(dot(N,V),0.,1.),3.1);
+      float fres=pow(1.-clamp(dot(N,V),0.,1.),4.2);
       vec3 dome=mix(vec3(.58,.72,.8),vec3(.052,.15,.33),smoothstep(.02,1.,R.y));
       dome=mix(dome,vec3(.86,.52,.27),uGold*(1.-smoothstep(.08,.7,R.y)));
       vec3 env=mix(vec3(.012,.05,.055),dome,smoothstep(-.12,.08,R.y));
@@ -1100,9 +1113,13 @@ function suitCoat(map: T.Texture, sky: Sky) {
       env+=vec3(.21,.215,.22)*line;
       vec3 glint=mix(vec3(1.,.93,.79),vec3(1.,.67,.29),uGold);
       float s=clamp(dot(R,uSun),0.,1.);
-      outgoingLight=mix(outgoingLight*.9,env,.085+.54*fres);
-      outgoingLight+=glint*(1.55*pow(s,210.)+.17*pow(s,28.));
-      outgoingLight+=vec3(.07,.24,.28)*fres*(.35+.65*clamp(N.y*.5+.5,0.,1.));
+      // Scale reflections by surface brightness so graphite joints stay matte
+      // while gold keeps its rich glints (no tone mapping in this pipeline).
+      float lum=clamp(dot(diffuseColor.rgb,vec3(.299,.587,.114))*1.6,0.,1.);
+      float envK=.3+.7*lum;
+      outgoingLight=mix(outgoingLight*.92,env,(.06+.42*fres)*envK);
+      outgoingLight+=glint*(.95*pow(s,210.)+.065*pow(s,28.))*envK;
+      outgoingLight+=vec3(.07,.24,.28)*fres*(.35+.65*clamp(N.y*.5+.5,0.,1.))*envK;
       #include <opaque_fragment>
     `,
     )
@@ -1140,6 +1157,7 @@ export class SuitModel {
   private tmpV = new T.Vector3()
   private tmpV2 = new T.Vector3()
   private tmpQ = new T.Quaternion()
+  private slopeQ = new T.Quaternion()
   private yawQ = new T.Quaternion()
   private pole = new T.Vector3()
   private fkQ = new T.Quaternion()
@@ -1183,7 +1201,7 @@ export class SuitModel {
     })
     this.glowMat = glowMat
     const core = new T.Mesh(geos.core, coreMat)
-    core.position.set(0, 0.205, -0.179)
+    core.position.set(0, 0.205, -0.171)
     core.frustumCulled = false
     core.castShadow = false
     core.receiveShadow = false
@@ -1205,8 +1223,9 @@ export class SuitModel {
     // Wrap-around obsidian visor glass over a dark inner backing so the face
     // reads as a sleek black visor rather than gold showing through the tint.
     const visorBack = new T.Mesh(geos.visor, new T.MeshBasicMaterial({ color: 0x02080b }))
-    visorBack.position.z = 0.004
-    visorBack.scale.set(0.985, 0.94, 0.985)
+    // Compensate the scale-about-origin drop so backing centres on the glass.
+    visorBack.position.set(0, 0.008, 0.004)
+    visorBack.scale.set(0.985, 0.97, 0.985)
     visorBack.frustumCulled = false
     this.joints[J.HEAD].add(visorBack)
     const visor = new T.Mesh(geos.visor, visorGlass(sky))
@@ -1441,11 +1460,18 @@ export class SuitModel {
 
   private applyLegIK(fade: number) {
     const hips = this.joints[J.HIPS]
-    // Soles stay flat and aligned with the suit's heading.
+    // Soles align with the suit's heading and pitch with the slope underfoot.
     this.tmpV.set(0, 0, -1).applyQuaternion(this.rootQuat)
-    const heading = Math.atan2(-this.tmpV.x, -this.tmpV.z)
+    const fwdX = this.tmpV.x,
+      fwdZ = this.tmpV.z
+    const heading = Math.atan2(-fwdX, -fwdZ)
     this.yawQ.setFromAxisAngle(UP_AXIS, heading)
-    this.tmpQ.setFromRotationMatrix(hips.matrixWorld).invert().multiply(this.yawQ)
+    // Staged blend: thigh leads, shin follows, foot settles last so the boot
+    // doesn't slide through the ground during the FK->IK transition.
+    const fadeT = fade
+    const fadeS = Math.pow(fade, 1.35)
+    const fadeF = fade * fade * (3 - 2 * fade)
+    const hipsInv = this.tmpQ.setFromRotationMatrix(hips.matrixWorld).invert()
     for (let li = 0; li < 2; li++) {
       const s = li === 0 ? -1 : 1
       const iT = s < 0 ? J.THIGH_L : J.THIGH_R
@@ -1458,22 +1484,29 @@ export class SuitModel {
       const wx = this.rootPos.x + this.tmpV.x
       const wz = this.rootPos.z + this.tmpV.z
       const gh = Math.max(0, this.world.height(wx, wz))
+      // Slope pitch from toe/heel ground samples along the heading.
+      const toeH = Math.max(0, this.world.height(wx + fwdX * 0.16, wz + fwdZ * 0.16))
+      const heelH = Math.max(0, this.world.height(wx - fwdX * 0.12, wz - fwdZ * 0.12))
+      const slopePitch = clamp(Math.atan2(toeH - heelH, 0.28), -0.35, 0.35)
       this.tmpV2.set(wx, gh + FOOT_SOLE, wz)
       hips.worldToLocal(this.tmpV2)
       this.pole.set(s * 0.16, 0.02, -1).normalize()
-      solveLegIK(thigh.position, this.tmpV2, this.pole, this.tmpQ, this.ik)
+      // Desired foot orientation in hips space: yaw, then slope pitch about X.
+      this.slopeQ.setFromAxisAngle(X_AXIS, slopePitch)
+      const footHips = this.outQ.copy(hipsInv).multiply(this.yawQ).multiply(this.slopeQ)
+      solveLegIK(thigh.position, this.tmpV2, this.pole, footHips, this.ik)
       const q = this.anim.q
       let o = iT * 4
       this.fkQ.set(q[o], q[o + 1], q[o + 2], q[o + 3])
-      this.outQ.slerpQuaternions(this.fkQ, this.ik.thigh, fade)
+      this.outQ.slerpQuaternions(this.fkQ, this.ik.thigh, fadeT)
       thigh.quaternion.copy(this.outQ)
       o = iS * 4
       this.fkQ.set(q[o], q[o + 1], q[o + 2], q[o + 3])
-      this.outQ.slerpQuaternions(this.fkQ, this.ik.shin, fade)
+      this.outQ.slerpQuaternions(this.fkQ, this.ik.shin, fadeS)
       shin.quaternion.copy(this.outQ)
       o = iF * 4
       this.fkQ.set(q[o], q[o + 1], q[o + 2], q[o + 3])
-      this.outQ.slerpQuaternions(this.fkQ, this.ik.foot, fade)
+      this.outQ.slerpQuaternions(this.fkQ, this.ik.foot, fadeF)
       foot.quaternion.copy(this.outQ)
     }
   }
