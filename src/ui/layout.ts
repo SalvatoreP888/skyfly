@@ -54,7 +54,7 @@ export function shell() {
     </div>
   </div>
   <section id="flight" hidden aria-label="Flight instruments">
-    <div id="visor" hidden><i class="ring"></i><i class="reticle"></i><i class="marker"></i></div>
+    <div id="visor" hidden><i class="rush"></i><i class="ring"></i><i class="reticle"></i><i class="marker"></i></div>
     <div id="instruments">
       <div id="compass"><canvas id="tape" width="760" height="100"></canvas><b id="heading"></b></div>
       <div class="bar flightbar">${btn('steer', 'steer', 'Toggle mouse steering', 'T')}${btn('map', 'map', 'Flight map', 'M')}${btn('camera', 'camera', 'Switch camera', 'C')}${btn('pause', 'pause', 'Pause', 'Esc')}</div>

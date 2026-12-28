@@ -543,3 +543,13 @@ coordinated banked turn (heading rate capped by lateral thrust), normal-flight t
 capped by speed, and a recovery guard rights the suit if it is ever knocked past its
 envelope. State shows as `STAB ON` / `STAB OFF` / `STAB RECOVER` on the HUD. Full details,
 tunables and measurements: `2026-12-28-suit-stabilizer-design.md`.
+
+## Addendum 2 (2026-12-28): visual & cinematic overhaul
+
+The suit was redesigned as an obsidian-teal and brushed-gold hero suit with a
+gold faceplate, plasma eyes, octagonal arc reactor, sculpted pauldrons,
+gauntlets, leg armour and twin back boosters. Thruster VFX (previously hidden
+by a warm-up visibility bug) now render from plumes, afterburners, boost aura,
+trails, vapour collar, shock ring and supersonic streaks; the chase camera is
+closer and more kinetic, and the visor gains speed-rush lines. Details:
+`2026-12-28-suit-visual-overhaul.md`.

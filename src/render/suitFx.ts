@@ -6,10 +6,11 @@ import { clamp, smooth, TAU } from '../simulation/math'
 // Thruster indices match SuitTelemetry.thruster:
 // 0/1 boots, 2/3 palms, 4/5 back, 6/7 shoulders, 8/9 hips.
 export const THRUSTER_COUNT = 10
-// Plume colour families: 0 repulsor (white-blue), 1 booster (warm on boost), 2 stabiliser.
-const KIND = [0, 0, 0, 0, 1, 1, 2, 2, 2, 2]
-const BASE_LEN = [0.95, 0.95, 0.55, 0.55, 1.3, 1.3, 0.4, 0.4, 0.38, 0.38]
-const BASE_RAD = [0.085, 0.085, 0.05, 0.05, 0.092, 0.092, 0.048, 0.048, 0.052, 0.052]
+// Plume colour families: 0 repulsor (white-blue, warms in overdrive),
+// 1 afterburner booster (warm on boost), 2 manoeuvring stabiliser.
+const KIND = [0, 0, 0, 0, 1, 1, 0, 0, 2, 2]
+const BASE_LEN = [0.95, 0.95, 0.52, 0.52, 1.15, 1.15, 0.62, 0.62, 0.32, 0.32]
+const BASE_RAD = [0.082, 0.082, 0.048, 0.048, 0.086, 0.086, 0.058, 0.058, 0.042, 0.042]
 
 // --- Geometry templates (all prebuilt once in the constructor). ------------
 
@@ -146,6 +147,7 @@ function buildStreakGeometry() {
 }
 
 const PARTICLE_COUNT = 64
+const AURA_SIZE = 1
 const TRAIL_COUNT = 4
 const TRAIL_N = 18
 const TRAIL_LIFE = 1.0
@@ -183,6 +185,8 @@ export class SuitFx {
   private ringMesh: T.Mesh
   private veilMesh: T.Mesh
   private streakMesh: T.Mesh
+  private auraMesh: T.Mesh
+  private auraMat: T.ShaderMaterial
   private partPosAttr: T.BufferAttribute
   private partDataAttr: T.BufferAttribute
   private trailPosAttr: T.BufferAttribute
@@ -354,7 +358,7 @@ export class SuitFx {
       depthWrite: false,
       blending: T.NormalBlending,
       side: T.DoubleSide,
-      uniforms: { uStrength: { value: 0 } },
+      uniforms: { uStrength: { value: 0 }, uWarm: { value: 0 } },
       vertexShader: TRAIL_VERT,
       fragmentShader: TRAIL_FRAG,
     })
@@ -434,6 +438,26 @@ export class SuitFx {
     this.streakMesh.renderOrder = 3
     this.streakMesh.visible = false
 
+    // 10. Camera-facing boost aura: soft engine bloom halo around the suit.
+    this.auraMat = new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      uniforms: {
+        uCenter: { value: new T.Vector3() },
+        uSize: { value: AURA_SIZE },
+        uTime: { value: 0 },
+        uAmt: { value: 0 },
+        uWarm: { value: 0 },
+      },
+      vertexShader: AURA_VERT,
+      fragmentShader: AURA_FRAG,
+    })
+    this.auraMesh = new T.Mesh(new T.PlaneGeometry(1, 1), this.auraMat)
+    this.auraMesh.frustumCulled = false
+    this.auraMesh.renderOrder = 2
+    this.auraMesh.visible = false
+
     this.world.add(
       this.plumeMesh,
       this.glowMesh,
@@ -443,6 +467,7 @@ export class SuitFx {
       this.ringMesh,
       this.veilMesh,
       this.streakMesh,
+      this.auraMesh,
     )
   }
 
@@ -471,10 +496,12 @@ export class SuitFx {
     this.world.traverse((o) => {
       o.visible = false
     })
+    this.world.visible = true
     this.plumeMesh.visible = true
     this.glowMesh.visible = true
     this.blobMesh.visible = true
     this.partMesh.visible = true
+    this.auraMesh.visible = false
     this.collarMesh.visible = false
   }
 
@@ -490,7 +517,6 @@ export class SuitFx {
     time: number,
     detail: number,
     menu: boolean,
-    root: T.Group,
     sockets: T.Object3D[],
     power: Float32Array,
     boost: number,
@@ -503,8 +529,8 @@ export class SuitFx {
     agl: number,
     water: boolean,
   ) {
-    // Put world-space FX into world coordinates by cancelling the root matrix.
-    this.world.matrix.copy(root.matrix).invert()
+    // World-space FX live in a scene-level group with an identity matrix, so
+    // socket world positions draw directly in world coordinates.
     const adt = clamp(dt, 0, 0.05)
     const warm = menu ? 0 : smooth(0.3, 0.85, boost)
 
@@ -515,25 +541,32 @@ export class SuitFx {
       this.upos[i].setFromMatrixPosition(m)
       this.tmpQ.setFromRotationMatrix(m)
       this.uquat[i].set(this.tmpQ.x, this.tmpQ.y, this.tmpQ.z, this.tmpQ.w)
-      const p = clamp(power[i], 0, 1)
+      // During overdrive the twin back boosters always fire visually, even when
+      // the allocator puts most of the lift on the boots and shoulders.
+      const p = clamp((i === 4 || i === 5 ? Math.max(power[i], 0.9 * warm) : power[i]) as number, 0, 1)
       if (p > 0.012) anyPower = true
       const sp = Math.sqrt(p)
-      let len = BASE_LEN[i] * (0.18 + 0.82 * sp)
-      let rad = BASE_RAD[i] * (0.55 + 0.45 * sp)
+      let len = BASE_LEN[i] * (0.2 + 0.86 * sp)
+      let rad = BASE_RAD[i] * (0.55 + 0.46 * sp)
       let gain = 1
       const kind = KIND[i]
       if (kind === 1) {
-        len *= 1 + 0.85 * warm * smooth(0.25, 0.9, p)
-        rad *= 1 + 0.18 * warm
-        gain = 1 + 0.55 * warm
-      } else if (kind === 2) {
-        len *= 1 + 0.25 * warm
-        gain = 0.8
+        len *= 1 + 0.78 * warm * smooth(0.15, 0.85, p)
+        rad *= 1 + 0.24 * warm
+        gain = 0.95 + 0.35 * warm
+      } else if (kind === 0) {
+        len *= 1 + 0.55 * warm * smooth(0.2, 0.9, p)
+        rad *= 1 + 0.16 * warm
+        gain = (i === 6 || i === 7 ? 0.72 : 0.86) + 0.22 * warm
       } else {
-        gain = 0.94
+        len *= 1 + 0.2 * warm
+        gain = 0.6
       }
       this.ushape[i].set(len, rad, gain, p)
     }
+    // The warm-up pass hides the whole group to compile shaders; restore it or
+    // every plume, trail and ground glow is skipped by the renderer.
+    if (!this.world.visible) this.world.visible = true
     this.plumeMesh.visible = anyPower
     this.glowMesh.visible = anyPower
     this.plumeMat.uniforms.uTime.value = time
@@ -676,10 +709,10 @@ export class SuitFx {
     if (speed > 1) dir.copy(vel).multiplyScalar(1 / speed)
     else dir.copy(fwd)
 
-    // Contrails behind back nozzles and boot soles.
-    if (high) {
-      const wantTrail = speed > 68
-      this.trailStrength = smooth(68, 122, speed) * 0.85 + 0.15 * warm
+    // Contrails behind back nozzles and boot soles (detail 1+; boost helps).
+    if (detail >= 1 && !menu) {
+      const wantTrail = speed > 55 || warm > 0.25
+      this.trailStrength = smooth(55, 125, speed) * 0.92 + 0.22 * warm
       if (wantTrail) {
         this.trailTimer += dt
         if (this.trailTimer >= TRAIL_DT) {
@@ -773,6 +806,7 @@ export class SuitFx {
         this.trailTanAttr.needsUpdate = true
         this.trailAgeAttr.needsUpdate = true
         this.trailMat.uniforms.uStrength.value = this.trailStrength
+        this.trailMat.uniforms.uWarm.value = warm
       }
     } else {
       this.trailMesh.visible = false
@@ -849,8 +883,19 @@ export class SuitFx {
       this.veilMat.uniforms.uAmt.value = veilAmt
     }
 
+    // Engine bloom aura around the suit while boosting.
+    const auraAmt = high || detail >= 1 ? clamp(warm * (0.42 + 0.25 * smooth(50, 240, speed)), 0, 0.7) : 0
+    this.auraMesh.visible = auraAmt > 0.02
+    if (this.auraMesh.visible) {
+      ;(this.auraMat.uniforms.uCenter.value as T.Vector3).copy(pos)
+      this.auraMat.uniforms.uSize.value = 2.7 + 0.65 * warm + 0.35 * smooth(120, 320, speed)
+      this.auraMat.uniforms.uTime.value = time
+      this.auraMat.uniforms.uAmt.value = auraAmt
+      this.auraMat.uniforms.uWarm.value = warm
+    }
+
     // Supersonic speed streaks.
-    const streakAmt = high ? smooth(95, 155, speed) * 0.6 + warm * 0.35 * smooth(60, 110, speed) : 0
+    const streakAmt = high ? smooth(75, 150, speed) * 0.62 + warm * 0.42 * smooth(45, 100, speed) : 0
     this.streakMesh.visible = streakAmt > 0.02 && speed > 5
     if (this.streakMesh.visible) {
       ;(this.streakMat.uniforms.uOrigin.value as T.Vector3).copy(pos)
@@ -886,7 +931,10 @@ void main(){
   vec3 wp = uPos[i] + axis * (z * sh.x * (aShell > 0.5 ? 0.86 : 1.0)) + radial * (sh.y * prof);
   vec3 vd = normalize(cameraPosition - wp);
   float edge = abs(dot(normalize(radial), vd));
-  vFade = pow(clamp(1.0 - edge * 0.92, 0.0, 1.0), 1.35);
+  vFade = pow(clamp(1.0 - edge * 0.92, 0.0, 1.0), 1.55);
+  // Fade plumes as they approach the camera so exhaust streaming past a close
+  // chase camera stays a glow instead of filling the screen.
+  vFade *= smoothstep(0.6, 2.2, distance(cameraPosition, wp));
   vUv = vec2(uv.x, z);
   vPower = sh.w;
   vKind = aKind;
@@ -903,25 +951,27 @@ varying float vFade, vPower, vKind, vShell, vSeed, vGain;
 void main(){
   float along = vUv.y;
   float p = smoothstep(0.015, 0.22, vPower);
-  float glow = pow(max(1.0 - along, 0.0), vShell > 0.5 ? 2.1 : 1.3);
+  float glow = pow(max(1.0 - along, 0.0), vShell > 0.5 ? 1.9 : 1.15);
   float wave = 0.84 + 0.16 * sin(uTime * 43.0 + along * 15.0 + vUv.x * 12.566 + vSeed * 3.1)
              * (0.6 + 0.4 * sin(uTime * 17.0 + vSeed));
   float warm = 0.0;
-  if (vKind > 0.5 && vKind < 1.5) warm = uWarm;
-  else if (vKind > 1.5) warm = uWarm * 0.35;
-  vec3 inner = mix(vec3(0.72, 0.97, 1.0), vec3(1.0, 0.62, 0.26), warm);
-  vec3 outer = mix(vec3(0.32, 0.70, 1.0), vec3(1.0, 0.23, 0.04), warm);
+  if (vKind < 0.5) warm = uWarm * 0.78;
+  else if (vKind < 1.5) warm = uWarm;
+  else warm = uWarm * 0.2;
+  vec3 inner = mix(vec3(0.62, 0.93, 1.0), vec3(1.0, 0.64, 0.24), warm);
+  vec3 outer = mix(vec3(0.18, 0.52, 1.0), vec3(1.0, 0.22, 0.04), warm);
   vec3 col = vShell > 0.5 ? outer : inner;
   float dia = 1.0;
   if (uDetail > 1.5 && vShell < 0.5) {
     float d = 0.5 + 0.5 * cos(along * 34.0 - 1.2 + sin(uTime * 31.0 + vSeed) * 0.35);
     dia = mix(1.0, pow(d, 3.0) * 1.9 + 0.35, smoothstep(0.25, 0.8, vPower) * (0.55 + 0.45 * warm));
   }
-  float gain = (vShell > 0.5 ? (uDetail < 0.5 ? 0.0 : 0.42) : 0.95) * vGain;
+  float gain = (vShell > 0.5 ? (uDetail < 0.5 ? 0.0 : 0.46) : 1.02) * vGain;
   float a = glow * wave * vFade * gain * p * dia;
-  col = mix(col, mix(vec3(1.0), vec3(1.0, 0.8, 0.52), warm), smoothstep(0.3, 0.0, along) * (0.5 - 0.35 * warm));
+  vec3 hot = mix(vec3(1.0, 0.98, 0.92), vec3(1.0, 0.9, 0.68), warm);
+  col = mix(col, hot, smoothstep(0.2, 0.0, along) * 0.55);
   if (a < 0.004) discard;
-  gl_FragColor = vec4(col * a * (1.5 - 0.25 * warm), a);
+  gl_FragColor = vec4(col * a * (1.35 - 0.1 * warm), a);
 }`
 
 const GLOW_VERT = `
@@ -935,10 +985,10 @@ varying float vA, vKind;
 void main(){
   int i = int(aIndex + 0.5);
   float p = uShape[i].w;
-  float isBoost = (aKind > 0.5 && aKind < 1.5) ? 1.0 : 0.0;
-  float size = 0.058 + 0.15 * sqrt(p);
-  size *= 1.0 + 0.32 * uWarm * isBoost;
-  if (aKind > 1.5) size *= 0.8;
+  float isBoost = (aKind > 0.5 && aKind < 1.5) ? 1.0 : (aKind < 0.5 ? 0.72 : 0.15);
+  float size = 0.062 + 0.16 * sqrt(p);
+  size *= 1.0 + 0.34 * uWarm * isBoost;
+  if (aKind > 1.5) size *= 0.72;
   size *= 0.93 + 0.07 * sin(uTime * 37.0 + aIndex * 2.3);
   vec3 c = uPos[i];
   vec3 toCam = normalize(cameraPosition - c);
@@ -947,7 +997,7 @@ void main(){
   vec3 up = cross(toCam, rt);
   vec3 wp = c + (rt * position.x + up * position.y) * size;
   vUv = position.xy;
-  vA = smoothstep(0.015, 0.25, p) * (0.32 + 0.6 * p) * (1.0 + 0.45 * uWarm * isBoost);
+  vA = smoothstep(0.015, 0.25, p) * (0.3 + 0.58 * p) * (1.0 + 0.38 * uWarm * isBoost);
   vKind = aKind;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`
@@ -958,13 +1008,13 @@ varying vec2 vUv;
 varying float vA, vKind;
 void main(){
   float d = length(vUv);
-  float a = pow(max(1.0 - d, 0.0), 2.4) * vA;
+  float a = pow(max(1.0 - d, 0.0), 2.1) * vA;
   if (a < 0.004) discard;
-  float warm = (vKind > 0.5 && vKind < 1.5) ? uWarm : ((vKind > 1.5) ? uWarm * 0.25 : 0.0);
-  vec3 core = mix(vec3(0.82, 0.99, 1.0), vec3(1.0, 0.86, 0.6), warm);
-  vec3 rim = mix(vec3(0.30, 0.68, 1.0), vec3(1.0, 0.4, 0.12), warm);
+  float warm = (vKind < 0.5) ? uWarm * 0.78 : ((vKind > 0.5 && vKind < 1.5) ? uWarm : uWarm * 0.2);
+  vec3 core = mix(vec3(0.84, 0.99, 1.0), vec3(1.0, 0.88, 0.64), warm);
+  vec3 rim = mix(vec3(0.26, 0.64, 1.0), vec3(1.0, 0.38, 0.1), warm);
   vec3 col = mix(core, rim, smoothstep(0.0, 0.75, d));
-  gl_FragColor = vec4(col * a * 1.4, a);
+  gl_FragColor = vec4(col * a * 1.35, a);
 }`
 
 const BLOB_VERT = `
@@ -1028,19 +1078,20 @@ void main(){
   vec3 side = cross(aTan, cameraPosition - p);
   float sl = length(side);
   side = sl > 1e-5 ? side / sl : vec3(1.0, 0.0, 0.0);
-  float w = mix(0.022, 0.115, aAge) * (0.65 + 0.55 * uStrength);
+  float w = mix(0.028, 0.12, aAge) * (0.65 + 0.55 * uStrength);
   vec3 wp = p + side * w * aSide;
-  vA = smoothstep(0.0, 0.06, aAge) * pow(max(1.0 - aAge, 0.0), 1.35);
+  vA = smoothstep(0.0, 0.06, aAge) * pow(max(1.0 - aAge, 0.0), 1.25);
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`
 
 const TRAIL_FRAG = `
-uniform float uStrength;
+uniform float uStrength, uWarm;
 varying float vA;
 void main(){
-  float a = vA * uStrength * 0.42;
+  float a = vA * uStrength * 0.5;
   if (a < 0.004) discard;
-  gl_FragColor = vec4(0.88, 0.94, 1.0, a);
+  vec3 col = mix(vec3(0.82, 0.93, 1.0), vec3(1.0, 0.74, 0.42), uWarm * 0.75);
+  gl_FragColor = vec4(col, a);
 }`
 
 const COLLAR_VERT = `
@@ -1142,7 +1193,35 @@ void main(){
 const STREAK_FRAG = `
 varying float vA;
 void main(){
-  float a = vA * 0.42;
+  float a = vA * 0.55;
   if (a < 0.004) discard;
-  gl_FragColor = vec4(vec3(0.82, 0.93, 1.0) * a, a);
+  gl_FragColor = vec4(vec3(0.84, 0.94, 1.0) * a, a);
+}`
+
+const AURA_VERT = `
+uniform vec3 uCenter;
+uniform float uSize;
+varying vec2 vUv;
+void main(){
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec3 wp = uCenter + (right * position.x + up * position.y) * uSize;
+  vUv = uv;
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}`
+
+const AURA_FRAG = `
+uniform float uTime, uAmt, uWarm;
+varying vec2 vUv;
+void main(){
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  float halo = pow(max(1.0 - r, 0.0), 2.0);
+  float ring = smoothstep(0.18, 0.42, r) * (1.0 - smoothstep(0.48, 0.78, r));
+  float rays = pow(0.5 + 0.5 * sin(atan(p.y, p.x + 1e-5) * 9.0 + uTime * 7.0), 5.0);
+  float streak = rays * smoothstep(0.18, 0.42, r) * (1.0 - smoothstep(0.62, 0.95, r));
+  float a = (halo * 0.42 + ring * 0.11 + streak * 0.18 * halo) * uAmt;
+  if (a < 0.004) discard;
+  vec3 col = mix(mix(vec3(0.3, 0.78, 1.0), vec3(1.0, 0.5, 0.18), uWarm), vec3(1.0, 0.96, 0.88), halo * 0.7);
+  gl_FragColor = vec4(col * a * 1.2, a);
 }`

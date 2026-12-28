@@ -1687,6 +1687,45 @@ body.visor #visor {
     inset 0 0 0 1.5px rgba(168, 240, 255, 0.25),
     inset 0 0 80px rgba(72, 200, 232, 0.15);
 }
+/* Radial rush lines inside the visor lens at speed; warmed during Boost. */
+#visor .rush {
+  position: absolute;
+  inset: 3.4vh 4.2vw 5.2vh;
+  border-radius: 26% 26% 40% 40% / 15% 15% 30% 30%;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(1.04);
+  background: repeating-conic-gradient(
+    from 3deg at 50% 50%,
+    transparent 0deg 5.2deg,
+    rgba(190, 244, 255, 0.16) 5.35deg 5.8deg,
+    transparent 5.95deg 11.4deg
+  );
+  -webkit-mask-image: radial-gradient(ellipse 64% 60% at 50% 50%, transparent 40%, #000 92%);
+  mask-image: radial-gradient(ellipse 64% 60% at 50% 50%, transparent 40%, #000 92%);
+}
+#visor.rushOn .rush {
+  opacity: calc(var(--rush, 0.4) * 0.75);
+  animation: visorRush 0.72s ease-in-out infinite;
+}
+#visor.boostOn .rush {
+  background: repeating-conic-gradient(
+    from 3deg at 50% 50%,
+    transparent 0deg 5.2deg,
+    rgba(255, 220, 170, 0.2) 5.35deg 5.8deg,
+    transparent 5.95deg 11.4deg
+  );
+}
+@keyframes visorRush {
+  0%,
+  100% {
+    transform: scale(1.03);
+  }
+  50% {
+    transform: scale(1.09);
+  }
+}
 #visor .ring:before {
   content: '';
   position: absolute;

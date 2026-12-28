@@ -74,7 +74,7 @@ export class View {
     this.scene.add(...this.fleet.map((a) => a.root))
     for (const model of this.fleet) this.cockpit.attachWings(model.wings, model.id === 1, model.wingClip)
     this.suit = new SuitModel(this.sky, world)
-    this.scene.add(this.suit.root)
+    this.scene.add(this.suit.root, this.suit.overlay)
     this.suit.warm(this.renderer, this.scene, this.camera)
   }
   resize(w = innerWidth, h = innerHeight) {
@@ -123,11 +123,11 @@ export class View {
       cam.rotation.set(-0.101, -0.36, 0, 'YXZ')
       const halfHeight = Math.tan((cam.fov * DEG) / 2)
       const distance = Math.max(
-        suit ? 2.3 : 9.7,
+        suit ? 2.62 : 9.7,
         CRAFT[craft].camera.menu / (halfHeight * aspect * (portrait ? 0.83 : 0.53)),
       )
-      const x = portrait ? (suit ? 0.0 : -0.008) : 0.16
-      const y = portrait ? (suit ? 0.42 : 0.337) : suit ? 0.52 : 0.494
+      const x = portrait ? (suit ? 0.0 : -0.008) : suit ? 0.15 : 0.16
+      const y = portrait ? (suit ? 0.44 : 0.337) : suit ? 0.515 : 0.494
       body.position.set(
         2 * x * distance * halfHeight * aspect,
         (1 - 2 * y) * distance * halfHeight,
@@ -180,24 +180,27 @@ export class View {
             this.landEase > 0.5 ? (f.agl < 6 && speed < 16 ? 1 : 0) : f.agl < 4.5 && speed < 12 ? 1 : 0
           this.landEase = damp(this.landEase, easeWanted, 5, dt)
           const ease = this.landEase
+          // Hero framing: close enough to read the armour and exhaust glow,
+          // easing back and widening with speed without shrinking the suit.
           const armWanted = Math.max(
-            3.1,
-            3.4 + 3.2 * smooth(6, 120, speed) + 0.9 * smooth(120, 300, speed) - 0.8 * ease,
+            2.5,
+            2.8 + 0.95 * smooth(6, 120, speed) + 0.25 * smooth(120, 300, speed) - 0.45 * ease,
           )
-          const height = 0.95 - 0.3 * smooth(8, 30, speed) + 0.45 * ease
+          const height = 0.72 - 0.06 * smooth(8, 40, speed) + 0.35 * ease
           const yaw = this.yaw - this.orbit
           const fx = Math.sin(yaw),
             fz = -Math.cos(yaw),
             rx = Math.cos(yaw),
             rz = Math.sin(yaw)
+          const side = 0.45
           const camY = p.y + height + this.elevation * 1.2
           // Terrain clearance along the boom (chest -> camera, three samples):
           // shorten the arm at once when blocked, then re-extend slowly.
           let clearArm = armWanted * 0.72 ** 6
           for (let k = 0; k <= 6; k++) {
             const a = armWanted * 0.72 ** k
-            const cx = p.x - fx * a + rx * 0.55,
-              cz = p.z - fz * a + rz * 0.55
+            const cx = p.x - fx * a + rx * side,
+              cz = p.z - fz * a + rz * side
             let ok = camY > Math.max(0, f.world.height(cx, cz)) + 0.5
             for (let j = 1; j <= 3 && ok; j++) {
               const t = j / 3
@@ -215,19 +218,25 @@ export class View {
           if (this.boom <= 0 || clearArm < this.boom) this.boom = clearArm
           else this.boom = damp(this.boom, Math.min(clearArm, armWanted), 2.5, dt)
           const arm = Math.min(this.boom, armWanted)
-          cam.position.set(p.x - fx * arm + rx * 0.55, camY, p.z - fz * arm + rz * 0.55)
+          cam.position.set(p.x - fx * arm + rx * side, camY, p.z - fz * arm + rz * side)
           const ground = Math.max(0, f.world.height(cam.position.x, cam.position.z))
           cam.position.y = Math.max(ground + 0.45, cam.position.y)
+          // Subtle engine / supersonic airframe shake.
+          const shake = (0.004 + 0.014 * f.burner) * smooth(30, 280, speed) + 0.002 * smooth(200, 340, speed)
+          if (shake > 0.0001) {
+            cam.position.x += (Math.sin(time * 47.3) + 0.5 * Math.sin(time * 71.9)) * shake
+            cam.position.y += (Math.cos(time * 53.9) + 0.5 * Math.sin(time * 83.1)) * shake
+          }
           // Small velocity look-ahead, clamped so reverse flight or a supersonic
           // burn cannot push the suit out of frame.
-          v.copy(f.vel).multiplyScalar(0.055)
+          v.copy(f.vel).multiplyScalar(0.045)
           const la = v.length()
-          if (la > 2.6) v.multiplyScalar(2.6 / la)
-          v.set(p.x + v.x, p.y + 0.55 + v.y * 0.4, p.z + v.z)
+          if (la > 1.9) v.multiplyScalar(1.9 / la)
+          v.set(p.x + v.x, p.y + 0.58 + v.y * 0.35, p.z + v.z)
           cam.lookAt(v)
-          cam.rotateZ(clamp(-this.bank, -0.45, 0.45) * 0.22)
-          const fov = 56 + 8 * smooth(30, 130, speed) + 9 * smooth(140, 340, speed) + 4 * f.burner
-          cam.fov = Math.min(78, fov)
+          cam.rotateZ(clamp(-this.bank, -0.5, 0.5) * 0.3)
+          const fov = 54 + 6.5 * smooth(30, 130, speed) + 8 * smooth(140, 340, speed) + 5 * f.burner
+          cam.fov = Math.min(73.5, fov)
         }
       } else if (cockpit) {
         cam.fov = aspect > 1 ? 78 : 87

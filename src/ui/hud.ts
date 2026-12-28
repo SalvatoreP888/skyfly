@@ -172,6 +172,12 @@ export class HUD {
         text('boost', Math.round(charge * 100) + '%')
         $('boostFill').style.transform = 'scaleX(' + charge + ')'
         $('suitBoost').classList.toggle('on', s.boosting)
+        // Visor speed rush: radial streaks and warm edge glow grow with speed/Boost.
+        const visor = $('visor')
+        const rush = clamp((f.speed - 65) / 230, 0, 1) + 0.25 * (s.boosting ? 1 : 0)
+        visor.style.setProperty('--rush', rush.toFixed(3))
+        visor.classList.toggle('rushOn', rush > 0.06)
+        visor.classList.toggle('boostOn', s.boosting)
         // Stabilizer state chip: STAB ON / OFF / RECOVER (guard righting the suit).
         const stab = s.stabilizer ? (s.stabilizerRecovering ? 'RECOVER' : 'ON') : 'OFF'
         const chip = $('stabChip')

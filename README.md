@@ -58,6 +58,7 @@ For a fresh history, use the plain `sunward` folder instead. Run `git init -b ma
 | --- | --- |
 | `src/simulation/flight.ts` | Aircraft specifications, air density, lift, drag, trim, throttle, stall behavior, landing checks and the fixed-step clock |
 | `src/simulation/suit.ts` | Halcyon H1 6DOF rigid body, ten-thruster table and allocator, stabilizer-assisted flight (coordinated turns, hover/forward assist, anti-tumble guard), manual mode, free fall, supersonic boost and landing rules |
+| `src/render/suit.ts`, `suitFx.ts`, `suitPose.ts` | Halcyon H1 obsidian-and-gold armour model, procedural pose/IK, thruster VFX and cinematic boost aura |
 | `src/simulation/world.ts` | Terrain decoding, chart wrapping, runway coordinates, ground interpolation and obstacle queries |
 | `src/simulation/course.ts` | Gate locations, swept crossing tests, splits and retry penalties |
 | `src/render/aircraft.ts` | Fuselage stations, wing lofts, paint, trim, transparent canopy, landing gear, propeller or jet nozzle and afterburner |
