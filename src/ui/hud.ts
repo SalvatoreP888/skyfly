@@ -1,11 +1,11 @@
-import { type Mode, FLEET, type Flyer } from '../simulation/flight'
+import { type Mode, CRAFT, type Flyer } from '../simulation/flight'
 import { Camera, Vector3 } from 'three'
 import { World, wrap, strips } from '../simulation/world'
 import { Course, stamp, GATES } from '../simulation/course'
 import { DEG, clamp, wrapAngle } from '../simulation/math'
 import { Chart } from './chart'
 import { icon } from './icons'
-import { $, key, modes } from './layout'
+import { $, key, modes, suitedModes } from './layout'
 
 const point = new Vector3()
 function text(id: string, v: string) {
@@ -53,25 +53,40 @@ export class HUD {
     this.chart = new Chart(w)
   }
   menu(mode: Mode, craft: number, field: number, best: number, touch: boolean) {
-    const p = FLEET[craft]
-    $('craftSymbol').innerHTML = icon('plane')
+    const p = CRAFT[craft]
+    const suit = p.kind === 'suit'
+    document.body.classList.toggle('suit', suit)
+    $('craftSymbol').innerHTML = icon(suit ? 'suit' : 'plane')
     $('modeSymbol').innerHTML = icon(mode)
     $('fieldSymbol').innerHTML = icon('pin')
     $('craftName').textContent = p.name
-    $('modeName').textContent = modes[mode]
+    $('modeName').textContent = suit ? suitedModes[mode] : modes[mode]
     $('fieldPicker').hidden = !['takeoff', 'approach'].includes(mode)
     $('fieldName').textContent = strips[field].name
-    const cruise = speed(p.cruise, this.metric) + (this.metric ? ' km/h' : ' kt')
-    $('description').textContent =
-      mode === 'free'
-        ? p.type + ' · ' + cruise + ' cruise · Start airborne'
-        : mode === 'course'
-          ? GATES.length + ' gates · ' + (best ? 'Best ' + stamp(best) : 'Beat the clock')
-          : mode === 'takeoff'
-            ? touch
-              ? 'Slide THR up to take off.'
-              : 'Press F for takeoff power.'
-            : 'Line up, touch down and brake.'
+    if (suit) {
+      $('description').textContent =
+        mode === 'free'
+          ? p.blurb + ' · Start airborne'
+          : mode === 'course'
+            ? GATES.length + ' gates · ' + (best ? 'Best ' + stamp(best) : 'Beat the clock')
+            : mode === 'takeoff'
+              ? touch
+                ? 'Slide ALT up to lift off.'
+                : 'Hold F to lift off.'
+              : 'Hover down to the pad and land.'
+    } else {
+      const cruise = speed(p.cruise, this.metric) + (this.metric ? ' km/h' : ' kt')
+      $('description').textContent =
+        mode === 'free'
+          ? p.type + ' · ' + cruise + ' cruise · Start airborne'
+          : mode === 'course'
+            ? GATES.length + ' gates · ' + (best ? 'Best ' + stamp(best) : 'Beat the clock')
+            : mode === 'takeoff'
+              ? touch
+                ? 'Slide THR up to take off.'
+                : 'Press F for takeoff power.'
+              : 'Line up, touch down and brake.'
+    }
   }
   reset() {
     this.notice = ''
@@ -133,23 +148,58 @@ export class HUD {
     steering: boolean,
   ) {
     const t = f.time,
-      metric = this.metric
+      metric = this.metric,
+      suit = f.plane.kind === 'suit'
+    document.body.classList.toggle('suit', suit)
     if (t >= this.nextStats) {
       this.nextStats = t + 1 / 26
       text('speed', String(speed(f.speed, metric)))
-      text('alt', Math.round(f.pos.y * (metric ? 1 : 3.28084)).toLocaleString('en-US'))
+      // The suit reads altitude above ground as its primary altitude; MSL sits
+      // alongside it in #altMsl. Aircraft keep their MSL altimeter unchanged.
+      const alt = suit ? Math.max(0, f.agl) : f.pos.y
+      text('alt', Math.round(alt * (metric ? 1 : 3.28084)).toLocaleString('en-US'))
       text('spdUnit', metric ? 'KM/H' : 'KT')
       text('altUnit', metric ? 'M' : 'FT')
       const vsi = metric ? Math.round(f.vel.y * 10) / 10 : Math.round(f.vel.y * 19.685) * 10
       text('vsi', (vsi > 0 ? '+' : '') + vsi + (metric ? ' M/S' : ' FPM'))
-      text('throttle', Math.round(f.throttle * 100) + '%' + (f.burner > 0.5 ? ' AB' : ''))
-      $('powerFill').style.transform = 'scaleX(' + f.throttle + ')'
-      $('stunt').hidden = f.plane.kind !== 'jet'
+      if (suit) {
+        const s = f.suit!
+        const thrust = clamp(s.thrust, 0, 1)
+        text('throttle', Math.round(thrust * 100) + '%')
+        $('powerFill').style.transform = 'scaleX(' + thrust + ')'
+        const charge = clamp(s.charge, 0, 1)
+        text('boost', Math.round(charge * 100) + '%')
+        $('boostFill').style.transform = 'scaleX(' + charge + ')'
+        $('suitBoost').classList.toggle('on', s.boosting)
+        text('gload', (s.gLoad < 0 ? '' : '+') + s.gLoad.toFixed(1) + ' G')
+        text('altMsl', 'MSL ' + Math.round(f.pos.y * (metric ? 1 : 3.28084)).toLocaleString('en-US'))
+        $('suitBoost').hidden = false
+        $('gload').hidden = false
+        $('altMsl').hidden = false
+      } else {
+        text('throttle', Math.round(f.throttle * 100) + '%' + (f.burner > 0.5 ? ' AB' : ''))
+        $('powerFill').style.transform = 'scaleX(' + f.throttle + ')'
+        $('suitBoost').hidden = true
+        $('gload').hidden = true
+        $('altMsl').hidden = true
+      }
+      $('stunt').hidden = !(f.plane.kind === 'jet' || suit)
+      text('stunt', suit ? 'Boost' : 'Stunt')
       if (touch) {
         const el = $('slider')
-        el.querySelector('b')!.style.top =
-          'calc(' + (1 - f.throttle) * 100 + '% + ' + (30 * f.throttle - 27) + 'px)'
-        el.setAttribute('aria-valuenow', String(Math.round(100 * f.throttle)))
+        const label = el.querySelector('span')!
+        if (label.textContent !== (suit ? 'ALT' : 'THR')) label.textContent = suit ? 'ALT' : 'THR'
+        el.setAttribute('aria-label', suit ? 'Altitude' : 'Throttle')
+        const thumb = el.querySelector('b')!
+        if (suit) {
+          // No persistent lift setting: the ALT slider is spring-centred at hover.
+          thumb.style.top = ''
+          el.setAttribute('aria-valuenow', '50')
+        } else {
+          thumb.style.top =
+            'calc(' + (1 - f.throttle) * 100 + '% + ' + (30 * f.throttle - 27) + 'px)'
+          el.setAttribute('aria-valuenow', String(Math.round(100 * f.throttle)))
+        }
       }
       const obj = $('objective')
       obj.hidden = false
@@ -178,7 +228,49 @@ export class HUD {
       this.marker(f, c, cam)
       let message = '',
         warn = false
-      if (f.highAlpha) {
+      if (suit) {
+        // The suit never stalls and has no wings or airbrake; its warnings are
+        // free fall, terrain, overspeed, thruster saturation and ceiling.
+        const s = f.suit!
+        if (s.idle) {
+          message = 'FREE FALL · CLIMB TO RECOVER'
+          warn = true
+        } else if (!f.ground && f.agl < 55 && f.vel.y < -6.5 && !f.world.airfield(f.pos.x, f.pos.z, 55)) {
+          message = 'Pull up'
+          warn = true
+        } else if (s.mach > 1.05) {
+          message = 'OVERSPEED · MACH ' + s.mach.toFixed(2)
+          warn = true
+        } else if (s.boosting) {
+          message = s.mach > 0.9 ? 'SUPERSONIC DASH' : 'BOOST'
+        } else if (s.saturation > 0.98) {
+          message = 'THRUSTERS SATURATED'
+          warn = true
+        } else if (f.landed && f.ground)
+          message =
+            f.speed < 1
+              ? 'Parked · ' +
+                (metric ? f.landingRate.toFixed(1) + ' m/s' : Math.round(f.landingRate * 196.85) + ' fpm') +
+                ' touchdown'
+              : 'Touchdown · Hold ' +
+                (touch || pad ? 'brake' : steering ? 'the brake key' : 'Space') +
+                ' to stop'
+        else if (f.pos.y > 4900) {
+          message = 'Ceiling'
+          warn = true
+        } else if (t < this.until) message = this.notice
+        else if (f.mode === 'course' && c.missed && !c.complete)
+          message = touch
+            ? 'Missed gate · Retry from pause'
+            : pad
+              ? 'Missed gate · Select to retry'
+              : 'Missed gate · B to retry'
+        else if (!f.ground && s.landing === 'ready') message = 'Landing ready · Ease down'
+        else if (s.landing === 'bounce') {
+          message = 'Bounce · Land softer'
+          warn = true
+        } else if (f.brake > 0.64) message = 'Braking'
+      } else if (f.highAlpha) {
         message = 'High alpha · Release to recover'
       } else if (f.stall) {
         message = 'STALL · Release pitch and add power'
@@ -210,7 +302,30 @@ export class HUD {
       }
       $('notice').hidden = !message
       let hint = ''
-      if (steering && t >= this.until && t < this.until + 3.5)
+      if (suit) {
+        if (steering && t >= this.until && t < this.until + 3.5)
+          hint = 'Move the pointer to fly · Wheel to climb or sink'
+        else if (f.mode === 'takeoff' && f.ground && t < 10 && f.speed < 3)
+          hint = touch
+            ? 'Slide ALT up to lift off'
+            : pad
+              ? 'Hold RT to lift off'
+              : 'Hold ' + key('W') + ' or ' + key('F') + ' to lift off'
+        else if (f.mode === 'course' && c.index === 0 && t < 8)
+          hint = 'Through the first gate to start the clock'
+        else if (f.mode === 'approach' && t < 8)
+          hint = touch
+            ? 'Slide ALT to hover · Drag stick to fly'
+            : pad
+              ? 'RT / LT to hover · Left stick to fly'
+              : 'W / S to hover · Arrows to fly'
+        else if (f.mode === 'free' && t < 7.5 && !cockpit)
+          hint = touch
+            ? 'Hold ALT up to lift off · Drag stick to fly'
+            : pad
+              ? 'RT to lift off · Stick to fly'
+              : 'W to lift off · Arrows fly · Shift boost'
+      } else if (steering && t >= this.until && t < this.until + 3.5)
         hint = 'Move left or right to turn · Wheel for power'
       else if (steering && !f.ground) hint = ''
       else if (f.ground && !f.landed && f.throttle < 0.6 && f.speed < 3) {

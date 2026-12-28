@@ -6,6 +6,12 @@ export const modes = {
   approach: 'Landing practice',
   course: 'Channel Run',
 }
+export const suitedModes: Record<keyof typeof modes, string> = {
+  free: 'Free flight',
+  takeoff: 'Ground start',
+  approach: 'Pad landing',
+  course: 'Channel Run',
+}
 export const modeKeys = Object.keys(modes) as (keyof typeof modes)[]
 export const key = (k: string) => `<kbd>${k}</kbd>`
 export function btn(
@@ -41,13 +47,14 @@ export function shell() {
     <div class="menu">
       <div class="brand"><div class="overline">${crest}<span>ASTER ISLES</span></div><h1>SUNWARD</h1></div>
       <div class="selection" aria-live="polite">
-        ${selector('craft', 'Aircraft')}${selector('mode', 'Flight')}${selector('field', 'Airfield')}
+        ${selector('craft', 'Craft')}${selector('mode', 'Flight')}${selector('field', 'Airfield')}
         <button class="primary" data-action="fly" id="fly">${icon('fly')}<span>Fly now</span>${key('Enter')}</button>
         <div class="details" id="description"></div>
       </div>
     </div>
   </div>
   <section id="flight" hidden aria-label="Flight instruments">
+    <div id="visor" hidden><i class="ring"></i><i class="reticle"></i><i class="marker"></i></div>
     <div id="instruments">
       <div id="compass"><canvas id="tape" width="760" height="100"></canvas><b id="heading"></b></div>
       <div class="bar flightbar">${btn('steer', 'steer', 'Toggle mouse steering', 'T')}${btn('map', 'map', 'Flight map', 'M')}${btn('camera', 'camera', 'Switch camera', 'C')}${btn('pause', 'pause', 'Pause', 'Esc')}</div>
@@ -56,7 +63,7 @@ export function shell() {
           <div><div class="cap">Airspeed</div><strong id="speed">0</strong><span class="unit" id="spdUnit">KT</span></div>
           <div><div class="cap">Altitude</div><strong id="alt">0</strong><span class="unit" id="altUnit">FT</span></div>
         </div>
-        <div class="substats"><span class="thrust">THR <b id="throttle">0%</b><em><i id="powerFill"></i></em></span><span id="vsi">0 FPM</span></div>
+        <div class="substats"><span class="thrust">THR <b id="throttle">0%</b><em><i id="powerFill"></i></em></span><span class="thrust boost" id="suitBoost" hidden>BST <b id="boost">0%</b><em><i id="boostFill"></i></em></span><span id="gload" hidden>+1.0 G</span><span id="altMsl" hidden></span><span id="vsi">0 FPM</span></div>
       </div>
       <div id="objective" hidden><div class="cap" id="modeBadge">Channel Run</div><div id="status"></div></div>
       <button class="mini" id="mini" data-action="map" title="Flight map (M)" aria-label="Flight map"><canvas id="radar" width="384" height="384"></canvas></button>
@@ -94,6 +101,12 @@ const controls = [
     ['V', 'Sound'],
     ['L', 'Change light'],
     ['B', 'Retry gate (+5 s)'],
+    ['Suit ↑ ↓', 'Fly forward / back'],
+    ['Suit A D', 'Strafe sideways (mouse lateral)'],
+    ['Suit W S F', 'Climb / sink (hold S fully to free-fall)'],
+    ['Suit Q E', 'Yaw'],
+    ['Suit Shift', 'Boost dash'],
+    ['Suit Space', 'Brake / hover'],
   ],
   [
     ['Left stick', 'Bank and pitch'],
@@ -110,6 +123,11 @@ const controls = [
     ['D-pad ↑ ↓', 'Choose flight in menu'],
     ['B', 'Back to menu when paused'],
     ['Select', 'Retry gate (+5 s)'],
+    ['Suit left stick', 'Fly forward / back and strafe'],
+    ['Suit RT / LT', 'Climb / sink (hold LT fully to free-fall)'],
+    ['Suit LB / RB', 'Yaw'],
+    ['Suit L3', 'Boost'],
+    ['Suit A', 'Brake'],
   ],
   [
     ['Left pad', 'Drag up to climb, down to dive'],
@@ -121,13 +139,18 @@ const controls = [
     ['Camera', 'Switch view'],
     ['Map', 'Set a waypoint'],
     ['Pause', 'Restart or change flights'],
+    ['Suit stick', 'Drag up to fly, sideways to yaw'],
+    ['Suit ALT slider', 'Climb / sink, springs back to hover'],
+    ['Suit Boost', 'Hold the Boost button to dash'],
+    ['Suit Brake', 'Hold to brake and hover'],
   ],
 ]
 export function help(tab: number) {
   return `<div class="tabs">${['Keys / mouse', 'Gamepad', 'Touch'].map((k, i) => `<button data-action="tab${i}" aria-pressed="${tab === i}">${icon(['keys', 'help', 'touch'][i])}${k}</button>`).join('')}</div>
     <div class="bindings">${controls[tab].map(([cap, label]) => `<div><b>${cap}</b><span>${label}</span></div>`).join('')}</div>
     <p class="explain">${tab === 0 ? 'Click the sky to steer. Move left or right to turn, up to climb or down to dive. Center to level. Click again to release. Scroll for power, hold the wheel to brake and right-drag to look.' : tab === 1 ? 'Use a standard mapped controller. Press any button to connect.' : 'Fly in landscape for a wider view. Use two thumbs to steer and set power.'}</p>
-    <p class="explain">Release the stick to level out. Full power gives a gentle climb. If the wing stalls, ease off the climb and add power.</p>`
+    <p class="explain">Release the stick to level out. Full power gives a gentle climb. If the wing stalls, ease off the climb and add power.</p>
+    <p class="explain">On the Halcyon H1 suit, W S F (or the ALT slider) climb and sink — hold full sink to free-fall — A D strafes, Q E yaws, Space brakes and Shift / L3 / Boost dashes. Release ALT or the stick to hover.</p>`
 }
 export const head = (title: string, exit = 'back') =>
   `<div class="dialogHead"><h2>${title}</h2>${btn(exit, 'close', 'Close', 'Esc')}</div>`

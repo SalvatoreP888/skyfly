@@ -1,4 +1,4 @@
-import { Command, neutral } from '../simulation/flight'
+import { Command, neutral, type CraftKind } from '../simulation/flight'
 import { clamp } from '../simulation/math'
 import { $ } from './layout'
 
@@ -13,6 +13,7 @@ export class Controls {
     matchMedia('(pointer:coarse)').matches ||
     (!matchMedia('(pointer:fine)').matches && navigator.maxTouchPoints > 1)
   invert = false
+  kind: CraftKind = 'prop'
   active = false
   mouseX = 0
   mouseY = 0
@@ -25,6 +26,8 @@ export class Controls {
   lookX = 0
   lookY = 0
   throttle: number | undefined
+  liftTouch = 0
+  liftNudge = 0
   brake = false
   stunt = false
   middleBrakeId = -1
@@ -66,7 +69,7 @@ export class Controls {
         ].includes(key)
       ) {
         e.preventDefault()
-        if (key === 'KeyF') this.throttle = 1
+        if (key === 'KeyF' && this.kind !== 'suit') this.throttle = 1
         if (
           this.steering &&
           ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyA', 'KeyD'].includes(key)
@@ -108,6 +111,12 @@ export class Controls {
       (e) => {
         if (!this.active || e.ctrlKey || e.metaKey) return
         e.preventDefault()
+        if (this.kind === 'suit') {
+          // The suit has no persistent throttle: the wheel gives a decaying
+          // climb (wheel up) or sink (wheel down) nudge.
+          this.liftNudge = clamp(this.liftNudge - Math.sign(e.deltaY) * 0.25, -1, 1)
+          return
+        }
         // One wheel detent gives five points of power. Preserve the finer
         // increments of a touchpad instead of treating each event as a detent.
         const units = e.deltaMode === 0 ? 100 : e.deltaMode === 1 ? 3 : 1
@@ -199,7 +208,10 @@ export class Controls {
       }
       if (this.powerId === e.pointerId) {
         const r = $('slider').getBoundingClientRect()
-        this.throttle = clamp((r.bottom - 15 - e.clientY) / (r.height - 30))
+        if (this.kind === 'suit')
+          // ALT slider: top is full climb, centre hovers, bottom is full sink.
+          this.liftTouch = clamp((r.bottom - 15 - e.clientY) / (r.height - 30)) * 2 - 1
+        else this.throttle = clamp((r.bottom - 15 - e.clientY) / (r.height - 30))
       }
     }
     const end = (e: PointerEvent) => {
@@ -213,7 +225,11 @@ export class Controls {
         this.look = undefined
         this.lookX = this.lookY = 0
       }
-      if (this.powerId === e.pointerId) this.powerId = -1
+      if (this.powerId === e.pointerId) {
+        this.powerId = -1
+        // The suit's ALT slider is spring-centred: releasing returns to hover.
+        this.liftTouch = 0
+      }
       if (e.currentTarget === $('brake')) {
         this.brake = false
         $('brake').classList.remove('on')
@@ -274,6 +290,7 @@ export class Controls {
     this.brake = this.stunt = false
     this.middleBrakeId = -1
     this.throttle = undefined
+    this.liftTouch = this.liftNudge = 0
     $('brake').classList.remove('on')
     $('stunt').classList.remove('on')
   }
@@ -314,10 +331,28 @@ export class Controls {
     const a = (n: number) => axis(this.pad?.axes[n] ?? 0)
     const b = (n: number) => this.pad?.buttons[n]?.value || 0
     const c = this.command
-    c.roll = clamp(k('ArrowRight') - k('ArrowLeft') + k('KeyD') - k('KeyA') + a(0) + this.mouseX, -1, 1)
-    c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1) * (this.invert ? -1 : 1)
-    c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4), -1, 1)
-    c.power = clamp(k('KeyW') - k('KeyS') + b(7) - b(6), -1, 1)
+    if (this.kind === 'suit') {
+      // Up always means forward / climb for the suit; the aircraft invert
+      // preference only affects fixed-wing pitch.
+      c.roll = 0
+      c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1)
+      c.strafe = this.touch ? 0 : clamp(k('KeyD') - k('KeyA') + a(0) + this.mouseX, -1, 1)
+      c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4) + (this.touch ? this.mouseX : 0), -1, 1)
+      c.lift = clamp(
+        k('KeyW') + k('KeyF') - k('KeyS') + b(7) - b(6) + this.liftTouch + this.liftNudge,
+        -1,
+        1,
+      )
+      this.liftNudge = Math.abs(this.liftNudge) < 0.0001 ? 0 : this.liftNudge * 0.88
+      c.power = 0
+    } else {
+      c.roll = clamp(k('ArrowRight') - k('ArrowLeft') + k('KeyD') - k('KeyA') + a(0) + this.mouseX, -1, 1)
+      c.pitch = clamp(k('ArrowUp') - k('ArrowDown') - a(1) + this.mouseY, -1, 1) * (this.invert ? -1 : 1)
+      c.yaw = clamp(k('KeyE') - k('KeyQ') + b(5) - b(4), -1, 1)
+      c.power = clamp(k('KeyW') - k('KeyS') + b(7) - b(6), -1, 1)
+      c.lift = 0
+      c.strafe = 0
+    }
     c.stunt =
       this.stunt || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || b(10) > 0.5
     c.throttle = this.throttle
