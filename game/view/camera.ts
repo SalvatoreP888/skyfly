@@ -1,0 +1,153 @@
+import * as T from 'three'
+import type { Flight } from '../sim/flight'
+import { clamp, damp, mix, smooth, wrap } from '../sim/math'
+import { SEA } from '../sim/city'
+
+const anchor = new T.Vector3(),
+  target = new T.Vector3(),
+  offset = new T.Vector3()
+const e = new T.Euler()
+export class Chase {
+  readonly camera = new T.PerspectiveCamera(58, 1, 0.12, 18000)
+  private yaw = 0
+  private pitch = 0
+  private roll = 0
+  private reach = 1
+  private walk = 1
+  private glide = 0
+  private speedFov = 0
+  private skimming = 0
+  private shake = 0
+  private leveling = 0
+  private unbanked = new T.Quaternion()
+  private previous = new T.Quaternion()
+  private difference = new T.Quaternion()
+  private tracking = false
+  private lastIntro = 1
+  private introP = new T.Vector3()
+  private introQ = new T.Quaternion()
+  private introFov = 48
+  visibility = 1
+  first = false
+  reduced = false
+  private actualFirst = false
+  reset(f: Flight) {
+    this.yaw = f.yaw
+    this.pitch = f.pitch
+    this.walk = f.phase === 'walk' ? 1 : 0
+    this.speedFov = this.shake = this.roll = this.glide = this.skimming = 0
+    this.tracking = false
+    this.leveling = 0
+    this.reach = 1
+    this.lastIntro = 1
+  }
+  // Near vertical, turning the heading twists the entire image. Counter only
+  // that twist, then let the horizon settle as the pilot levels off.
+  private orient(pitch: number, yaw: number, bank: number, dt: number) {
+    const next = this.unbanked.setFromEuler(e.set(pitch, -yaw, 0, 'YXZ'))
+    const vertical = smooth(1.12, 1.385, Math.abs(pitch))
+    if (this.tracking) {
+      const d = this.difference.copy(this.previous).invert().multiply(next)
+      const twist = wrap(2 * Math.atan2(d.z, d.w))
+      this.leveling = wrap(this.leveling - twist * vertical)
+      const max = (this.reduced ? 0.35 : 0.68) * dt * (1 - vertical)
+      this.leveling -= clamp(this.leveling, -max, max)
+    }
+    this.previous.copy(next)
+    this.tracking = true
+    this.camera.quaternion.setFromEuler(e.set(pitch, -yaw, bank + this.leveling, 'YXZ'))
+  }
+  update(f: Flight, dt: number, intro: number, time: number) {
+    const cam = this.camera,
+      aspect = cam.aspect
+    const off = f.phase === 'off'
+    this.actualFirst = this.first && !off && intro <= 0
+    const motion = this.reduced ? 0 : 1
+    const portrait = clamp((1.23 - aspect) / 0.54)
+    const walk = f.phase === 'walk'
+    this.walk = damp(this.walk, walk ? 1 : 0, 4.5, dt)
+    this.skimming = damp(
+      this.skimming,
+      f.overWater && f.powered ? motion * (1 - smooth(2, 13, f.height)) * smooth(15, 40, f.horizontal) : 0,
+      5.2,
+      dt,
+    )
+    this.glide = damp(this.glide, smooth(7, 37, f.v.dot(f.aim)) * (off ? 0 : 1), 6, dt)
+    this.speedFov = damp(
+      this.speedFov,
+      8 * smooth(0, 57, f.speed) + 10 * smooth(56, 445, f.speed) + 3 * f.boom,
+      5,
+      dt,
+    )
+    this.shake = damp(this.shake, f.impact ** 3 + f.slam ** 2 + f.boom ** 3 + 0.6 * f.launch ** 3, 10, dt)
+    const turn = wrap(f.yaw - this.yaw)
+    this.yaw = wrap(this.yaw + turn * (1 - Math.exp(-(this.actualFirst ? 48 : 19) * dt)))
+    this.pitch = damp(this.pitch, f.pitch, 25, dt)
+    this.roll = damp(this.roll, (-f.bank * 0.14 - 0.065 * Math.sin(f.roll)) * motion, 6, dt)
+    const shake = motion * (this.shake * 0.011 + 0.00076 * f.burn)
+    const swaying = shake * Math.sin(time * 49)
+    const pitch = this.pitch + swaying
+    const yaw = this.yaw + shake * Math.sin(time * 67)
+    if (this.actualFirst) {
+      const head = f.body.pose.head
+      if (this.reduced) target.set(0, 0.74, -0.03).applyQuaternion(f.body.pose.hip.q).add(f.p)
+      else target.set(0, 0.108, -0.067).applyQuaternion(head.q).add(head.p)
+      anchor.copy(f.p)
+      offset.copy(target).sub(anchor)
+      cam.position.copy(anchor).addScaledVector(offset, f.collision.cameraFraction(anchor, target))
+      this.orient(pitch, yaw, this.roll * 0.67, dt)
+      cam.fov = 73 + this.speedFov * 0.62 * motion + portrait * 6
+      this.visibility = 0
+    } else {
+      const roll = this.roll
+      const tilt =
+        (-0.048 - 0.118 * this.glide - 0.052 * this.walk - 0.135 * this.skimming) *
+        (1 - smooth(1.08, 1.46, Math.abs(pitch)))
+      this.orient(pitch + tilt, yaw, roll, dt)
+      cam.fov = (this.reduced ? 63 : 58 + this.speedFov - 3 * this.walk + 4 * Number(off)) + 7 * portrait
+      // Damping is local to the camera arm. The suit won't outrun its camera at Mach 1.
+      const boom =
+        3.94 + 0.45 * portrait + 0.44 * f.burn - 0.29 * this.glide + 0.54 * Number(off) + 1.61 * this.skimming
+      const up = 0.55 + 0.15 * this.walk + 0.09 * this.glide + 0.09 * Math.sin(time * 26) * shake
+      const strafe = clamp(-f.bank, -1, 1) * 0.26 + 0.39 * this.walk * (1 - portrait)
+      offset.set(strafe, up, boom).applyQuaternion(cam.quaternion)
+      anchor.copy(f.p)
+      if (!off) anchor.add(f.body.recovery)
+      anchor.y += off ? 0.51 : 0.13
+      target.copy(anchor).add(offset)
+      const fraction = f.collision.cameraFraction(anchor, target)
+      this.reach = Math.min(fraction, damp(this.reach, fraction, 8, dt))
+      cam.position.copy(anchor).addScaledVector(offset, this.reach)
+      this.visibility = smooth(0.76, 1.67, cam.position.distanceTo(f.p))
+    }
+    if (intro > 0) {
+      if (intro === 1 || this.lastIntro === 1) {
+        const drift = Math.sin(time * 0.19) * 0.066 * motion
+        const fov = 48 + 12 * portrait
+        const pitch = f.p.y > 10000 ? -0.42 : mix(-0.112, -0.117, portrait)
+        const yaw = f.yaw + mix(0.068, -0.129, portrait) + drift * 0.4
+        this.introFov = fov
+        this.introQ.setFromEuler(e.set(pitch, -yaw, 0, 'YXZ'))
+        const right = clamp(0.23 * aspect, 0.15, 0.51) * (1 - 0.86 * portrait)
+        const distance = 3.12 + 0.075 * portrait
+        const w = 2 * Math.tan((fov * Math.PI) / 360) * distance
+        this.introP.set(-right * w + drift, 0.06 - 0.68 * portrait, distance).applyQuaternion(this.introQ)
+      }
+      // Blend the camera arms around the moving pilot. A fixed world-space
+      // start leaves the character above the top of the frame during launch.
+      target.copy(f.p).add(this.introP)
+      cam.position.lerp(target, intro)
+      cam.quaternion.slerp(this.introQ, intro)
+      cam.fov = mix(cam.fov, this.introFov, intro)
+    }
+    this.lastIntro = intro
+    cam.position.y = Math.max(SEA + 0.27, cam.position.y)
+    cam.near = Math.max(Math.min(0.12, 0.205 / aspect), Math.min(0.46, (cam.position.y - 560) / 1110))
+    cam.far = Math.max(13500, cam.position.y + 32000)
+    cam.updateProjectionMatrix()
+    cam.updateMatrixWorld()
+  }
+  get visor() {
+    return this.actualFirst
+  }
+}

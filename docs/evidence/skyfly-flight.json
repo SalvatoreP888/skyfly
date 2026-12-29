@@ -1,0 +1,322 @@
+{
+  "tickHz": 120,
+  "towerParts": 8439,
+  "handling": [
+    {
+      "mode": "Street",
+      "turns": [
+        {
+          "degrees": 90,
+          "entryMps": 46.97,
+          "minimumMps": 44.13,
+          "withinFiveDegreesS": 0.63
+        },
+        {
+          "degrees": 180,
+          "entryMps": 46.97,
+          "minimumMps": 43.1,
+          "withinFiveDegreesS": 1.03
+        }
+      ],
+      "stop": [
+        {
+          "intent": "release",
+          "distanceM": 17.41,
+          "timeS": 1.11
+        },
+        {
+          "intent": "brake",
+          "distanceM": 7.38,
+          "timeS": 0.49
+        }
+      ]
+    },
+    {
+      "mode": "Sonic",
+      "turns": [
+        {
+          "degrees": 90,
+          "entryMps": 450,
+          "minimumMps": 422.58,
+          "withinFiveDegreesS": 1.2
+        },
+        {
+          "degrees": 180,
+          "entryMps": 450,
+          "minimumMps": 413.32,
+          "withinFiveDegreesS": 1.98
+        }
+      ],
+      "stop": [
+        {
+          "intent": "release",
+          "distanceM": 236.18,
+          "timeS": 2.36
+        },
+        {
+          "intent": "brake",
+          "distanceM": 97.89,
+          "timeS": 1.02
+        }
+      ]
+    },
+    {
+      "mode": "Stratos",
+      "turns": [
+        {
+          "degrees": 90,
+          "entryMps": 2677.96,
+          "minimumMps": 2493.68,
+          "withinFiveDegreesS": 1.27
+        },
+        {
+          "degrees": 180,
+          "entryMps": 2677.96,
+          "minimumMps": 2453.89,
+          "withinFiveDegreesS": 2.2
+        }
+      ],
+      "stop": [
+        {
+          "intent": "release",
+          "distanceM": 1521.74,
+          "timeS": 3.44
+        },
+        {
+          "intent": "brake",
+          "distanceM": 611.33,
+          "timeS": 1.44
+        }
+      ]
+    }
+  ],
+  "unpowered": [
+    {
+      "start": "Midtown",
+      "peakLeftWristDeg": 39.19,
+      "maxJointGapMm": 0.43,
+      "restartHipMovementMm": 47.51
+    },
+    {
+      "start": "Park Avenue",
+      "peakLeftWristDeg": 40.46,
+      "maxJointGapMm": 0.46,
+      "restartHipMovementMm": 47.49
+    },
+    {
+      "start": "East River",
+      "peakLeftWristDeg": 74,
+      "maxJointGapMm": 2.13,
+      "restartHipMovementMm": 8.29
+    }
+  ],
+  "roadCutAt200Mps": [
+    {
+      "hipHeightM": 1.2,
+      "speedAfterOneTickMps": 199.55
+    },
+    {
+      "hipHeightM": 1.22,
+      "speedAfterOneTickMps": 199.55
+    },
+    {
+      "hipHeightM": 1.24,
+      "speedAfterOneTickMps": 199.55
+    },
+    {
+      "hipHeightM": 2,
+      "speedAfterOneTickMps": 199.55
+    }
+  ],
+  "poseCutAt200Mps": [
+    {
+      "pose": "upright",
+      "speedAfter250msMps": 182.27,
+      "speedAfter500msMps": 169.25
+    },
+    {
+      "pose": "streamlined",
+      "speedAfter250msMps": 189.87,
+      "speedAfter500msMps": 179.16
+    }
+  ],
+  "shutdowns": [
+    {
+      "start": "Midtown",
+      "setup": "drop",
+      "impactCues": 0,
+      "peakWristDeg": 49.54,
+      "peakWristAfter65msDeg": 49.54,
+      "maxJointGapMm": 0.43
+    },
+    {
+      "start": "Midtown",
+      "setup": "lateral",
+      "impactCues": 0,
+      "peakWristDeg": 66.38,
+      "peakWristAfter65msDeg": 42,
+      "maxJointGapMm": 0.08
+    },
+    {
+      "start": "Midtown",
+      "setup": "dash",
+      "impactCues": 0,
+      "peakWristDeg": 84.56,
+      "peakWristAfter65msDeg": 44.86,
+      "maxJointGapMm": 0.21
+    },
+    {
+      "start": "Midtown",
+      "setup": "turn",
+      "impactCues": 0,
+      "peakWristDeg": 80.56,
+      "peakWristAfter65msDeg": 43.34,
+      "maxJointGapMm": 0.03
+    },
+    {
+      "start": "Midtown",
+      "setup": "climb",
+      "impactCues": 0,
+      "peakWristDeg": 72.45,
+      "peakWristAfter65msDeg": 38.32,
+      "maxJointGapMm": 0.06
+    },
+    {
+      "start": "Park Avenue",
+      "setup": "drop",
+      "impactCues": 0,
+      "peakWristDeg": 49.73,
+      "peakWristAfter65msDeg": 49.73,
+      "maxJointGapMm": 0.52
+    },
+    {
+      "start": "Park Avenue",
+      "setup": "lateral",
+      "impactCues": 2,
+      "peakWristDeg": 72.93,
+      "peakWristAfter65msDeg": 60.75,
+      "maxJointGapMm": 0.62
+    },
+    {
+      "start": "Park Avenue",
+      "setup": "dash",
+      "impactCues": 1,
+      "peakWristDeg": 84.55,
+      "peakWristAfter65msDeg": 49.93,
+      "maxJointGapMm": 0.41
+    },
+    {
+      "start": "Park Avenue",
+      "setup": "turn",
+      "impactCues": 2,
+      "peakWristDeg": 71.98,
+      "peakWristAfter65msDeg": 53.36,
+      "maxJointGapMm": 0.52
+    },
+    {
+      "start": "Park Avenue",
+      "setup": "climb",
+      "impactCues": 0,
+      "peakWristDeg": 72.57,
+      "peakWristAfter65msDeg": 38.25,
+      "maxJointGapMm": 0.02
+    },
+    {
+      "start": "East River",
+      "setup": "drop",
+      "impactCues": 1,
+      "peakWristDeg": 69.46,
+      "peakWristAfter65msDeg": 51.14,
+      "maxJointGapMm": 0.65
+    },
+    {
+      "start": "East River",
+      "setup": "lateral",
+      "impactCues": 1,
+      "peakWristDeg": 67.63,
+      "peakWristAfter65msDeg": 65.89,
+      "maxJointGapMm": 1.18
+    },
+    {
+      "start": "East River",
+      "setup": "dash",
+      "impactCues": 1,
+      "peakWristDeg": 84.55,
+      "peakWristAfter65msDeg": 48.64,
+      "maxJointGapMm": 0.12
+    },
+    {
+      "start": "East River",
+      "setup": "turn",
+      "impactCues": 1,
+      "peakWristDeg": 80.58,
+      "peakWristAfter65msDeg": 50.17,
+      "maxJointGapMm": 0.12
+    },
+    {
+      "start": "East River",
+      "setup": "climb",
+      "impactCues": 0,
+      "peakWristDeg": 73.21,
+      "peakWristAfter65msDeg": 38.57,
+      "maxJointGapMm": 0.03
+    },
+    {
+      "start": "Downtown",
+      "setup": "drop",
+      "impactCues": 0,
+      "peakWristDeg": 74.5,
+      "peakWristAfter65msDeg": 39.72,
+      "maxJointGapMm": 0.03
+    },
+    {
+      "start": "Downtown",
+      "setup": "lateral",
+      "impactCues": 0,
+      "peakWristDeg": 71.93,
+      "peakWristAfter65msDeg": 40.03,
+      "maxJointGapMm": 0.07
+    },
+    {
+      "start": "Downtown",
+      "setup": "dash",
+      "impactCues": 0,
+      "peakWristDeg": 84.55,
+      "peakWristAfter65msDeg": 49.94,
+      "maxJointGapMm": 0.25
+    },
+    {
+      "start": "Downtown",
+      "setup": "turn",
+      "impactCues": 0,
+      "peakWristDeg": 80.58,
+      "peakWristAfter65msDeg": 43.37,
+      "maxJointGapMm": 0.26
+    },
+    {
+      "start": "Downtown",
+      "setup": "climb",
+      "impactCues": 0,
+      "peakWristDeg": 73.87,
+      "peakWristAfter65msDeg": 43.66,
+      "maxJointGapMm": 0.04
+    }
+  ],
+  "eastRiver": [
+    {
+      "mode": "Street",
+      "bridgeTimeS": 14.58,
+      "clearanceToDeckM": 20.06
+    },
+    {
+      "mode": "Sonic",
+      "bridgeTimeS": 2.45,
+      "clearanceToDeckM": 20.06
+    }
+  ],
+  "vertical": {
+    "climbTo85KmS": 42.95,
+    "returnToRoofS": 41.65,
+    "peakDescentKPa": 358.2
+  }
+}

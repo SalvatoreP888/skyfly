@@ -1,0 +1,469 @@
+import { Euler, type PerspectiveCamera } from 'three'
+import { locationName, starts } from '../sim/city'
+import { modes, type Flight } from '../sim/flight'
+import { clamp } from '../sim/math'
+import { lighting } from '../view/atmosphere'
+import { finishes } from '../view/suit'
+import { icon, logo, mark, type Icon } from './icons'
+
+export const byId = (id: string) => document.getElementById(id)!
+const txt = (id: string, text: string) => {
+  const el = byId(id)
+  if (el.textContent !== text) el.textContent = text
+}
+export const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
+const storageKey = 'skyfly.controls.v1'
+const defaults = {
+  audio: true,
+  invert: false,
+  reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  light: 0,
+  paint: 0,
+  quality: 0,
+  sensitivity: 2,
+  volume: 3,
+}
+export type Options = typeof defaults
+export function preferences(): Options {
+  const prefs = { ...defaults }
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
+    for (const key of ['invert', 'reduced', 'audio'] as const)
+      if (typeof saved[key] === 'boolean') prefs[key] = saved[key]
+    for (const key of ['light', 'paint', 'quality', 'sensitivity', 'volume'] as const) {
+      const max = { light: 2, paint: 3, quality: 2, sensitivity: 4, volume: 4 }
+      if (Number.isInteger(saved[key])) prefs[key] = clamp(saved[key], 0, max[key])
+    }
+  } catch {
+    /* local storage is optional */
+  }
+  return prefs
+}
+export function save(prefs: Options) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(prefs))
+  } catch {
+    /* session only */
+  }
+}
+export const help = [
+  ['Move / steer', 'W A S D', 'Left stick'],
+  ['Look around', 'Drag or arrows', 'Drag the sky'],
+  ['Jump / launch', 'Tap / hold Space', 'Tap / hold up'],
+  ['Climb / descend', 'Space / C', 'Up / down'],
+  ['Sprint / boost', 'Hold Shift', 'Full stick / Sonic'],
+  ['Brake to hover', 'S or B', 'Pull back'],
+  ['Speed mode', 'F or 1 2 3', 'Tap speed mode'],
+  ['Roll', 'Q / E', 'Roll button'],
+  ['Cut / restart power', 'X', 'Power button'],
+  ['Camera', 'V', 'Camera button'],
+  ['Return to start', 'R', 'Pause → Restart'],
+  ['Save / retry approach', 'K / L', 'Pause menu'],
+  ['Photo mode', 'G', 'Pause menu'],
+  ['Pause', 'Esc / P', 'Pause button'],
+]
+type Screen = 'home' | 'play' | 'pause' | 'settings' | 'controls' | 'locations' | 'photo'
+const button = (action: string, i: Icon, title: string, css = 'circle') =>
+  `<button data-do="${action}" aria-label="${title}" title="${title}" class="${css}">${icon(i)}</button>`
+const row = (action: string, i: Icon, title: string) =>
+  `<button data-do="${action}" class="row">${icon(i)}${title}</button>`
+const badge = (k: string) => `<kbd>${k}</kbd>`
+function strip() {
+  return Array.from({ length: 37 }, (_, i) => `<i style="left:${i * 5}%"></i>`).join('')
+}
+function hud() {
+  return `
+    <div id="hud">
+      <div class="place">${mark}<span id="place"></span></div>
+      <div id="heading"><div id="tape">${strip()}</div><strong id="bearing"></strong></div>
+      <div id="inflight">
+        ${button('power', 'power', 'Cut power (X)', 'circle power')}
+        ${button('view', 'camera', 'Switch camera (V)')}
+        ${button('pause', 'pause', 'Pause (Esc)')}
+      </div>
+      <div id="helmet">
+        <div class="glass-shape"></div>
+        <div id="ladder">${Array.from({ length: 13 }, (_, i) => '<i data-mark="' + (60 - i * 10) + '"></i>').join('')}</div>
+      </div>
+      <div id="aim"></div>
+      <section class="flight-info">
+        <button data-do="tier" id="gear" title="Switch speed mode (F)">${icon('boost')}<span id="geartext">Street</span>${icon('right')}</button>
+        <div class="metrics">
+          <div><strong id="velocity">0</strong><span id="unit">KM/H</span></div>
+          <b></b>
+          <div><strong id="altitude">0</strong><span id="aunit">M ALT</span></div>
+        </div>
+        <div id="meter"><i></i></div>
+      </section>
+      <div id="hint"></div>
+      <div id="toast" role="status"></div>
+      <div id="reminder" role="status"></div>
+      <div id="touch">
+        <div id="stick"><i></i></div>
+        <div id="actions">
+          ${button('roll', 'roll', 'Barrel roll', 'circle roll')}
+          ${button('rise', 'rise', 'Jump or ascend', 'circle rise')}
+          ${button('sink', 'descend', 'Descend or land', 'circle sink')}
+        </div>
+      </div>
+      <div id="keys">
+        <span>${badge('X')} <b id="cutlabel">Cut power</b></span>
+        <span>${badge('V')} View</span>
+        <span>${badge('H')} Controls</span>
+      </div>
+    </div>`
+}
+const footer = `
+  <footer>
+    <div class="location">
+      ${icon('pin')}
+      <div><small>Start point</small><strong id="launch-site">Midtown</strong></div>
+      ${button('prev', 'left', 'Previous start point', 'thin')}
+      ${button('next', 'right', 'Next start point', 'thin')}
+    </div>
+    <div id="liveries" aria-label="Suit paint">
+      <span id="livery-name"></span>
+      ${finishes.map((f, i) => `<button data-do="paint-${i}" aria-label="${f.name} paint" title="${f.name}" style="--base:#${f.shell.toString(16).padStart(6, '0')};--stripe:#${f.accent.toString(16).padStart(6, '0')}"><i></i></button>`).join('')}
+    </div>
+  </footer>`
+
+export class Overlay {
+  screen: Screen = 'home'
+  canSave = false
+  canRetry = false
+  private parent: 'home' | 'pause' | 'play' = 'home'
+  private ui = byId('app')
+  private mach = false
+  private hintTime = 0
+  private messageTime = 0
+  private ownLocation = 0
+  private standing = false
+  private opener = ''
+  private warnUntil = 0
+  private controlTouch = touch
+  onAction: (key: string) => void = () => {}
+  constructor(public options: Options) {
+    this.ui.innerHTML = `
+      <div id="cinema"></div>
+      <section id="start" aria-label="Skyfly">
+        <div class="brand">
+          <div class="eyebrow">${mark}<span>Free flight</span></div>
+          <h1><span>Skyfly</span>${logo}</h1>
+          <button data-do="start" class="primary"><span id="start-label">Launch</span>${icon('arrow')}</button>
+          <nav>${row('controls', 'game', 'Controls')}${row('settings', 'settings', 'Settings')}</nav>
+        </div>
+        ${footer}
+      </section>
+      <div id="corner">
+        ${button('audio', 'sound', 'Sound')}
+        ${document.fullscreenEnabled ? button('full', 'full', 'Fullscreen') : ''}
+      </div>
+      ${hud()}
+      <section id="photo" aria-label="Photo mode">
+        <div class="place">${icon('camera')} Photo mode</div>
+        <div class="bar">
+          ${button('out', 'minus', 'Zoom out')}
+          ${button('in', 'plus', 'Zoom in')}
+          ${button('hide', 'hide', 'Hide controls (H)')}
+          ${button('capture', 'save', 'Save picture')}
+          ${button('back', 'close', 'Exit photo mode')}
+        </div>
+        <div id="photo-hint">Drag to orbit · Tap the sky to hide controls</div>
+      </section>
+      <div id="shade"><section id="panel" role="dialog" aria-modal="true"></section></div>`
+    // A browser may omit the compatibility click after a second contact or
+    // orientation change. Give each HUD button its own cancellable touch.
+    const pending = new Map<number, HTMLButtonElement>()
+    const triggered = new WeakMap<HTMLButtonElement, number>()
+    byId('hud').addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch' || !this.playing) return
+      const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-do]')
+      if (!button || button.dataset.do === 'rise' || button.dataset.do === 'sink') return
+      pending.set(e.pointerId, button)
+      try {
+        button.setPointerCapture(e.pointerId)
+      } catch {
+        /* capture may be unavailable */
+      }
+    })
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        const button = pending.get(e.pointerId)
+        if (!button) return
+        pending.delete(e.pointerId)
+        triggered.set(button, performance.now())
+        const r = button.getBoundingClientRect()
+        if (
+          this.playing &&
+          e.clientX >= r.left &&
+          e.clientX <= r.right &&
+          e.clientY >= r.top &&
+          e.clientY <= r.bottom
+        ) {
+          this.onAction(button.dataset.do!)
+          if (this.playing) byId('world').focus({ preventScroll: true })
+        }
+      },
+      true,
+    )
+    for (const type of ['pointercancel', 'lostpointercapture'] as const)
+      window.addEventListener(type, (e) => pending.delete(e.pointerId), true)
+    window.addEventListener('blur', () => pending.clear())
+    window.addEventListener('orientationchange', () => pending.clear())
+    this.ui.addEventListener('click', (e) => {
+      const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-do]')
+      if (!button) return
+      const action = button.dataset.do!
+      if (
+        e.detail !== 0 &&
+        (('pointerType' in e && e.pointerType === 'touch' && button.closest('#hud')) ||
+          performance.now() - (triggered.get(button) ?? -1000) < 500)
+      )
+        return
+      if ((action === 'rise' || action === 'sink') && e.detail !== 0) return
+      if (action === 'keyboard' || action === 'touch') {
+        this.controlTouch = action === 'touch'
+        this.panel()
+      } else this.onAction(action)
+      if (e.detail > 0 && this.playing) byId('world').focus({ preventScroll: true })
+    })
+    this.ui.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && this.inMenu) {
+        const all = Array.from(byId('panel').querySelectorAll('button'))
+        if (
+          (e.shiftKey && document.activeElement === all[0]) ||
+          (!e.shiftKey && document.activeElement === all.at(-1))
+        ) {
+          e.preventDefault()
+          all[e.shiftKey ? all.length - 1 : 0].focus()
+        }
+      }
+    })
+    this.setTouch(touch)
+    this.show('home')
+    this.refresh()
+  }
+  get inMenu() {
+    return this.screen !== 'play' && this.screen !== 'home' && this.screen !== 'photo'
+  }
+  get inTitle() {
+    return this.screen === 'home' || (this.inMenu && this.parent === 'home')
+  }
+  get playing() {
+    return this.screen === 'play'
+  }
+  get location() {
+    return this.ownLocation
+  }
+  set location(index: number) {
+    this.ownLocation = (index + starts.length) % starts.length
+    const l = starts[this.ownLocation]
+    txt('launch-site', l.name)
+    txt(
+      'start-label',
+      this.ownLocation === 1 ? 'Start on foot' : this.ownLocation === 4 ? 'High dive' : 'Launch',
+    )
+  }
+  get mobile() {
+    return this.ui.classList.contains('mobile')
+  }
+  setTouch(enabled: boolean) {
+    this.ui.classList.toggle('mobile', enabled)
+    this.controlTouch = enabled
+  }
+  refresh() {
+    const prefs = this.options
+    this.ui.classList.toggle('reduced', prefs.reduced)
+    document
+      .querySelectorAll<HTMLButtonElement>('#liveries button')
+      .forEach((b, i) => b.setAttribute('aria-pressed', String(prefs.paint === i)))
+    txt('livery-name', finishes[prefs.paint].name)
+    const a = this.ui.querySelector<HTMLButtonElement>('[data-do=audio]')!
+    a.innerHTML = icon(prefs.audio ? 'sound' : 'mute')
+    a.setAttribute('aria-pressed', String(prefs.audio))
+    a.title = prefs.audio ? 'Mute' : 'Enable sound'
+    const full = this.ui.querySelector('[data-do=full]')
+    if (full) full.innerHTML = icon(document.fullscreenElement ? 'small' : 'full')
+    if (this.inMenu) this.panel()
+    save(prefs)
+  }
+  show(s: Screen) {
+    if (s === 'settings' || s === 'controls' || s === 'locations') {
+      this.opener = (document.activeElement as HTMLElement)?.dataset.do ?? s
+    }
+    if (!this.inMenu || s === 'pause' || this.screen === 'pause')
+      this.parent =
+        s === 'pause' || this.screen === 'pause' ? 'pause' : this.screen === 'play' ? 'play' : 'home'
+    this.screen = s
+    this.ui.dataset.screen = s
+    this.ui.classList.toggle('title', this.inTitle)
+    byId('start').inert = this.inMenu
+    byId('corner').inert = this.inMenu
+    byId('hud').inert = this.inMenu
+    if (this.inMenu) {
+      this.panel()
+      byId('panel').querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+    } else {
+      byId('panel').replaceChildren()
+      byId('panel').className = ''
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    }
+  }
+  back() {
+    const to = this.screen === 'pause' ? 'play' : this.parent
+    this.show(to)
+    if (to === 'home' || to === 'pause') {
+      const panel = byId(to === 'home' ? 'start' : 'panel')
+      const button = panel.querySelector<HTMLButtonElement>('[data-do="' + this.opener + '"]')
+      button?.focus({ preventScroll: true })
+      button?.scrollIntoView({ block: 'nearest' })
+    }
+  }
+  private panel() {
+    const panel = byId('panel'),
+      s = this.screen
+    const pos = panel.className === s ? panel.scrollTop : 0,
+      active = (document.activeElement as HTMLElement)?.dataset.do
+    let content = ''
+    if (s === 'pause') {
+      content = `<button class="primary" data-do="resume">Resume ${icon('play')}</button>
+      ${this.canRetry ? row('retry', 'reset', 'Retry approach') : ''}
+      ${this.canSave ? row('save', 'mark', this.canRetry ? 'Update approach' : 'Save approach') : ''}
+      ${row('photo', 'camera', 'Photo mode')}
+      ${row('restart', 'reset', 'Restart at ' + starts[this.location].name)}${row('locations', 'map', 'Change start point')}${row('controls', 'game', 'Controls')}${row('settings', 'settings', 'Settings')}${row('home', 'back', 'Main menu')}`
+    }
+    if (s === 'settings') {
+      const o = this.options
+      const on = (v: boolean) => (v ? 'On' : 'Off')
+      const items = [
+        ['light', 'Time of day', lighting[o.light].name],
+        ['paint', 'Suit paint', finishes[o.paint].name],
+        ['quality', 'Graphics', ['Auto', 'Performance', 'Cinematic'][o.quality]],
+        [
+          'sensitivity',
+          'Look sensitivity',
+          ['Very low', 'Low', 'Normal', 'High', 'Very high'][o.sensitivity],
+        ],
+        ['invert', 'Invert pitch', on(o.invert)],
+        ['reduced', 'Reduce motion', on(o.reduced)],
+        ['volume', 'Sound', o.audio ? ['20%', '40%', '60%', '80%', '100%'][o.volume] : 'Off'],
+      ]
+      content = items
+        .map(
+          ([key, title, current]) => `<div class="option"><span>${title}</span><div>
+        ${button(key + '-down', 'left', 'Decrease ' + title, 'thin')}<strong>${current}</strong>
+        ${button(key + '-up', 'right', 'Increase ' + title, 'thin')}
+      </div></div>`,
+        )
+        .join('')
+    }
+    if (s === 'locations') {
+      content = starts
+        .map(
+          (p, i) =>
+            `<button class="destination" data-do="site-${i}">${icon('pin')}<b>${p.name}</b><span>${p.detail}</span>${icon('right')}</button>`,
+        )
+        .join('')
+    }
+    if (s === 'controls') {
+      content = `<nav class="toggle"><button data-do="keyboard" aria-pressed="${!this.controlTouch}">Keyboard</button>
+      <button data-do="touch" aria-pressed="${this.controlTouch}">Touch</button></nav>
+      <p>Look where you want to fly. Release to hover. Cut power to tumble until you restart.</p>
+      <div class="chart">${help.map((line) => `<div><span>${line[0]}</span><strong>${line[this.controlTouch ? 2 : 1]}</strong></div>`).join('')}</div>
+      <p>Street for tight turns. Sonic for open water. In Stratos, hold climb to reach the edge of space.</p>`
+    }
+    panel.className = s
+    const title = s === 'pause' ? 'Paused' : s === 'locations' ? 'Start point' : s
+    panel.setAttribute('aria-label', title)
+    panel.innerHTML =
+      `<header><h2>${title}</h2>${button('back', 'close', 'Close', 'thin')}</header>` + content
+    if (active)
+      panel.querySelector<HTMLButtonElement>('[data-do="' + active + '"]')?.focus({ preventScroll: true })
+    panel.scrollTop = pos
+  }
+  guide(f: Flight, showHint = true) {
+    this.warnUntil = this.messageTime = 0
+    this.mach = false
+    this.hintTime = showHint ? f.time + 8 : 0
+    this.standing = f.phase === 'walk'
+    byId('hint').innerHTML = this.mobile
+      ? this.standing
+        ? 'Hold ↑ to launch · Drag to look'
+        : 'Left stick to fly · Drag to look'
+      : this.standing
+        ? `${badge('WASD')} Move   ${badge('Space')} Hold to launch`
+        : `${badge('WASD')} Fly   ${icon('mouse')} Drag to look   ${badge('Space')} Rise   ${badge('C')} Land`
+    byId('toast').textContent = ''
+  }
+  toast(f: Flight, label: string, duration = 1.7) {
+    this.messageTime = f.time + duration
+    txt('toast', label)
+  }
+  update(f: Flight, cam: PerspectiveCamera, first: boolean, starting = false) {
+    const off = f.phase === 'off'
+    const place = locationName(f.p.x, f.p.y, f.p.z)
+    txt('place', place)
+    this.ui.classList.toggle('off', off)
+    this.ui.classList.toggle('first', first)
+    const hdg = ((Math.round((f.yaw * 180) / Math.PI) % 360) + 360) % 360
+    txt('bearing', String(hdg).padStart(3, '0') + '°')
+    byId('tape').style.transform = 'translateX(' + (-40 - (hdg % 10)) + '%)'
+    if (first) {
+      const e = new Euler().setFromQuaternion(cam.quaternion, 'YXZ')
+      byId('ladder').style.transform = 'rotate(' + e.z + 'rad)'
+      const ticks = byId('ladder').querySelectorAll('i')
+      const lens = cam.projectionMatrix.elements[5]
+      ticks.forEach((el, i) => {
+        const angle = e.x - ((6 - i) * Math.PI) / 18
+        const sy = Math.tan(angle) * lens
+        el.hidden = Math.abs(angle) > 0.72 || Math.abs(sy) > 0.36
+        el.style.top = 50 + (sy * 50) / 0.52 + '%'
+      })
+    }
+    txt('geartext', off ? 'Offline' : f.burn > 0.5 && f.tier === 0 ? 'Boost' : modes[f.tier])
+    txt('cutlabel', off ? 'Restart' : 'Cut power')
+    const power = document.querySelector<HTMLButtonElement>('[data-do=power]')!
+    power.title = off ? 'Restart power (X)' : 'Cut power (X)'
+    power.setAttribute('aria-label', power.title)
+    const high = f.altitude >= 10000
+    this.mach = f.mach >= 1 || (this.mach && f.mach > 0.97)
+    txt('velocity', this.mach ? f.mach.toFixed(2) : String(Math.round(3.6 * f.speed)))
+    txt('unit', this.mach ? 'MACH' : 'KM/H')
+    txt('altitude', high ? (f.altitude / 1000).toFixed(1) : String(Math.round(f.altitude)))
+    txt('aunit', high ? 'KM ALT' : 'M ALT')
+    byId('meter').style.setProperty('--value', String(clamp(f.speed / f.limit)))
+    if ((this.standing && f.powered) || f.speed > 19) this.hintTime = 0
+    byId('hint').hidden = off || starting || f.time > this.hintTime
+    byId('toast').hidden = off || f.time >= this.messageTime
+    const closing = -f.v.y
+    const imminent = closing > (off ? 17 : 41) && f.height / closing < 1.86
+    if (imminent) this.warnUntil = f.time + 0.23
+    const danger = imminent || (this.warnUntil > f.time && closing > 8)
+    const boundary = f.edgeDistance < 2300 || f.returning
+    const alert = off
+      ? danger
+        ? this.mobile
+          ? 'Impact ahead  ·  Tap ⏻'
+          : 'Impact ahead  ·  X to restart'
+        : this.mobile
+          ? 'Power off  ·  Tap ⏻ to restart'
+          : 'Power off  ·  X to restart'
+      : danger
+        ? this.mobile
+          ? 'Pull back to brake'
+          : 'Pull up or brake · B'
+        : boundary
+          ? f.returning
+            ? 'Turning to city'
+            : 'Approaching flight limit'
+          : ''
+    byId('reminder').classList.toggle('urgent', danger)
+    txt('reminder', alert)
+    byId('reminder').hidden = !alert
+    if (alert) {
+      byId('hint').hidden = true
+      byId('toast').hidden = true
+    }
+  }
+}

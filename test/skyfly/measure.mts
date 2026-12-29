@@ -1,0 +1,230 @@
+// Repeatable measures from the research notes, all sampled at the simulation tick.
+// The extreme-speed starting poses are deliberate collision stress tests.
+import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import RAPIER from '@dimforge/rapier3d-compat'
+import { City, starts } from '../../game/sim/city'
+import { Flight, DT, neutral, modes, type Controls } from '../../game/sim/flight'
+import { stand } from '../../game/sim/collision'
+import { bones, offsets, parents } from '../../game/sim/pose'
+
+await RAPIER.init()
+const city = new City()
+const tick = (flight: Flight, c: Partial<Controls> = {}, n = 1) => {
+  const cmd = { ...neutral(), ...c }
+  for (let i = 0; i < n; i++) flight.tick(cmd)
+}
+const seconds = (s: number) => Math.round(s / DT)
+const digits = (n: number, d = 2) => {
+  assert.ok(Number.isFinite(n))
+  return Number(n.toFixed(d))
+}
+function maneuvers(tier: number) {
+  const f = new Flight(city)
+  const start = () => {
+    f.spawn(3)
+    f.p.y = tier === 2 ? 35000 : 800
+    f.yaw = f.pitch = 0
+    tick(f, { mode: tier, forward: 1 }, seconds(4))
+  }
+  const turns = [90, 180].map((angle) => {
+    start()
+    const entry = f.speed
+    let slowest = entry,
+      aligned = Infinity
+    for (let i = 0; i < seconds(3.5); i++) {
+      tick(f, { yaw: i ? 0 : (angle * Math.PI) / 180, forward: 1 })
+      slowest = Math.min(slowest, f.speed)
+      if (f.v.angleTo(f.aim) < Math.PI / 36) aligned = Math.min(aligned, (i + 1) * DT)
+    }
+    return {
+      degrees: angle,
+      entryMps: digits(entry),
+      minimumMps: digits(slowest),
+      withinFiveDegreesS: digits(aligned),
+    }
+  })
+  const stop = [false, true].map((brake) => {
+    start()
+    const position = f.p.clone()
+    let steps = 0
+    while (f.speed > 1 && steps++ < seconds(6)) tick(f, { brake })
+    assert.ok(f.speed <= 1)
+    return {
+      intent: brake ? 'brake' : 'release',
+      distanceM: digits(position.distanceTo(f.p)),
+      timeS: digits(steps * DT),
+    }
+  })
+  f.dispose()
+  return { mode: modes[tier], turns, stop }
+}
+function restart(index: number) {
+  const f = new Flight(city)
+  f.spawn(index)
+  let peak = 0,
+    gap = 0
+  const pose = f.body.pose
+  for (let i = 0; i < seconds(10); i++) {
+    tick(f, { cut: i === 0 })
+    peak = Math.max(peak, (pose.handL.q.angleTo(pose.foreL.q) * 180) / Math.PI)
+    for (const b of bones) {
+      const parent = parents[b]
+      if (!parent) continue
+      const expected = offsets[b].clone().applyQuaternion(pose[parent].q).add(pose[parent].p)
+      gap = Math.max(gap, expected.distanceTo(pose[b].p))
+    }
+  }
+  const hip = pose.hip.p.clone()
+  tick(f, { cut: true })
+  const displacement = hip.distanceTo(pose.hip.p)
+  f.dispose()
+  return {
+    start: starts[index].name,
+    peakLeftWristDeg: digits(peak),
+    maxJointGapMm: digits(1000 * gap),
+    restartHipMovementMm: digits(1000 * displacement),
+  }
+}
+function nearRoad() {
+  const f = new Flight(city)
+  const rows = [1.2, 1.22, 1.24, 2].map((height) => {
+    f.spawn(1)
+    f.p.y = height
+    f.v.z = -200
+    f.phase = 'fly'
+    f.body.reset(f)
+    tick(f, { cut: true })
+    return { hipHeightM: height, speedAfterOneTickMps: digits(f.speed) }
+  })
+  f.dispose()
+  return rows
+}
+
+function coastByPose() {
+  const f = new Flight(city)
+  const rows = [false, true].map((streamlined) => {
+    f.spawn(3)
+    f.p.set(0, 800, 1000)
+    f.yaw = f.pitch = 0
+    f.body.reset(f)
+    tick(f, { forward: streamlined ? 1 : 0 }, seconds(4))
+    // Both cuts have identical launch speed, height and air density.
+    f.v.set(0, 0, -200)
+    tick(f, { cut: true })
+    tick(f, {}, seconds(0.25) - 1)
+    const after250 = f.speed
+    tick(f, {}, seconds(0.25))
+    return {
+      pose: streamlined ? 'streamlined' : 'upright',
+      speedAfter250msMps: digits(after250),
+      speedAfter500msMps: digits(f.speed),
+    }
+  })
+  f.dispose()
+  return rows
+}
+
+function shutdowns() {
+  const f = new Flight(city)
+  const rows = []
+  for (const index of [0, 1, 2, 3]) {
+    for (const setup of ['drop', 'lateral', 'dash', 'turn', 'climb']) {
+      f.spawn(index)
+      if (setup !== 'drop' && !f.powered) f.ignite()
+      let hits = 0
+      f.cue = (event) => {
+        if (event === 'slam' || event === 'splash') hits++
+      }
+      if (setup === 'lateral') {
+        tick(f, {}, 121)
+        tick(f, { side: 1 }, 34)
+      }
+      if (setup === 'turn') tick(f, { forward: 1, side: 0.7 }, 245)
+      if (setup === 'dash') tick(f, { forward: 1, boost: true }, 245)
+      if (setup === 'climb') tick(f, { rise: true }, 300)
+      let peak = 0,
+        settled = 0,
+        gap = 0
+      const pose = f.body.pose
+      for (let t = 0; t < (index === 3 ? 1100 : 740); t++) {
+        tick(f, { cut: t === 0 })
+        assert.equal(f.phase, 'off')
+        assert.equal(f.thrust, 0)
+        const wrist = Math.max(pose.handL.q.angleTo(pose.foreL.q), pose.handR.q.angleTo(pose.foreR.q))
+        peak = Math.max(peak, wrist)
+        if ((t + 1) * DT >= 0.065) settled = Math.max(settled, wrist)
+        for (const b of bones) {
+          const parent = parents[b]
+          if (!parent) continue
+          const expected = offsets[b].clone().applyQuaternion(pose[parent].q).add(pose[parent].p)
+          gap = Math.max(gap, expected.distanceTo(pose[b].p))
+        }
+      }
+      rows.push({
+        start: starts[index].name,
+        setup,
+        impactCues: hits,
+        peakWristDeg: digits((peak * 180) / Math.PI),
+        peakWristAfter65msDeg: digits((settled * 180) / Math.PI),
+        maxJointGapMm: digits(gap * 1000),
+      })
+    }
+  }
+  f.dispose()
+  return rows
+}
+
+function bridge(tier: number) {
+  const f = new Flight(city)
+  f.spawn(2)
+  const begin = f.time
+  while (f.p.z > 1584 && f.time - begin < 25) tick(f, { forward: 1, mode: tier })
+  assert.ok(f.p.z <= 1584)
+  const row = {
+    mode: modes[tier],
+    bridgeTimeS: digits(f.time - begin),
+    clearanceToDeckM: digits(40 - f.p.y - stand),
+  }
+  f.dispose()
+  return row
+}
+
+function ascent() {
+  const f = new Flight(city)
+  f.spawn(0)
+  f.ignite()
+  const start = f.time
+  while (f.p.y < 85000 && f.time - start < 65) tick(f, { mode: 2, rise: true })
+  assert.ok(f.p.y >= 85000)
+  const climb = f.time - start
+  tick(f, { rise: true }, seconds(15))
+  const top = f.time
+  let peak = 0
+  while (f.powered && f.time - top < 65) {
+    tick(f, { sink: true })
+    peak = Math.max(peak, 0.5 * 1.225 * f.density * f.speed * f.speed)
+  }
+  assert.equal(f.phase, 'walk')
+  const row = {
+    climbTo85KmS: digits(climb),
+    returnToRoofS: digits(f.time - top),
+    peakDescentKPa: digits(peak / 1000),
+  }
+  f.dispose()
+  return row
+}
+const results = {
+  tickHz: 1 / DT,
+  towerParts: city.towers.length,
+  handling: [0, 1, 2].map(maneuvers),
+  unpowered: [0, 1, 2].map(restart),
+  roadCutAt200Mps: nearRoad(),
+  poseCutAt200Mps: coastByPose(),
+  shutdowns: shutdowns(),
+  eastRiver: [0, 1].map(bridge),
+  vertical: ascent(),
+}
+mkdirSync('verification', { recursive: true })
+writeFileSync('verification/skyfly-measures.json', JSON.stringify(results, null, 2) + '\n')
+console.log(results)

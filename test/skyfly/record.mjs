@@ -1,0 +1,284 @@
+// Capture a deterministic flight from the standalone build. The in-game
+// audio graph runs against the same clock, even on a software renderer.
+import assert from 'node:assert/strict'
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { spawnSync } from 'node:child_process'
+import { launch, monitor } from '../launch.mjs'
+
+const movie = !process.argv.includes('sample')
+const shutdown = process.argv.includes('shutdown')
+const folder = shutdown
+  ? 'verification/shutdown' + (movie ? '' : '-sample')
+  : movie
+    ? 'verification/flight'
+    : 'verification/storyboard'
+const width = movie ? (shutdown ? 960 : 1280) : 848
+const height = (width * 9) / 16
+const fps = 24
+const takeEvery = movie ? 1 : shutdown ? 6 : 12
+const rate = 48000
+const html = readFileSync('releases/Skyfly.html')
+const server = createServer((_, response) => {
+  response.setHeader('Content-Type', 'text/html; charset=utf-8')
+  response.end(html)
+})
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+let browser
+const track = []
+let frames = 0
+mkdirSync(folder, { recursive: true })
+const begin = Date.now()
+
+try {
+  browser = await launch()
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 })
+  const errors = monitor(page)
+  await page.addInitScript((rate) => {
+    window.videoTime = 0
+    window.AudioContext = class extends OfflineAudioContext {
+      constructor() {
+        super(1, 40 * rate, rate)
+        window.mix = this
+      }
+      get state() {
+        return 'running'
+      }
+      get currentTime() {
+        return window.videoTime
+      }
+    }
+  }, rate)
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?qa&manual&cinema')
+  await page.waitForFunction(() => window.skyfly)
+  await page.waitForSelector('#loading', { state: 'hidden' })
+  await page.context().setOffline(true)
+  const key = (k) => page.keyboard.press(k)
+  const button = (k) =>
+    page
+      .locator('[data-do="' + k + '"]:visible')
+      .first()
+      .evaluate((el) => el.click())
+  const down = async (...keys) => {
+    for (const k of keys) await page.keyboard.down(k)
+  }
+  const up = async (...keys) => {
+    for (const k of keys) await page.keyboard.up(k)
+  }
+  async function jump(site, changeLight) {
+    await key('Escape')
+    if (changeLight) {
+      await button('settings')
+      await button('light-up')
+      await key('Escape')
+    }
+    await button('locations')
+    await button('site-' + site)
+  }
+  async function fly(count, move) {
+    for (let i = 0; i < count; i++) {
+      if (move) await move(i, count)
+      const render = frames % takeEvery === 0
+      const state = await page.evaluate(
+        ([fps, frame, render]) => {
+          window.videoTime = frame / fps
+          const result = skyfly.advance(1 / fps, render)
+          window.videoTime = (frame + 1) / fps
+          return result
+        },
+        [fps, frames, render],
+      )
+      track.push(state)
+      if (frames % 24 === 0)
+        console.log(
+          frames,
+          Math.round((Date.now() - begin) / 1000) + 's',
+          state.screen,
+          state.phase,
+          state.location,
+          state.speed.toFixed(1),
+          state.height.toFixed(2),
+          state.view,
+        )
+      if (render) {
+        await page.screenshot({
+          path: folder + '/' + String(frames).padStart(5, '0') + '.jpg',
+          quality: movie ? 95 : 83,
+          animations: 'disabled',
+        })
+      }
+      frames++
+    }
+  }
+
+  if (shutdown) {
+    // One continuous take. Leave steering and lift neutral until the explicit restart.
+    await button('start')
+    await fly(25)
+    await down('a')
+    await fly(6)
+    await up('a')
+    await key('x')
+    await fly(72)
+    assert.ok(track.slice(31).every((s) => s.phase === 'off' && s.thrust === 0))
+    assert.ok(track.at(-1).height < 0.05)
+    await key('x')
+    await down('Space')
+    await fly(16)
+    assert.ok(track.at(-1).phase === 'fly' && track.at(-1).height > 10)
+    await up('Space')
+    await down('w')
+    await fly(28)
+    await down('d')
+    await fly(20)
+    await up('w', 'd')
+  } else {
+    // Launch, roll, break the sound barrier, cut power, relight and brake.
+    await fly(24)
+    await button('start')
+    await fly(22)
+    await down('w')
+    await fly(19)
+    await key('e')
+    await fly(25)
+    await down('Shift')
+    await fly(44)
+    await up('w', 'Shift')
+    await key('x')
+    await fly(32)
+    await key('x')
+    await down('w')
+    await fly(31)
+    await up('w')
+    await down('b')
+    await fly(23)
+    await up('b')
+    // Ground start and first person down the avenue.
+    await jump(1, true)
+    await down('w', 'Shift')
+    await fly(22)
+    await down('Space')
+    await fly(16)
+    await up('Space', 'Shift')
+    await fly(21)
+    await key('v')
+    await down('Shift')
+    await fly(46)
+    await down('Space')
+    await fly(18)
+    await up('w', 'Shift', 'Space')
+    await key('v')
+    // Blue hour, skim, pass underneath and turn back toward shore.
+    await jump(2, true)
+    await down('w', 'c')
+    await fly(23)
+    await up('c')
+    await fly(21)
+    await down('Shift')
+    await fly(52)
+    await key('q')
+    await fly(19)
+    await up('Shift')
+    await down('a')
+    await fly(26)
+    await up('a', 'w')
+    // The stratosphere start points almost straight down over the island.
+    await jump(4, true)
+    await down('w')
+    await fly(45)
+    await down('ArrowUp')
+    await fly(26)
+    await up('ArrowUp')
+    await fly(17)
+    await up('w')
+    // Freeze a bank high over the skyline and rotate the photo camera.
+    await jump(3, false)
+    await down('w')
+    await fly(29)
+    await down('d')
+    await fly(13)
+    await up('w', 'd')
+    await key('g')
+    await key('h')
+    await page.mouse.move(200, height * 0.42)
+    await page.mouse.down()
+    await fly(53, async (i, n) => {
+      const t = i / (n - 1),
+        s = t * t * (3 - 2 * t)
+      if (i % 3 === 0 && i > 6 && i < 44) await page.mouse.wheel(0, -30)
+      await page.mouse.move(200 + 224 * s, height * 0.42 - 33 * s)
+    })
+    await page.mouse.up()
+    await fly(7)
+  }
+  assert.ok(frames < 40 * fps)
+  assert.deepEqual(errors, [])
+  writeFileSync(folder + '/positions.json', JSON.stringify(track))
+  await page.evaluate(async () => {
+    window.samples = (await window.mix.startRendering()).getChannelData(0)
+  })
+  const buffer = Buffer.alloc(((frames * rate) / fps) * 4)
+  for (let start = 0; start < buffer.length; start += 65536) {
+    const length = Math.min(65536, buffer.length - start)
+    const str = await page.evaluate(
+      ([s, l]) => btoa(String.fromCharCode(...new Uint8Array(window.samples.buffer, s, l))),
+      [start, length],
+    )
+    Buffer.from(str, 'base64').copy(buffer, start)
+  }
+  assert.ok(
+    buffer.some((x) => x !== 0),
+    'empty sound track',
+  )
+  writeFileSync(folder + '/mix.f32', buffer)
+} finally {
+  await browser?.close()
+  server.close()
+}
+
+if (movie) {
+  const encode = spawnSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-v',
+      'error',
+      '-framerate',
+      String(fps),
+      '-i',
+      folder + '/%05d.jpg',
+      '-f',
+      'f32le',
+      '-ar',
+      String(rate),
+      '-ac',
+      '1',
+      '-i',
+      folder + '/mix.f32',
+      '-t',
+      String(frames / fps),
+      '-c:v',
+      'libx264',
+      '-crf',
+      shutdown ? '20' : '17',
+      '-pix_fmt',
+      'yuv420p',
+      '-af',
+      'loudnorm=I=-17:TP=-2:LRA=11',
+      '-ar',
+      String(rate),
+      '-c:a',
+      'aac',
+      '-b:a',
+      '160k',
+      '-movflags',
+      '+faststart',
+      shutdown ? 'verification/Skyfly-shutdown.mp4' : 'verification/Skyfly-flight.mp4',
+    ],
+    { stdio: 'inherit' },
+  )
+  assert.equal(encode.status, 0, encode.error?.message)
+}
+console.log('Captured', frames, 'frames over', frames / fps, 'simulation seconds')

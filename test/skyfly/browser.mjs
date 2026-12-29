@@ -1,0 +1,538 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { launch, monitor } from '../launch.mjs'
+
+const html = readFileSync(new URL('../../releases/Skyfly.html', import.meta.url))
+assert.ok(html.equals(readFileSync(new URL('../../dist/index.html', import.meta.url))))
+const server = createServer((req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.end(html)
+})
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+const url = 'http://127.0.0.1:' + server.address().port + '/'
+const mode = process.argv[2]
+const captures = mode === 'captures'
+const report = { size: html.length, results: [], requests: [], errors: [] }
+let browser
+function button(page, name) {
+  return page.locator('button[data-do="' + name + '"]:visible').first()
+}
+async function boot(width, height, touch = false, live = false) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    hasTouch: touch,
+    isMobile: touch,
+    deviceScaleFactor: 1,
+  })
+  page.setDefaultTimeout(30000)
+  const errors = monitor(page)
+  page.on('console', (m) => {
+    if (m.type() === 'warning' && /WebGL: INVALID_|GL_INVALID_|WebGL: OUT_OF_MEMORY/.test(m.text())) {
+      errors.push(m.text())
+    }
+  })
+  if (process.env.LOG_INPUT) {
+    page.on('console', (m) => {
+      if (m.type() === 'log') console.log(m.text())
+    })
+    await page.addInitScript(() => {
+      for (const type of [
+        'pointerdown',
+        'pointerup',
+        'pointercancel',
+        'lostpointercapture',
+        'click',
+        'touchend',
+        'orientationchange',
+        'resize',
+      ]) {
+        addEventListener(
+          type,
+          (e) =>
+            console.log(
+              type,
+              e.clientX,
+              e.clientY,
+              e.target?.closest?.('button')?.dataset.do,
+              e.target?.id,
+              window.skyfly?.read().screen,
+              innerWidth,
+              innerHeight,
+            ),
+          true,
+        )
+      }
+    })
+  }
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url())) report.requests.push(r.url())
+  })
+  await page.goto(url + '?qa' + (live ? '' : '&manual') + (captures ? '&cinema' : ''))
+  await page.waitForFunction(() => window.skyfly || document.querySelector('#loading.error'))
+  assert.equal(await page.locator('#loading.error').count(), 0, await page.locator('#loading').textContent())
+  await page.waitForSelector('#loading', { state: 'hidden' })
+  await page.context().setOffline(true)
+  const read = () => page.evaluate(() => skyfly.read())
+  const advance = (s = 0, draw = true) => page.evaluate(([s, draw]) => skyfly.advance(s, draw), [s, draw])
+  const shot = async (name) => {
+    await page.screenshot({
+      path: 'verification/skyfly-' + name + '.jpg',
+      quality: 94,
+      animations: 'disabled',
+    })
+  }
+  const click = async (name) => (touch ? button(page, name).tap() : button(page, name).click())
+  const press = (k) => page.keyboard.press(k)
+  const down = (k) => page.keyboard.down(k)
+  const up = (k) => page.keyboard.up(k)
+  const done = async (name) => {
+    const info = await read()
+    assert.deepEqual(errors, [])
+    report.results.push({ name, stats: info.stats })
+    console.log('PASS', name, info.stats)
+    await page.close()
+  }
+  return { page, click, read, advance, shot, press, down, up, done }
+}
+
+async function desktop() {
+  const { page: p, click, read, advance, shot, press, down, up, done } = await boot(1140, 680)
+  assert.equal((await read()).screen, 'home')
+  await shot('title')
+  await click('settings')
+  await click('paint-up')
+  await press('Escape')
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.do), 'settings')
+  await click('paint-0')
+  await click('audio')
+  assert.equal(await button(p, 'audio').getAttribute('aria-pressed'), 'false')
+  await click('audio')
+  await click('prev')
+  await advance()
+  assert.equal((await read()).location, 4)
+  await click('next')
+  await click('start')
+  const hover = await advance(2)
+  assert.equal(hover.phase, 'fly')
+  assert.ok(hover.height >= 8 && hover.speed < 0.1)
+  await down('w')
+  const cruise = await advance(1.8)
+  assert.ok(cruise.speed > 46)
+  await press('k')
+  await press('e')
+  assert.ok((await advance(0.27)).roll > 1)
+  await advance(0.62, false)
+  await down('Shift')
+  const boost = await advance(1.43)
+  assert.ok(boost.speed > 345)
+  await shot('boost')
+  await up('Shift')
+  await press('x')
+  const off = await advance(0.2)
+  assert.equal(off.phase, 'off')
+  assert.equal(off.thrust, 0)
+  await shot('off')
+  await up('w')
+  await press('g')
+  assert.equal((await advance()).screen, 'photo')
+  const camera = () => p.evaluate(() => skyfly.view.chase.camera.position.toArray())
+  const eye = await camera()
+  await p.mouse.move(350, 335)
+  await p.mouse.down()
+  await p.mouse.move(568, 397, { steps: 5 })
+  await p.mouse.up()
+  const frozen = await advance(1.5)
+  assert.equal(frozen.age, off.age)
+  assert.deepEqual(frozen.p, off.p)
+  assert.notDeepEqual(await camera(), eye)
+  await press('h')
+  assert.equal(await p.locator('#photo.clean').count(), 1)
+  await press('h')
+  const [picture] = await Promise.all([p.waitForEvent('download'), click('capture')])
+  assert.match(picture.suggestedFilename(), /^Skyfly-\d+\.png$/)
+  const file = 'verification/skyfly-photo.png'
+  await picture.saveAs(file)
+  const image = readFileSync(file)
+  assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  assert.equal(image.readUInt32BE(16), 1140)
+  assert.ok(image.length > 50000)
+  await press('Escape')
+  assert.equal((await read()).screen, 'play')
+  await down('x')
+  await down('x')
+  assert.equal((await advance(0.45)).phase, 'fly')
+  await up('x')
+  await click('view')
+  assert.equal((await advance(0.12)).view, 'visor')
+  await shot('visor')
+  await down('Space')
+  const upFlight = await advance(0.4)
+  assert.equal(upFlight.view, 'visor', 'Space must not activate a mouse-clicked button again')
+  await up('Space')
+  await press('v')
+  const before = (await advance(0.21)).heading
+  await p.mouse.move(360, 310)
+  await p.mouse.down()
+  await p.mouse.move(560, 310, { steps: 4 })
+  await p.mouse.up()
+  const after = await advance(4 / 120)
+  assert.ok(Math.abs(after.heading - before - 0.9) < 1e-7)
+  await click('tier')
+  const sonic = await advance(0.07, false)
+  assert.equal(sonic.tier, 1)
+  await press('3')
+  assert.equal((await advance(0.07, false)).tier, 2)
+  await down('w')
+  await press('l')
+  const restored = await read()
+  for (const k of ['p', 'v', 'heading', 'pitch', 'tier', 'bank', 'location']) {
+    assert.deepEqual(restored[k], cruise[k], k)
+  }
+  assert.ok(restored.age > cruise.age)
+  assert.ok((await advance(0.15, false)).speed > 46, 'held throttle survives a retry')
+  await up('w')
+  await press('h')
+  const paused = await read()
+  assert.equal(paused.screen, 'controls')
+  await advance(1, false)
+  assert.equal((await read()).age, paused.age)
+  await press('Escape')
+  await button(p, 'pause').focus()
+  await press('Space')
+  assert.equal((await read()).screen, 'pause')
+  await click('settings')
+  await click('reduced-up')
+  await press('Escape')
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.do), 'settings')
+  await click('locations')
+  await click('site-1')
+  assert.equal((await advance(0.1)).phase, 'walk')
+  await press('Space')
+  assert.equal((await advance(0.38)).phase, 'jump')
+  await advance(1.5, false)
+  await down('Space')
+  assert.equal((await advance(0.72)).phase, 'fly')
+  await up('Space')
+  await down('w')
+  await p.evaluate(() => window.dispatchEvent(new Event('blur')))
+  assert.equal((await read()).screen, 'pause')
+  await up('w')
+  await click('resume')
+  assert.ok((await advance(2.5, false)).speed < 1)
+  await press('p')
+  await click('home')
+  assert.equal((await read()).screen, 'home')
+  await done('desktop flight and menus')
+}
+
+async function touch() {
+  const { page: p, click, advance, read, shot, done } = await boot(390, 844, true)
+  assert.ok((await read()).mobile)
+  await shot('portrait')
+  const cdp = await p.context().newCDPSession(p)
+  async function touch(type, ...touchPoints) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touch' + type, touchPoints })
+  }
+  await click('next')
+  await click('start')
+  const at = await advance(0.12)
+  assert.equal(at.phase, 'walk')
+  const rise = await button(p, 'rise').boundingBox()
+  const finger = { id: 1, x: rise.x + rise.width * 0.5, y: rise.y + rise.height * 0.5 }
+  await touch('Start', finger)
+  const climb = await advance(1.5)
+  assert.equal(climb.phase, 'fly')
+  assert.ok(climb.height > 20)
+  await touch('End')
+  const stick = { id: 2, x: 73, y: 728 },
+    look = { id: 3, x: 215, y: 370 }
+  await touch('Start', stick)
+  await touch('Start', stick, look)
+  stick.y -= 62
+  look.x += 80
+  await touch('Move', stick, look)
+  const turned = await advance(4 / 120, false)
+  assert.ok(Math.abs(turned.heading - at.heading - 0.628) < 0.015, String(turned.heading))
+  assert.ok((await advance(1.6)).speed > 45)
+  await shot('touch-flight')
+  await touch('Cancel')
+  assert.ok((await advance(2.6)).speed < 0.2)
+  assert.equal(await p.locator('#stick.engaged').count(), 0)
+  const rect = await button(p, 'power').boundingBox()
+  const power = { id: 4, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+  await touch('Start', power)
+  await touch('Move', { ...power, y: power.y + 85 })
+  await touch('End')
+  assert.equal((await advance(0.09, false)).phase, 'fly', 'sliding off cancels a tap')
+  await touch('Start', stick)
+  await touch('Start', stick, power)
+  await touch('End')
+  assert.equal((await advance(1 / 30)).phase, 'off')
+  assert.equal((await advance(0.15, false)).phase, 'off')
+  await click('power')
+  assert.equal((await advance(0.2)).phase, 'fly')
+  await click('roll')
+  assert.ok((await advance(0.28)).roll > 1)
+  await click('tier')
+  assert.equal((await advance(0.04, false)).tier, 1)
+  await click('view')
+  assert.equal((await advance(0.06)).view, 'visor')
+  await click('view')
+  await touch('Start', stick)
+  stick.y -= 46
+  await touch('Move', stick)
+  await advance(0.35, false)
+  await p.setViewportSize({ width: 844, height: 390 })
+  await p.evaluate(() => window.dispatchEvent(new Event('orientationchange')))
+  await touch('End')
+  await advance(3.2)
+  assert.ok((await read()).speed < 1)
+  await shot('landscape')
+  await click('pause')
+  if (process.env.LOG_INPUT) {
+    console.log(await read())
+    await shot('debug')
+  }
+  assert.equal((await read()).screen, 'pause')
+  await click('photo')
+  assert.equal((await advance()).screen, 'photo')
+  await click('back')
+  assert.equal((await read()).screen, 'pause')
+  await click('save')
+  const mark = await read()
+  await click('power')
+  assert.equal((await advance(0.12, false)).phase, 'off')
+  await click('pause')
+  await click('retry')
+  assert.equal((await read()).phase, 'fly')
+  assert.deepEqual((await read()).p, mark.p)
+  await click('pause')
+  await click('settings')
+  await click('volume-down')
+  await click('back')
+  const active = await p.evaluate(() => {
+    const el = document.activeElement,
+      r = el.getBoundingClientRect()
+    return { cmd: el.dataset.do, visible: r.top >= 0 && r.bottom <= innerHeight }
+  })
+  assert.deepEqual(active, { cmd: 'settings', visible: true })
+  await click('locations')
+  await click('site-2')
+  assert.equal((await advance(0.1)).location, 2)
+  await button(p, 'sink').evaluate((button) => button.click())
+  assert.ok((await advance(0.6)).height < 16)
+  await shot('river')
+  await done('portrait and landscape, simultaneous touch, cancellation and click-only controls')
+}
+
+async function live() {
+  const { page: p, click, read, down, up, shot, done } = await boot(860, 480, false, true)
+  await click('start')
+  await p.waitForFunction(() => skyfly.read().height > 6)
+  await down('w')
+  await p.waitForFunction(() => skyfly.read().speed > 41)
+  await up('w')
+  await p.waitForFunction(() => skyfly.read().speed < 1)
+  const state = await read()
+  assert.ok(state.stats.frames > 4)
+  await shot('live')
+  report.render = await p.evaluate(async () => {
+    const intervals = []
+    let frame = skyfly.read().stats.frames,
+      previous = 0
+    while (intervals.length < 16) {
+      const t = await new Promise(requestAnimationFrame)
+      const next = skyfly.read().stats.frames
+      if (next === frame) continue
+      if (previous) intervals.push(t - previous)
+      frame = next
+      previous = t
+    }
+    intervals.sort((a, b) => a - b)
+    const { software, width, height } = skyfly.read().stats
+    return {
+      software,
+      width,
+      height,
+      samples: intervals.length,
+      medianMs: Math.round((intervals[7] + intervals[8]) / 2),
+      maxMs: Math.round(intervals.at(-1)),
+    }
+  })
+  console.log('Submitted frame intervals', report.render)
+  const lost = await p.evaluate(() => {
+    const gl = document.querySelector('#world').getContext('webgl2')
+    window.contextLoss = gl.getExtension('WEBGL_lose_context')
+    if (!window.contextLoss) return false
+    contextLoss.loseContext()
+    return true
+  })
+  if (lost) {
+    await p.waitForFunction(() => skyfly.read().lost)
+    assert.equal((await read()).screen, 'pause')
+    await p.evaluate(() => contextLoss.restoreContext())
+    await p.waitForFunction(() => !skyfly.read().lost)
+    await click('resume')
+    await p.waitForFunction((frames) => skyfly.read().stats.frames > frames + 2, state.stats.frames)
+    await shot('restored')
+  }
+  await done('real animation loop' + (lost ? ', graphics context restored' : ''))
+}
+
+// Test the standalone document with networking disabled before parsing.
+// Use only visible controls and labels. No query flags or QA globals.
+async function offlineFile() {
+  const page = await browser.newPage({ viewport: { width: 960, height: 540 } })
+  const errors = monitor(page)
+  const network = []
+  page.on('request', (request) => {
+    if (/^https?:/.test(request.url())) network.push(request.url())
+  })
+  await page.context().setOffline(true)
+  // Managed browsers can disallow file URLs. Test the same standalone
+  // bytes in memory here. Opt into a local file launch where supported.
+  const file = mode === 'file'
+  if (file) await page.goto(new URL('../../releases/Skyfly.html', import.meta.url).href)
+  else await page.setContent(html.toString('utf8'))
+  await page.waitForSelector('#loading', { state: 'hidden' })
+  assert.equal(await page.evaluate(() => 'skyfly' in window), false)
+  await button(page, 'start').click()
+  await page.keyboard.down('w')
+  await page.waitForFunction(() => Number(document.querySelector('#velocity').textContent) >= 90)
+  await page.keyboard.up('w')
+  await page.keyboard.press('x')
+  await page.getByRole('button', { name: 'Restart power (X)' }).waitFor()
+  await page.keyboard.press('x')
+  await page.getByRole('button', { name: 'Cut power (X)' }).waitFor()
+  await page.keyboard.press('Escape')
+  await button(page, 'resume').waitFor()
+  assert.deepEqual(network, [])
+  assert.deepEqual(errors, [])
+  report.download = {
+    source: file ? 'file' : 'memory',
+    offline: true,
+    httpRequests: network.length,
+    powerCycle: true,
+  }
+  console.log('PASS standalone document, offline launch, power cycle and pause')
+  await page.close()
+}
+
+async function layouts() {
+  const { page: p, click, press, advance, done } = await boot(390, 844, true)
+  const sizes = [
+    [320, 568],
+    [375, 667],
+    [390, 844],
+    [430, 932],
+    [540, 720],
+    [768, 1024],
+    [1024, 768],
+    [568, 320],
+    [650, 345],
+    [844, 390],
+    [915, 412],
+    [1280, 800],
+  ]
+  const scan = async (screen) => {
+    for (const [width, height] of sizes) {
+      await p.setViewportSize({ width, height })
+      const issues = await p.evaluate(() => {
+        const selectors = 'button,.place,#heading,.metrics,#hint,#reminder,#toast,#stick,.eyebrow,h1'
+        const visible = Array.from(document.querySelectorAll(selectors))
+          .map((el) => ({
+            name: el.dataset.do || el.id || el.className || el.tagName,
+            r: el.getBoundingClientRect(),
+          }))
+          .filter(({ r }) => r.width && r.height)
+        const issues = []
+        visible.forEach(({ name, r }, i) => {
+          if (r.left < -0.5 || r.right > innerWidth + 0.5 || r.top < -0.5 || r.bottom > innerHeight + 0.5) {
+            issues.push(name + ' clipped')
+          }
+          for (let j = i + 1; j < visible.length; j++) {
+            const { name: other, r: s } = visible[j]
+            const x = Math.min(r.right, s.right) - Math.max(r.left, s.left)
+            const y = Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top)
+            if (x > 4 && y > 4) issues.push(name + ' overlaps ' + other)
+          }
+        })
+        return issues
+      })
+      assert.deepEqual(issues, [], screen + ' at ' + width + ' x ' + height)
+    }
+  }
+  await scan('home')
+  await click('start')
+  await advance(0.95)
+  await scan('flight')
+  await click('power')
+  assert.equal((await advance(0.1)).phase, 'off')
+  await scan('power off')
+  await press('g')
+  assert.equal((await advance()).screen, 'photo')
+  await scan('photo mode')
+  await done('touch controls and readouts in ' + sizes.length * 4 + ' layouts')
+}
+
+async function capture() {
+  const { page, click, advance, shot, press, down, up, done } = await boot(1500, 884)
+  await shot('menu')
+  await click('start')
+  await advance(2)
+  await down('w')
+  await advance(1.9)
+  await advance(0.1)
+  await shot('cruise')
+  await down('Shift')
+  await advance(1.4)
+  await advance(0.22)
+  await shot('boost')
+  await up('w')
+  await up('Shift')
+  await press('x')
+  await advance(0.82)
+  await shot('off')
+  await click('pause')
+  await click('locations')
+  await click('site-2')
+  await advance(0.36)
+  await down('w')
+  await advance(1.25)
+  await advance(0.3)
+  await shot('bridge')
+  await up('w')
+  await click('pause')
+  await click('locations')
+  await click('site-4')
+  await down('w')
+  await advance(2)
+  await advance(0.18)
+  await shot('dive')
+  await up('w')
+  await press('Escape')
+  await click('settings')
+  await page.waitForTimeout(260)
+  await shot('settings')
+  await done('cinematic screenshots')
+}
+
+try {
+  browser = await launch()
+  report.browser = browser.version()
+  if (!mode || mode === 'desktop') await desktop()
+  if (!mode || mode === 'touch') await touch()
+  if (!mode || mode === 'layouts') await layouts()
+  if (!mode || mode === 'live') await live()
+  if (!mode || mode === 'offline' || mode === 'file') await offlineFile()
+  if (captures) await capture()
+  assert.ok(report.results.length || report.download, 'unknown suite')
+  assert.equal(report.requests.length, report.results.length, 'expected only one document per page')
+  writeFileSync('verification/skyfly-' + (mode || 'all') + '.json', JSON.stringify(report, null, 2))
+} finally {
+  await browser?.close()
+  server.close()
+}

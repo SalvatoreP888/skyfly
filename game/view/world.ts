@@ -1,0 +1,204 @@
+import * as T from 'three'
+import { lightRig, makeSky, setLight } from './atmosphere'
+import { Chase } from './camera'
+import { Orbit } from './orbit'
+import { Metropolis } from './metropolis'
+import { Effects } from './effects'
+import { Suit } from './suit'
+import type { Flight } from '../sim/flight'
+import type { Options } from '../ui/overlay'
+
+export class View {
+  readonly canvas: HTMLCanvasElement
+  private scene = new T.Scene()
+  private u = lightRig()
+  private suit!: Suit
+  private city!: Metropolis
+  private renderer: T.WebGLRenderer
+  readonly chase = new Chase()
+  readonly orbit: Orbit
+  effects!: Effects
+  private hardware: boolean
+  private lowPower: boolean
+  private gl: WebGL2RenderingContext
+  private fence: WebGLSync | null = null
+  private scale = 1
+  private avg = 0
+  private rateTime = 0
+  private buffer = new T.Vector2()
+  private lastLight = -1
+  private limit = 0
+  private width = 0
+  private height = 0
+  frames = 0
+  lost = false
+  constructor(
+    private f: Flight,
+    private prefs: Options,
+    private touch: boolean,
+  ) {
+    const original = document.getElementById('world') as HTMLCanvasElement
+    const attributes: WebGLContextAttributes = {
+      stencil: true,
+      antialias: !touch && prefs.quality !== 1,
+      powerPreference: 'high-performance',
+      alpha: false,
+    }
+    let gl = original.getContext('webgl2', attributes)
+    if (!gl) throw new Error('WebGL 2 is required. Enable hardware acceleration or try a recent browser.')
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    this.hardware = !(
+      info && /swiftshader|llvmpipe|software|lavapipe/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+    )
+    // Multisampling is fixed at context creation. On desktop software
+    // rasterizers it can double the time per frame. Select a single-sample
+    // surface before binding controls, without probing every GPU twice.
+    if (!this.hardware && prefs.quality === 0 && gl.getContextAttributes()?.antialias) {
+      const plain = original.cloneNode(false) as HTMLCanvasElement
+      const fallback = plain.getContext('webgl2', { ...attributes, antialias: false })
+      if (fallback) {
+        original.replaceWith(plain)
+        gl.getExtension('WEBGL_lose_context')?.loseContext()
+        gl = fallback
+      }
+    }
+    this.gl = gl
+    this.canvas = gl.canvas as HTMLCanvasElement
+    this.orbit = new Orbit(this.canvas)
+    this.lowPower = !this.hardware || touch
+    this.renderer = new T.WebGLRenderer({
+      canvas: this.canvas,
+      context: gl,
+      stencil: true,
+      antialias: gl.getContextAttributes()?.antialias,
+      alpha: false,
+    })
+    this.renderer.setClearColor(0x1e3144)
+    this.renderer.outputColorSpace = T.SRGBColorSpace
+  }
+  async init() {
+    const [sky, suit] = await Promise.all([makeSky(this.u), Suit.load(this.u)])
+    this.suit = suit
+    this.effects = new Effects(this.u, suit)
+    this.city = new Metropolis(this.u, this.f.city)
+    this.scene.add(sky, suit.root, this.city.root, this.effects.root)
+    this.settings()
+    this.reset()
+  }
+  get still() {
+    return !this.hardware || this.prefs.reduced
+  }
+  get stats() {
+    return {
+      frames: this.frames,
+      triangles: this.renderer.info.render.triangles,
+      draws: this.renderer.info.render.calls,
+      width: this.buffer.x,
+      height: this.buffer.y,
+      software: !this.hardware,
+      samples: this.gl.getContextAttributes()?.antialias ? 'multisample' : 'single',
+    }
+  }
+  settings() {
+    const { paint, light, reduced } = this.prefs
+    this.suit.paint(paint)
+    this.chase.reduced = reduced
+    if (light !== this.lastLight && !this.lost) {
+      setLight(this.u, light)
+      this.city.bake(
+        this.renderer,
+        Math.min(this.renderer.capabilities.maxTextureSize, this.lowPower ? 2048 : 4096),
+      )
+      this.lastLight = light
+    }
+    this.scale = 1
+    this.avg = 0
+  }
+  resize() {
+    this.width = innerWidth
+    this.height = innerHeight
+    this.chase.camera.aspect = this.width / Math.max(1, this.height)
+    this.limit = 0
+  }
+  reset() {
+    this.chase.reset(this.f)
+    this.effects.reset()
+    this.resize()
+  }
+  restore() {
+    this.fence = null
+    this.city.forgetShadow()
+    this.lost = false
+    this.lastLight = -1
+    this.settings()
+    this.resize()
+  }
+  ready() {
+    if (this.lost) return false
+    if (!this.fence) return true
+    if (this.gl.clientWaitSync(this.fence, 0, 0) === this.gl.TIMEOUT_EXPIRED) return false
+    this.gl.deleteSync(this.fence)
+    this.fence = null
+    return true
+  }
+  private adapt(time: number, dt: number) {
+    if (this.prefs.quality !== 0 || dt > 0.29) return
+    this.avg = this.avg ? this.avg * 0.91 + 0.09 * dt : dt
+    if (time < this.rateTime) return
+    const goal = this.hardware ? (this.touch ? 0.035 : 0.026) : 0.082
+    if (this.avg > goal * 1.24) {
+      this.scale = Math.max(0.62, this.scale - 0.1)
+      this.rateTime = time + 0.91
+    } else if (this.avg < goal * 0.83 && this.scale < 1) {
+      this.scale = Math.min(1, this.scale + 0.07)
+      this.rateTime = time + 3
+    }
+  }
+  draw(intro: number, t: number, dt: number, still = false) {
+    if (this.lost) return
+    const quality = this.prefs.quality
+    const cinema = still || quality === 2
+    if (!still) this.adapt(t, dt)
+    const light = !cinema && (quality === 1 || !this.hardware)
+    const maxPixels = cinema
+      ? this.touch
+        ? 1280000
+        : 2450000
+      : !this.hardware
+        ? 154000
+        : (this.touch ? 890000 : 1720000) * (light ? 0.62 : 1)
+    const scale = cinema ? 1 : this.scale
+    const budget = Math.round(maxPixels * scale * scale)
+    if (budget !== this.limit) {
+      const pixelRatio = Math.min(devicePixelRatio, Math.sqrt(budget / Math.max(1, this.width * this.height)))
+      this.renderer.setSize(
+        Math.max(1, Math.floor(pixelRatio * this.width)),
+        Math.max(1, Math.floor(pixelRatio * this.height)),
+        false,
+      )
+      this.renderer.getDrawingBufferSize(this.buffer)
+      this.limit = budget
+    }
+    this.u.quality.value = light ? 0.34 : cinema ? 1 : this.touch ? 0.67 : 0.96
+    this.u.clock.value = t % 4000
+    const cam = this.chase.camera
+    if (this.orbit.active) this.orbit.place(this.f, cam)
+    else this.chase.update(this.f, Math.min(dt, 0.12), intro, t)
+    this.city.update(cam.position, cam)
+    const visibility = this.orbit.active ? 1 : this.chase.visibility
+    this.suit.update(this.f, visibility)
+    this.effects.update(
+      this.f,
+      cam,
+      this.orbit.active ? 0 : Math.min(dt, 0.11),
+      visibility > 0.1,
+      this.buffer.y,
+      this.prefs.reduced,
+    )
+    this.renderer.render(this.scene, cam)
+    this.frames++
+    if (this.fence) this.gl.deleteSync(this.fence)
+    this.fence = this.gl.fenceSync(this.gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    this.gl.flush()
+  }
+}

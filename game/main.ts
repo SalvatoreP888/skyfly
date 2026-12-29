@@ -1,0 +1,349 @@
+import './style.css'
+import RAPIER from '@dimforge/rapier3d-compat'
+import { City } from './sim/city'
+import { DT, Flight, modes, type Approach } from './sim/flight'
+import { smooth } from './sim/math'
+import { byId, Overlay, preferences, touch } from './ui/overlay'
+import { Input } from './ui/input'
+import { Sound } from './ui/audio'
+import { View } from './view/world'
+
+const query = new URLSearchParams(location.search)
+const qa = query.has('qa'),
+  manual = qa && query.has('manual')
+const loader = byId('loading')
+function error(text: string) {
+  loader.hidden = false
+  loader.classList.add('error')
+  loader.querySelector('span')!.textContent = text
+  loader.querySelector('i')!.hidden = true
+}
+
+async function boot() {
+  const options = preferences()
+  if (qa && query.has('cinema')) options.quality = 2
+  const ui = new Overlay(options),
+    sound = new Sound(options)
+  await RAPIER.init()
+  const flight = new Flight(new City())
+  const view = new View(flight, options, touch)
+  const canvas = view.canvas
+  await view.init()
+  const input = new Input(ui, flight, () => sound.unlock())
+  let dirty = true,
+    sceneTime = 0,
+    last = performance.now(),
+    lastDraw = 0,
+    accumulator = 0,
+    starting = 0
+  let intro = true
+  let lastTier = flight.tier
+  let first = true
+  let bookmark: Approach | undefined,
+    fromPause = false
+  const action = (key: string) => {
+    if (view.lost) return
+    if (ui.screen === 'photo') {
+      if (key === 'back') {
+        view.orbit.close()
+        key = fromPause ? 'pause' : 'resume'
+      } else {
+        if (key === 'in' || key === 'out') view.orbit.zoom(key === 'in' ? -1 : 1)
+        if (key === 'hide') byId('photo').classList.toggle('clean')
+        if (key === 'capture') {
+          paint()
+          canvas.toBlob((blob) => {
+            if (!blob) return
+            const url = URL.createObjectURL(blob)
+            const link = document.createElement('a')
+            link.download = 'Skyfly-' + Math.floor(flight.time * 1000) + '.png'
+            link.href = url
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(url), 15000)
+          }, 'image/png')
+        }
+        return
+      }
+    }
+    if (key === 'save') {
+      if (flight.powered) {
+        bookmark = flight.saveApproach(ui.location)
+        ui.canRetry = true
+        ui.toast(flight, 'Approach saved', 1.2)
+      } else ui.toast(flight, 'Save while flying')
+      if (ui.playing) return
+      key = 'resume'
+    }
+    if (key === 'retry' && !bookmark) {
+      ui.toast(flight, 'Save an approach first')
+      return
+    }
+    if (key === 'full' && document.fullscreenEnabled) {
+      const task = document.fullscreenElement
+        ? document.exitFullscreen()
+        : document.documentElement.requestFullscreen()
+      void task.catch(() => {})
+      return
+    }
+    if (key === 'audio') {
+      options.audio = !options.audio
+      if (options.audio) sound.unlock()
+      sound.volume(ui.playing)
+      ui.refresh()
+      return
+    }
+    if (key === 'prev' || key === 'next') {
+      ui.location += key === 'prev' ? -1 : 1
+      flight.spawn(ui.location)
+      view.reset()
+      dirty = true
+      return
+    }
+    if (key.startsWith('paint-') && /\d/.test(key)) {
+      options.paint = Number(key.slice(-1))
+      view.settings()
+      ui.refresh()
+      dirty = true
+      return
+    }
+    if (ui.screen === 'settings' && key.includes('-')) {
+      const [k, step] = key.split('-') as [keyof typeof options, string]
+      const d = step === 'up' ? 1 : -1
+      if (k === 'invert' || k === 'reduced') options[k] = !options[k]
+      else if (k === 'volume') {
+        const vol = ((options.audio ? options.volume + 1 : 0) + d + 6) % 6
+        options.audio = vol !== 0
+        if (options.audio) {
+          options.volume = vol - 1
+          sound.unlock()
+        }
+      } else if (k !== 'audio') {
+        const n = { quality: 3, sensitivity: 5, light: 3, paint: 4 }[k]
+        options[k] = (options[k] + d + n) % n
+      }
+      ui.refresh()
+      view.settings()
+      dirty = true
+      return
+    }
+    if (
+      ui.playing &&
+      ['roll', 'leftRoll', 'power', 'tier', 'street', 'sonic', 'stratos', 'view', 'rise', 'sink'].includes(
+        key,
+      )
+    ) {
+      if (key === 'view') {
+        view.chase.first = !view.chase.first
+        ui.toast(flight, view.chase.first ? 'Visor' : 'Chase')
+      } else if (key === 'rise' || key === 'sink') input.access(key)
+      else input.action(key)
+      return
+    }
+    // A mid-flight retry keeps the throttle but discards queued taps and turns.
+    input.clear(key === 'retry' && ui.playing)
+    switch (key) {
+      case 'photo':
+        fromPause = ui.screen === 'pause'
+        view.orbit.open(flight, view.chase.camera, view.chase.visor)
+        byId('photo').classList.remove('clean')
+        ui.show('photo')
+        break
+      case 'retry':
+        if (!bookmark) return
+        ui.location = bookmark.location
+        flight.retry(bookmark)
+        starting = 0
+        lastTier = flight.tier
+        view.reset()
+        ui.show('play')
+        ui.guide(flight, false)
+        ui.toast(flight, 'Approach restored', 0.86)
+        break
+      case 'home':
+        ui.location = 0
+        flight.spawn(0)
+        view.reset()
+        ui.show('home')
+        intro = true
+        break
+      case 'start':
+      case 'restart': {
+        const fromTitle = key === 'start' && intro
+        intro = false
+        ui.show('play')
+        sound.unlock()
+        sound.volume(true)
+        flight.spawn(ui.location)
+        view.reset()
+        starting = fromTitle && !options.reduced ? 0.91 : 0
+        lastTier = flight.tier
+        if (ui.location === 0) flight.ignite()
+        ui.guide(flight)
+        break
+      }
+      case 'resume':
+        ui.show('play')
+        break
+      case 'back':
+        ui.back()
+        break
+      case 'pause':
+        ui.canSave = flight.powered
+        ui.show('pause')
+        break
+      case 'settings':
+      case 'controls':
+      case 'locations':
+        ui.show(key)
+        break
+      default:
+        if (key.startsWith('site-')) {
+          ui.location = Number(key.slice(-1))
+          action('restart')
+        }
+        return
+    }
+    if (ui.playing) {
+      canvas.focus({ preventScroll: true })
+      sound.unlock()
+    }
+    sound.volume(ui.playing)
+    last = performance.now()
+    lastDraw = sceneTime
+    accumulator = 0
+    dirty = true
+  }
+  ui.onAction = action
+  flight.cue = (event, power) => {
+    sound.cue(event, power)
+    view.effects.cue(flight, event, power)
+    if (event === 'boom') ui.toast(flight, 'Mach 1')
+    if (event === 'reignite') ui.toast(flight, 'Power restored', 1)
+    if (event === 'land' || (event === 'slam' && flight.phase !== 'off')) ui.toast(flight, 'Touchdown', 1)
+    if (event === 'return') ui.toast(flight, 'Returning to city')
+  }
+  function pause() {
+    input.clear()
+    if (ui.playing) action('pause')
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause()
+  })
+  window.addEventListener('blur', pause)
+  window.addEventListener('resize', () => {
+    view.resize()
+    dirty = true
+  })
+  document.addEventListener('fullscreenchange', () => ui.refresh())
+  canvas.addEventListener('webglcontextlost', (event) => {
+    event.preventDefault()
+    pause()
+    view.lost = true
+    error('Graphics interrupted. Waiting for the browser to restore the view…')
+  })
+  canvas.addEventListener('webglcontextrestored', () => {
+    view.restore()
+    loader.hidden = true
+    dirty = true
+    if (manual) paint()
+  })
+  function paint() {
+    const dt = Math.max(DT, sceneTime - lastDraw)
+    view.draw(intro ? 1 : smooth(0, 0.91, starting), sceneTime, dt, intro || ui.inMenu || view.orbit.active)
+    if (ui.playing) ui.update(flight, view.chase.camera, view.chase.visor, starting > 0.4)
+    dirty = false
+    lastDraw = sceneTime
+    if (first) {
+      first = false
+      void document.fonts.ready.then(() => {
+        loader.hidden = true
+      })
+    }
+  }
+  function simulate(ticks: number) {
+    for (let i = 0; i < ticks; i++) {
+      if (ui.playing) {
+        flight.tick(input.read(ticks - i))
+        if (!options.reduced) view.effects.sample(flight)
+        starting = Math.max(0, starting - DT)
+        if (flight.tier !== lastTier) {
+          lastTier = flight.tier
+          ui.toast(flight, modes[lastTier] + ' mode', 1)
+        }
+      }
+      if (ui.playing || (intro && !ui.inMenu)) {
+        if (intro && !view.still) {
+          flight.time += DT
+          flight.body.play(flight, DT)
+        }
+        sceneTime += DT
+      }
+    }
+    sound.update(flight)
+  }
+  function frame(now: number) {
+    const dt = Math.min(0.12, Math.max(0, (now - last) / 1000))
+    last = now
+    if (!view.lost && !document.hidden) {
+      accumulator += dt
+      const ticks = Math.floor(accumulator / DT)
+      accumulator -= DT * ticks
+      simulate(ticks)
+      if (
+        (dirty ||
+          view.orbit.changed ||
+          ui.playing ||
+          (intro && !view.still && !ui.inMenu && sceneTime - lastDraw >= 1 / 30)) &&
+        view.ready()
+      )
+        paint()
+    }
+    requestAnimationFrame(frame)
+  }
+  function read() {
+    return {
+      screen: ui.screen,
+      phase: flight.phase,
+      age: flight.time,
+      p: flight.p.toArray(),
+      v: flight.v.toArray(),
+      speed: flight.speed,
+      thrust: flight.thrust,
+      heading: flight.yaw,
+      pitch: flight.pitch,
+      bank: flight.bank,
+      roll: flight.roll,
+      altitude: flight.altitude,
+      height: flight.height,
+      view: view.chase.visor ? 'visor' : 'chase',
+      tier: flight.tier,
+      lost: view.lost,
+      stats: view.stats,
+      mobile: ui.mobile,
+      location: ui.location,
+    }
+  }
+  if (qa) {
+    Object.assign(window, {
+      skyfly: {
+        read,
+        advance: (seconds: number, render = true) => {
+          if (!manual) throw Error('Manual mode required')
+          simulate(Math.round(seconds / DT))
+          if (render) paint()
+          return read()
+        },
+        flight,
+        view,
+      },
+    })
+  }
+  ui.location = 0
+  paint()
+  last = performance.now()
+  if (!manual) requestAnimationFrame(frame)
+}
+boot().catch((e) => {
+  console.error(e)
+  error(e instanceof Error ? e.message : 'Skyfly could not load. Refresh to try again.')
+})

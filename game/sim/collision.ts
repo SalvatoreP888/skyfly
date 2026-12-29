@@ -1,0 +1,152 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import { Vector3 } from 'three'
+import { City, SEA } from './city'
+import { clamp } from './math'
+
+const identity = { x: 0, y: 0, z: 0, w: 1 }
+export const HALF = 0.96
+const skin = 0.012
+export const stand = HALF + skin
+
+/** Static scene. Sweep the entire displacement (up to 25m per step in the stratosphere). */
+export class Collision {
+  private world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+  private suit = new RAPIER.Cuboid(0.435, HALF, 0.435)
+  private camera = new RAPIER.Ball(0.185)
+  private down = { x: 0, y: -1, z: 0 }
+  private heading = new Vector3()
+  private normal = new Vector3()
+  private highest = -Infinity
+  readonly wall = new Vector3()
+  private ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, this.down)
+  constructor(city: City) {
+    for (const t of [...city.towers, ...city.land, ...city.bridge]) {
+      this.highest = Math.max(this.highest, t.top)
+      this.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(t.w / 2, (t.top - t.bottom) / 2, t.d / 2).setTranslation(
+          t.x,
+          (t.top + t.bottom) / 2,
+          t.z,
+        ),
+      )
+    }
+    this.world.updateSceneQueries()
+  }
+  dispose() {
+    this.world.free()
+  }
+  floor(p: Vector3) {
+    this.ray.origin = p
+    const hit = this.world.castRay(this.ray, p.y - SEA + 1, true)
+    return hit ? p.y - hit.toi : SEA
+  }
+  wallDistance(p: Vector3, outward: Vector3) {
+    const direction = this.heading.copy(outward).negate()
+    return this.world.castShape(p, identity, direction, this.suit, 6, false)?.toi ?? Infinity
+  }
+  // Get a small collision neighborhood for articulated motion, in coordinates relative to p.
+  nearby(p: Vector3, radius: number) {
+    const shapes: { center: Vector3; half: Vector3 }[] = []
+    const edges = { x: radius, y: radius, z: radius }
+    this.world.collidersWithAabbIntersectingAabb(p, edges, (c) => {
+      const h = c.halfExtents(),
+        pos = c.translation()
+      const center = new Vector3().copy(pos).sub(p)
+      const lo = center.clone().sub(h).clampScalar(-radius, radius)
+      const hi = center.clone().add(h).clampScalar(-radius, radius)
+      const half = new Vector3().subVectors(hi, lo).multiplyScalar(0.5)
+      if (Math.min(half.x, half.y, half.z) > 0.001) shapes.push({ center: lo.add(half), half })
+      return true
+    })
+    return shapes
+  }
+  recover(p: Vector3) {
+    // Rebuild the upright volume around the limp hip. Use uncut bounds so a
+    // point centered in a solid always has a definite way out, even in a seam.
+    const half = { x: 0.46, y: stand, z: 0.46 }
+    const low = SEA + stand + 1.5
+    p.y = Math.max(p.y, low)
+    const start = p.clone()
+    let top = p.y
+    const correction = new Vector3()
+    for (let i = 0; i < 12; i++) {
+      let distance = 0
+      this.world.collidersWithAabbIntersectingAabb(p, half, (c) => {
+        const h = c.halfExtents(),
+          a = c.translation()
+        const x = h.x + half.x - Math.abs(p.x - a.x)
+        const y = h.y + half.y - Math.abs(p.y - a.y)
+        const z = h.z + half.z - Math.abs(p.z - a.z)
+        if (Math.min(x, y, z) < 1e-5) return true
+        top = Math.max(top, a.y + h.y + stand)
+        // Never push below sea level, or back and forth across stacked floor seams.
+        const down = p.y < a.y && a.y - h.y - stand >= low
+        const dy = down ? y : a.y + h.y + stand - p.y
+        const d = Math.min(x, dy, z)
+        if (d > distance) {
+          distance = d
+          if (d === dy) correction.set(0, down ? -dy : dy, 0)
+          else if (d === x) correction.set(p.x < a.x ? -x : x, 0, 0)
+          else correction.set(0, 0, p.z < a.z ? -z : z)
+        }
+        return true
+      })
+      if (distance === 0) return
+      if (i >= 5) {
+        // Degenerate deep overlap. Ascend through each layer at the original x and z.
+        p.copy(start)
+        p.y = top
+      } else p.add(correction)
+    }
+    p.y = this.highest + stand
+  }
+  cameraFraction(anchor: Vector3, target: Vector3) {
+    if (Math.min(anchor.y, target.y) > this.highest + 0.2) return 1
+    const delta = this.heading.subVectors(target, anchor)
+    const h = this.world.castShape(anchor, identity, delta, this.camera, 1, true)
+    return h ? Math.max(0, h.toi - 0.025) : 1
+  }
+  move(p: Vector3, v: Vector3, dt: number, walking: boolean) {
+    let grounded = false,
+      landing = 0,
+      impact = 0
+    if (Math.min(p.y, p.y + dt * v.y) - stand > this.highest) {
+      p.addScaledVector(v, dt)
+      return { grounded, landing, impact }
+    }
+    // The small downward probe keeps feet planted without accumulating vertical speed.
+    if (walking) v.y = -3
+    let time = dt
+    for (let i = 0; i < 4 && time > 1e-7; i++) {
+      if (v.lengthSq() < 1e-9) break
+      const h = this.world.castShape(p, identity, v, this.suit, time, false)
+      if (!h) {
+        p.addScaledVector(v, time)
+        break
+      }
+      p.addScaledVector(v, clamp(h.toi, 0, time))
+      time -= h.toi
+      const n = this.normal.copy(h.normal1)
+      // Every proxy is axis-aligned. Snap edge normals to avoid climbing a wall on a glancing hit.
+      const ax = Math.abs(n.x),
+        ay = Math.abs(n.y),
+        az = Math.abs(n.z)
+      if (ay >= ax && ay >= az) n.set(0, Math.sign(n.y), 0)
+      else if (ax >= az) n.set(Math.sign(n.x), 0, 0)
+      else n.set(0, 0, Math.sign(n.z))
+      const incoming = Math.max(0, -v.dot(n))
+      p.addScaledVector(n, skin)
+      if (n.y > 0) {
+        grounded = true
+        landing = Math.max(landing, incoming)
+      } else if (incoming > impact) {
+        impact = incoming
+        this.wall.copy(n)
+      }
+      const rebound = n.y === 0 && incoming > 18 ? Math.min(12, incoming * 0.19) : 0
+      v.addScaledVector(n, incoming + rebound)
+    }
+    if (walking && !grounded) v.y = 0
+    return { grounded, landing, impact }
+  }
+}

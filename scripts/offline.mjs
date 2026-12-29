@@ -3,16 +3,19 @@
 import { notices } from './notices.mjs'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 const read = (file) => readFileSync(file, 'utf8')
-let html = read('dist/index.html'),
+const legacy = process.argv.includes('--sunward')
+const folder = legacy ? 'verification/sunward' : 'dist'
+const page = legacy ? 'sunward.html' : 'index.html'
+let html = read(folder + '/' + page),
   js = ''
 html = html
   .replace(/<script\b[^>]*src="\.\/([^"]+)"[^>]*><\/script>/g, (_, src) => {
-    js = read('dist/' + src)
+    js = read(folder + '/' + src)
     return ''
   })
   .replace(
     /<link\b[^>]*href="\.\/([^"]+\.css)"[^>]*>/g,
-    (_, src) => '<style>' + read('dist/' + src) + '</style>',
+    (_, src) => '<style>' + read(folder + '/' + src) + '</style>',
   )
 if (!js || !html.includes('<style>') || /import\.meta/.test(js)) throw Error('Unexpected Vite output')
 html = html.replace(
@@ -25,6 +28,6 @@ html = html.replace(
     '\n-->\n</body>',
 )
 mkdirSync('releases', { recursive: true })
-writeFileSync('dist/index.html', html)
-writeFileSync('releases/Sunward.html', html)
+writeFileSync(folder + '/' + page, html)
+writeFileSync(legacy ? 'releases/Sunward.html' : 'releases/Skyfly.html', html)
 console.log('Standalone build', Buffer.byteLength(html), 'bytes')

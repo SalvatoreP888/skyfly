@@ -1,0 +1,630 @@
+import { Performer } from './pose'
+import { strideLength } from './footwork'
+import { Ragdoll } from './ragdoll'
+import { Vector3 } from 'three'
+import { City, SEA, starts, surfaceGravity } from './city'
+import { Collision, stand } from './collision'
+import { clamp, damp, mix, PI, smooth, TAU, wrap } from './math'
+
+export const DT = 1 / 120
+export const ceiling = 86000
+export const edge = 20000
+export const modes = ['Street', 'Sonic', 'Stratos']
+export type Phase = 'walk' | 'jump' | 'fly' | 'fall' | 'off'
+export type Controls = {
+  forward: number
+  side: number
+  yaw: number
+  pitch: number
+  rise: boolean
+  sink: boolean
+  boost: boolean
+  brake: boolean
+  cut: boolean
+  roll: number
+  mode: number
+}
+export const neutral = (): Controls => ({
+  forward: 0,
+  side: 0,
+  yaw: 0,
+  pitch: 0,
+  rise: false,
+  sink: false,
+  boost: false,
+  brake: false,
+  cut: false,
+  roll: 0,
+  mode: -1,
+})
+export type Approach = {
+  p: Vector3
+  v: Vector3
+  yaw: number
+  pitch: number
+  bodyYaw: number
+  bank: number
+  tier: number
+  thrust: number
+  burn: number
+  location: number
+}
+export type Cue =
+  | 'jump'
+  | 'launch'
+  | 'land'
+  | 'slam'
+  | 'scrape'
+  | 'boom'
+  | 'cut'
+  | 'roll'
+  | 'reignite'
+  | 'splash'
+  | 'brake'
+  | 'return'
+  | 'step'
+  | 'skim'
+
+// Rounded US Standard Atmosphere samples: height in m, sound speed in m/s and relative density.
+const air = [
+  [0, 340, 1],
+  [5000, 321, 0.601],
+  [11000, 295, 0.298],
+  [20000, 295, 0.0726],
+  [35000, 308, 0.00691],
+  [47000, 329, 0.00122],
+  [51000, 330, 0.00074],
+  [60000, 315, 0.000253],
+  [71000, 295, 0.0000588],
+  [86000, 274, 0.00000568],
+]
+const temp = new Vector3()
+export class Flight {
+  readonly collision: Collision
+  readonly body = new Performer()
+  private ragdoll?: Ragdoll
+  readonly p = new Vector3()
+  readonly v = new Vector3()
+  readonly accel = new Vector3()
+  readonly aim = new Vector3()
+  private oldV = new Vector3()
+  private target = new Vector3()
+  private steerAxis = new Vector3()
+  private steerForce = new Vector3()
+  private steerRate = 0
+  private turnDirection = 1
+  time = 0
+  yaw = 0
+  pitch = 0
+  bodyYaw = 0
+  phase: Phase = 'walk'
+  tier = 0
+  limit = 47
+  private jumpHeld = false
+  private jumpTime = 0
+  private boostLocked = false
+  private riseLocked = false
+  private blocked = new Vector3()
+  density = 1
+  soundSpeed = 340
+  private lastStep = 0
+  private sonic = false
+  private airborneTime = 0
+  private launching = 0
+  private lastBrake = false
+  private brakeLock = false
+  private wasSinking = false
+  private rollTime = 0
+  private rollSide = 1
+  private hoverDelay = 0
+  roll = 0
+  bank = 0
+  horizontal = 0
+  speed = 0
+  mach = 0
+  thrust = 0
+  burn = 0
+  stride = 0
+  running = 0
+  launch = 0
+  land = 0
+  slam = 0
+  impact = 0
+  boom = 0
+  braking = 0
+  ground = 0
+  overWater = false
+  returning = false
+  cue: (event: Cue, strength: number) => void = () => {}
+  constructor(public readonly city: City) {
+    this.collision = new Collision(city)
+    this.spawn(0)
+  }
+  get powered() {
+    return this.phase === 'fly'
+  }
+  get height() {
+    return Math.max(0, this.p.y - stand - this.ground)
+  }
+  get altitude() {
+    return Math.max(0, this.p.y - stand - SEA)
+  }
+  get moving() {
+    return this.phase === 'walk' && this.horizontal > 0.7
+  }
+  get edgeDistance() {
+    const radius = Math.hypot(this.p.x, this.p.z)
+    const outward = Math.max(0, (this.p.x * this.v.x + this.p.z * this.v.z) / Math.max(radius, 1))
+    return edge - radius - 1.25 * outward
+  }
+  saveApproach(location: number): Approach {
+    return {
+      p: this.p.clone(),
+      v: this.v.clone(),
+      yaw: this.yaw,
+      pitch: this.pitch,
+      bodyYaw: this.bodyYaw,
+      bank: this.bank,
+      tier: this.tier,
+      thrust: this.thrust,
+      burn: this.burn,
+      location,
+    }
+  }
+  retry(mark: Approach) {
+    this.spawn(mark.location)
+    this.p.copy(mark.p)
+    this.v.copy(mark.v)
+    this.speed = this.v.length()
+    this.horizontal = Math.hypot(this.v.x, this.v.z)
+    this.yaw = mark.yaw
+    this.bodyYaw = mark.bodyYaw
+    this.pitch = mark.pitch
+    this.bank = mark.bank
+    this.tier = mark.tier
+    this.burn = mark.burn
+    this.thrust = mark.thrust
+    this.phase = 'fly'
+    this.ground = this.collision.floor(this.p)
+    this.overWater = this.ground < SEA + 0.03
+    this.air()
+    this.mach = this.speed / this.soundSpeed
+    this.sonic = this.mach >= 1
+    this.limit = this.topSpeed(this.tier)
+    this.face()
+    this.body.reset(this)
+  }
+  spawn(index: number) {
+    this.ragdoll?.dispose()
+    this.ragdoll = undefined
+    const s = starts[index] ?? starts[0]
+    this.p.set(s.x, s.y + stand, s.z)
+    this.v.set(0, 0, 0)
+    this.accel.set(0, 0, 0)
+    this.yaw = this.bodyYaw = s.yaw
+    this.pitch = s.pitch
+    this.phase = s.airborne ? 'fly' : 'walk'
+    this.ground = this.collision.floor(this.p)
+    this.overWater = this.ground < SEA + 0.03
+    this.tier = index === 4 ? 2 : 0
+    this.air()
+    this.limit = this.topSpeed(this.tier)
+    this.steerRate = 0
+    this.turnDirection = 1
+    this.speed = this.horizontal = this.mach = this.burn = this.running = this.roll = this.bank = 0
+    this.rollTime =
+      this.launching =
+      this.launch =
+      this.stride =
+      this.lastStep =
+      this.land =
+      this.slam =
+      this.impact =
+      this.boom =
+      this.braking =
+        0
+    this.airborneTime = this.jumpTime = this.hoverDelay = 0
+    this.blocked.setScalar(0)
+    this.riseLocked =
+      this.boostLocked =
+      this.sonic =
+      this.jumpHeld =
+      this.returning =
+      this.lastBrake =
+      this.brakeLock =
+      this.wasSinking =
+        false
+    this.thrust = s.airborne ? 0.36 : 0
+    this.face()
+    this.body.reset(this)
+  }
+  ignite() {
+    if (this.ragdoll) {
+      this.ragdoll.dispose()
+      this.ragdoll = undefined
+      this.collision.recover(this.p)
+      this.body.fromRagdoll(this)
+      this.v.multiplyScalar(0.84)
+      if (this.p.y - this.ground < 2) this.v.y = Math.max(this.v.y, 6)
+      this.bodyYaw = this.yaw
+      this.blocked.setScalar(0)
+    }
+    if (this.powered) return
+    const takeoff = this.phase === 'walk' || (this.phase === 'jump' && this.airborneTime < 0.48)
+    this.phase = 'fly'
+    this.launch = 1
+    this.land = this.slam = 0
+    this.launching = takeoff ? 0.36 : 0
+    if (takeoff) this.v.y = Math.max(4, this.v.y)
+    this.cue(takeoff ? 'launch' : 'reignite', 1)
+  }
+  private air() {
+    const h = this.altitude
+    let i = 1
+    while (i < air.length - 1 && air[i][0] < h) i++
+    const a = air[i - 1],
+      b = air[i],
+      s = clamp((h - a[0]) / (b[0] - a[0]))
+    this.density = a[2] * Math.pow(b[2] / a[2], s)
+    this.soundSpeed = mix(a[1], b[1], s)
+  }
+  private face() {
+    const c = Math.cos(this.pitch)
+    this.aim.set(Math.sin(this.yaw) * c, Math.sin(this.pitch), -Math.cos(this.yaw) * c)
+  }
+  private topSpeed(gear: number) {
+    if (gear === 0) return 47
+    if (gear === 1) return 456
+    // Stratos opens up as the air thins. q = 1/2 rho v², with an arcade
+    // target of 320 kPa and a separate limit near the tops of buildings.
+    return Math.min(
+      mix(470, 2680, smooth(350, 2300, this.altitude)),
+      Math.sqrt(640000 / (1.225 * this.density)),
+    )
+  }
+  private free(dt: number, c: Controls) {
+    const v = this.v
+    const density = this.density
+    const drag = density * (this.phase === 'fall' ? 0.0017 : 0.0004) * this.speed
+    v.multiplyScalar(1 / (1 + drag * dt))
+    v.y -= surfaceGravity(this.p.y) * dt
+    const steer = this.phase === 'fall' ? 10 : 6
+    const f = c.forward * steer * dt,
+      h = c.side * steer * dt
+    v.x += f * Math.sin(this.yaw) + h * Math.cos(this.yaw)
+    v.z += -f * Math.cos(this.yaw) + h * Math.sin(this.yaw)
+  }
+  private walk(dt: number, c: Controls) {
+    const magnitude = Math.hypot(c.forward, c.side)
+    const speed = (c.boost ? 8.6 : 3.7) / Math.max(1, magnitude)
+    const f = c.forward * speed,
+      s = c.side * speed
+    const x = f * Math.sin(this.yaw) + s * Math.cos(this.yaw),
+      z = -f * Math.cos(this.yaw) + s * Math.sin(this.yaw)
+    this.v.x = damp(this.v.x, x, 13, dt)
+    this.v.z = damp(this.v.z, z, 13, dt)
+    if (magnitude > 0.1) this.bodyYaw += wrap(Math.atan2(x, -z) - this.bodyYaw) * (1 - Math.exp(-15 * dt))
+  }
+  private fly(dt: number, c: Controls) {
+    const v = this.v
+    const vertical = Number(c.rise) - Number(c.sink)
+    // Back is initially a positive braking command. Holding it will not launch the player backwards.
+    if (c.forward < -0.2 && this.speed > 16 && v.dot(this.aim) > -3) this.brakeLock = true
+    else if (c.forward >= -0.1) this.brakeLock = false
+    const braking = c.brake || this.brakeLock
+    if (braking && !this.lastBrake && this.speed > 12) this.cue('brake', clamp(this.speed / 110))
+    this.lastBrake = braking
+    const boosted = c.boost && !this.boostLocked && !braking
+    const gear = boosted ? Math.max(1, this.tier) : this.tier
+    const maxSpeed = this.topSpeed(gear)
+    this.limit = maxSpeed
+    const liftSpeed = gear === 0 ? (vertical > 0 ? 26 : 34) : gear === 1 ? 260 : maxSpeed
+    let forward = boosted && c.forward >= 0 && vertical === 0 ? 1 : c.forward
+    if (this.launching > 0 && forward < 0) forward = 0
+    const target = this.target.copy(this.aim).multiplyScalar(forward > 0 ? forward * maxSpeed : forward * 12)
+    // Strafing at a hover. At speed A/D carve into the turn instead.
+    const lateral = c.side * mix(24, 9, smooth(15, 47, this.horizontal))
+    target.x += Math.cos(this.yaw) * lateral
+    target.z += Math.sin(this.yaw) * lateral
+    target.y += vertical * liftSpeed
+    if (vertical !== 0 && forward <= 0 && gear > 0) target.y = vertical * liftSpeed
+    target.clampLength(0, maxSpeed)
+    if (braking) target.set(0, 0, 0)
+    if (this.returning && !braking) {
+      const speed = Math.max(50, Math.hypot(target.x, target.z))
+      target.x = Math.sin(this.yaw) * speed
+      target.z = -Math.cos(this.yaw) * speed
+      target.clampLength(0, maxSpeed)
+    }
+    if (this.launching > 0) {
+      target.y = Math.max(20, target.y)
+      this.launching -= dt
+    }
+    if (this.blocked.lengthSq() > 0) {
+      const push = target.dot(this.blocked)
+      const gap = this.collision.wallDistance(this.p, this.blocked)
+      if (push >= 0 || !Number.isFinite(gap)) this.blocked.setScalar(0)
+      else
+        target.addScaledVector(
+          this.blocked,
+          Math.max(0, -push - Math.min(7, Math.sqrt(65 * Math.max(0, gap - 0.022)))),
+        )
+    }
+    // Ease out of a dive for a low pass. An explicit descent command always allows landing.
+    if (!c.sink && this.ground > SEA + 0.02 && this.height < 3 && target.y < 0 && this.horizontal > 12) {
+      target.y *= smooth(0.7, 3, this.height)
+    }
+    // Cut power during a climb and inertia can carry the pilot above the
+    // powered ceiling. Fly back to it on restart without snapping position.
+    if (this.p.y > ceiling - 6000) {
+      const climbLimit = Math.max(-maxSpeed, (ceiling - this.p.y) * 0.64)
+      target.y = Math.min(target.y, climbLimit)
+      target.clampLength(0, maxSpeed)
+    }
+    // An assisted velocity controller requests thrust. The acceleration budget grows with
+    // dynamic pressure and mode, while aerodynamic losses fall off with air density.
+    const g = surfaceGravity(this.p.y)
+    const drag = 0.00042 * this.density * this.speed
+    const idle = target.lengthSq() < 0.01
+    const fast = Math.max(maxSpeed * (idle ? 0 : 1), this.speed)
+    const power = clamp((fast - 47) / 409)
+    const rocket = clamp((fast - 455) / 2000)
+    const blend = braking ? 9 : idle ? 4.2 : mix(5.6, 2.9, power)
+    const force = temp.subVectors(target, v).multiplyScalar(blend)
+    force.addScaledVector(v, drag * 0.78)
+    let capacity = 66 + power * 186 + rocket * 1100
+    if (this.launching > 0) capacity += 45
+    capacity = Math.max(capacity, 1.55 * (this.speed - maxSpeed))
+    if (idle) capacity = Math.max(capacity, this.speed * (braking ? 4.2 : 1.72))
+    if (braking) capacity = Math.max(capacity, 152)
+    force.clampLength(0, capacity)
+    // At speed, carve along an arc. Subtracting velocity vectors alone takes
+    // a shortcut through zero speed when the pilot turns back 180 degrees.
+    const aimSpeed = target.length()
+    const guidance = smooth(8, 24, this.speed) * smooth(7, 18, aimSpeed)
+    if (guidance > 0 && (forward > 0 || this.returning) && !this.blocked.lengthSq()) {
+      const axis = this.steerAxis.crossVectors(v, target)
+      const angle = Math.atan2(axis.length(), v.dot(target))
+      if (axis.lengthSq() < 1e-8) axis.set(0, -this.turnDirection, 0)
+      else axis.normalize()
+      const maxTurn = mix(3.9, 2, power) - 0.3 * rocket
+      this.steerRate = Math.min(
+        (maxTurn * dt) / 0.075 + this.steerRate,
+        maxTurn,
+        blend * Math.sin(Math.min(PI / 2, angle)),
+      )
+      const turn = Math.min(angle, dt * this.steerRate)
+      // A small induced loss in a hard turn gives the pilot a reason to roll out.
+      const goal = aimSpeed * (1 - 0.085 * (this.steerRate / maxTurn) ** 2)
+      const along = clamp((goal - this.speed) * blend + this.speed * drag * 0.78, -capacity, capacity)
+      const drive = this.steerForce
+        .copy(v)
+        .applyAxisAngle(axis, turn)
+        .setLength(Math.max(0, this.speed + along * dt))
+        .sub(v)
+        .multiplyScalar(1 / dt)
+      force.lerp(drive, guidance)
+    } else this.steerRate = 0
+    force.y += g
+    const desiredBurn = gear > 0 && !idle && !braking ? 1 : 0
+    this.burn = damp(this.burn, desiredBurn, 6, dt)
+    const demand = clamp(0.27 + (force.length() / capacity) * 0.55 + this.speed / 170)
+    this.thrust = damp(this.thrust, demand, 10, dt)
+    v.addScaledVector(force, dt)
+    v.y -= g * dt
+    v.multiplyScalar(1 / (1 + drag * dt))
+    if (idle && v.lengthSq() < 0.0004) v.set(0, 0, 0)
+    const stopping = this.speed > 4 && idle
+    this.braking = damp(this.braking, stopping ? (braking ? 1 : 0.72) : 0, stopping ? 14 : 5, dt)
+    const heading = this.horizontal > 10 ? Math.atan2(v.x, -v.z) : this.yaw
+    const direction = wrap(heading - this.yaw)
+    this.bodyYaw += wrap(this.yaw + direction * 0.43 - this.bodyYaw) * (1 - Math.exp(-10 * dt))
+  }
+  tick(c: Controls, dt = DT) {
+    this.time += dt
+    const oldYaw = this.yaw
+    const carve = this.powered
+      ? c.side *
+        mix(0, 1.54, smooth(8, 34, this.v.dot(this.aim))) *
+        mix(1, 0.52, smooth(110, 450, this.speed))
+      : 0
+    let delta = c.yaw + carve * dt
+    if (this.returning && !c.brake && !c.cut && c.forward >= 0)
+      delta = clamp(wrap(Math.atan2(-this.p.x, this.p.z) - this.yaw), -1.65 * dt, 1.65 * dt)
+    this.yaw = wrap(this.yaw + delta)
+    if (Math.abs(delta) > 0.00001) this.turnDirection = Math.sign(delta)
+    this.pitch = clamp(this.pitch + c.pitch, -1.552, 1.552)
+    this.face()
+    if (c.mode >= 0) this.tier = c.mode % 3
+    if (!c.boost) this.boostLocked = false
+    if (!c.rise) this.riseLocked = false
+    const first = c.rise && !this.jumpHeld
+    if (this.ragdoll && (c.cut || first)) {
+      this.ignite()
+    } else if (c.cut && !this.ragdoll) {
+      this.phase = 'off'
+      this.ragdoll = new Ragdoll(
+        this.collision,
+        this.body.pose,
+        this.body.last,
+        this.p,
+        this.v,
+        this.bank,
+        dt,
+      )
+      this.returning = false
+      this.thrust =
+        this.burn =
+        this.braking =
+        this.launching =
+        this.launch =
+        this.rollTime =
+        this.roll =
+        this.bank =
+        this.steerRate =
+          0
+      this.boostLocked = c.boost
+      this.riseLocked = c.rise
+      this.cue('cut', 1)
+    }
+    if (this.ragdoll) {
+      this.jumpHeld = c.rise
+      this.ground = this.p.y > 600 ? SEA : this.collision.floor(this.p)
+      this.overWater = this.p.y <= 600 && this.ground < SEA + 0.03
+      this.body.captureRagdoll()
+      const hit = this.ragdoll.step(dt, this.p, this.v, this.body.pose, this.density)
+      if (hit > 0) {
+        this.impact = clamp(hit / 34, 0.25, 1)
+        this.cue(this.overWater && this.height < 2 ? 'splash' : 'slam', this.impact)
+      }
+      this.air()
+      this.speed = this.v.length()
+      this.horizontal = Math.hypot(this.v.x, this.v.z)
+      this.mach = this.speed / this.soundSpeed
+      this.impact = Math.max(0, this.impact - dt * 1.65)
+      this.boom = Math.max(0, this.boom - dt * 1.24)
+      this.accel.setScalar(0)
+      return
+    }
+    const jumped = this.phase === 'walk' && first
+    if (jumped) {
+      this.phase = 'jump'
+      this.v.y = 6.25
+      this.airborneTime = 0
+      this.cue('jump', 1)
+    }
+    this.jumpTime = c.rise ? this.jumpTime + dt : 0
+    this.jumpHeld = c.rise
+    if (this.phase === 'fall' || this.phase === 'jump') {
+      if (!jumped && !this.riseLocked && (first || this.jumpTime > 0.185)) this.ignite()
+      else if (this.phase === 'jump' && this.airborneTime > 1.35) this.phase = 'fall'
+    }
+    if (c.roll && this.powered && !this.rollTime) {
+      this.rollTime = 0.68
+      this.rollSide = Math.sign(c.roll)
+      this.cue('roll', 1)
+    }
+    this.oldV.copy(this.v)
+    const walking = this.phase === 'walk'
+    if (walking) this.walk(dt, c)
+    else if (this.powered) this.fly(dt, c)
+    else this.free(dt, c)
+    if (!this.powered) {
+      this.thrust = damp(this.thrust, 0, 11, dt)
+      this.burn = damp(this.burn, 0, 8, dt)
+      this.braking = damp(this.braking, 0, 9, dt)
+    }
+    if (!walking) this.airborneTime += dt
+    const fromX = this.p.x,
+      fromZ = this.p.z
+    const contact = this.collision.move(this.p, this.v, dt, walking)
+    this.ground = this.p.y > 600 ? SEA : this.collision.floor(this.p)
+    this.overWater = this.p.y <= 600 && this.ground < SEA + 0.03
+    if (
+      walking &&
+      !this.overWater &&
+      Math.abs(this.p.y - this.ground - stand) < 0.055 &&
+      this.p.y > this.ground + 0.8
+    ) {
+      // A fast horizontal sweep along a street can miss its 25 mm support probe.
+      this.p.y = this.ground + stand
+      this.v.y = 0
+      contact.grounded = true
+    }
+    if (contact.grounded) {
+      if (walking) {
+        const distance = Math.hypot(this.p.x - fromX, this.p.z - fromZ)
+        this.stride += (distance * TAU) / strideLength(distance / dt)
+        if (this.stride >= this.lastStep + PI) {
+          this.lastStep += PI
+          this.cue('step', clamp(this.horizontal / 6))
+        }
+      }
+      if (!this.overWater && this.height < 0.45 && this.p.y > this.ground + 0.78)
+        this.p.y = this.ground + stand
+      if (!walking) {
+        if (this.powered && !c.sink && this.horizontal > 12 && contact.landing < 22) {
+          this.v.y = 4
+          if (this.hoverDelay <= 0) this.cue('skim', 0.5)
+          this.hoverDelay = 0.5
+        } else {
+          this.land = 1
+          this.slam = smooth(7, 33, contact.landing)
+          this.cue(this.slam > 0.4 ? 'slam' : 'land', clamp(contact.landing / 26, 0.23, 1))
+          this.phase = 'walk'
+          this.v.multiplyScalar(0.17).clampLength(0, 7)
+          this.rollTime = this.roll = 0
+        }
+      }
+    } else if (walking) {
+      this.phase = 'jump'
+      this.airborneTime = 0
+    }
+    if (contact.impact > 0) {
+      this.blocked.copy(this.collision.wall)
+      this.steerRate = 0
+    }
+    if (contact.impact > 12 && this.impact < 0.5) {
+      this.impact = 1
+      this.cue('scrape', clamp(contact.impact / 65, 0.4))
+    }
+    if (this.overWater && this.height < 1.5) {
+      if (!this.powered || (this.v.y < -6 && !this.wasSinking)) this.cue('splash', 1)
+      this.wasSinking = true
+      this.phase = 'fly'
+      this.p.y = SEA + stand + 1.5
+      this.v.y = Math.max(this.v.y, 0)
+    } else if (this.height > 2) this.wasSinking = false
+    const inward = this.p.x * this.v.x + this.p.z * this.v.z < 0
+    if (!this.returning && this.edgeDistance < 0 && !inward && this.horizontal > 1 && !c.brake) {
+      this.returning = true
+      this.ignite()
+      this.cue('return', 1)
+    } else if (
+      this.returning &&
+      (this.horizontal < 1 ||
+        (inward &&
+          this.edgeDistance > 200 &&
+          Math.abs(wrap(Math.atan2(-this.p.x, this.p.z) - this.yaw)) < 0.08))
+    )
+      this.returning = false
+    this.speed = this.v.length()
+    this.horizontal = Math.hypot(this.v.x, this.v.z)
+    this.air()
+    this.mach = this.speed / this.soundSpeed
+    if (this.mach >= 1 && !this.sonic) {
+      this.sonic = true
+      this.boom = 1
+      this.cue('boom', 1)
+    } else if (this.mach < 0.92) this.sonic = false
+    this.accel.lerp(
+      temp
+        .subVectors(this.v, this.oldV)
+        .multiplyScalar(1 / dt)
+        .clampLength(0, 260),
+      1 - Math.exp(-7 * dt),
+    )
+    const side = Math.cos(this.yaw) * this.accel.x + Math.sin(this.yaw) * this.accel.z
+    const turn = clamp(wrap(this.yaw - oldYaw) / dt, -2.3, 2.3)
+    this.bank = damp(
+      this.bank,
+      this.powered ? clamp(side * 0.009 + turn * 0.29 + c.side * 0.14, -1.1, 1.1) : 0,
+      5.7,
+      dt,
+    )
+    this.rollTime = clamp(this.rollTime - dt, 0, 0.68)
+    this.roll = this.rollTime ? this.rollSide * TAU * smooth(0, 0.68, 0.68 - this.rollTime) : 0
+    this.running = damp(this.running, walking ? smooth(0.1, 3.6, this.horizontal) : 0, 14, dt)
+    this.hoverDelay -= dt
+    this.launch = Math.max(0, this.launch - dt * 1.6)
+    this.land = Math.max(0, this.land - dt * 2.6)
+    this.slam = Math.max(0, this.slam - dt * 1.45)
+    this.impact = Math.max(0, this.impact - dt * 1.75)
+    this.boom = Math.max(0, this.boom - dt * 1.24)
+    this.body.play(this, dt)
+  }
+  dispose() {
+    this.collision.dispose()
+    this.ragdoll?.dispose()
+  }
+}

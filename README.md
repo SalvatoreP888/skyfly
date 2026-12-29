@@ -1,101 +1,107 @@
-# Sunward · Aster Isles
+# Skyfly
 
-A civilian flying game built with Three.js and TypeScript. Start above the harbor in the Swift S4, take a Petrel P7 off one of three runways, light the afterburner in the Kestrel J2 jet racer, or strap into the Halcyon H1 powered flight suit - hover, glide thrusters-off, brake with a palms-forward blast, land anywhere and fire a supersonic boost dash. The 32.768 km square map wraps at the open ocean. Fly freely, practice landings, race the 14 gates of the Channel Run — or hold a high-alpha cobra in the jet.
+**[Play Skyfly on GitHub Pages](https://salvatorep888.github.io/skyfly/)** · [Controls](#first-flight) · [Flight research](docs/SKYFLY_RESEARCH.md)
 
-![The Swift over the harbor in golden light](docs/flight.png)
+A browser flight sandbox about learning what a powered suit can do. Run down an avenue, lift off from a roof, dive from the stratosphere or skim a river. Switch off every thruster in midair and let the suit tumble. There are no missions, weapons or automatic rescues after a shutdown.
 
-## Play
+![Chase view over Midtown during a flight in the Atlas suit](docs/skyfly.jpg)
 
-Play online at **https://salvatorep888.github.io/skyfly/** (GitHub Pages, rebuilt automatically on every push to `main`), or open the standalone **Sunward.html** in a current desktop browser with WebGL 2. The build also sits at the top of the source archive and works offline. Click **Fly now**, then click the sky once to enable mouse steering. Move right or left to bank, move up or down to pitch, and return to the center to level out. Scroll for power and hold the wheel button to brake. Click again to release the mouse. In the Kestrel J2 jet, full throttle lights the afterburner; hold **Shift** with full power and full climb to hold a high-alpha cobra, then release to recover. In the Halcyon H1 suit, steering with the mouse flies where you point; **W/S** climbs and sinks, **↑/↓** and **←/→** fly and strafe, **Space** brakes, **Shift** (with forward input) fires the supersonic boost dash, **X** cuts the lifters into free fall, and **Z** switches the stabilizer off for manual flight and back on. The full suit bindings are in [PILOT.md](PILOT.md).
+## First flight
 
-[Flight controls and landing tips](PILOT.md) · [Verification notes](docs/VERIFICATION.md)
+**Midtown** begins with a rooftop launch. Hold **W** and drag the view toward a gap. Release to hover. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Tap the power symbol to cut or restart.
 
-| Swift S4 cockpit | Petrel P7 in daylight |
+**East River** is a good place to practice. Fly straight to pass under the first bridge, hold climb for two seconds to pass over it in Street mode, or descend to throw a wake across the water. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
+
+| Action | Keyboard and mouse | Touch |
+| --- | --- | --- |
+| Move on foot or fly | W A S D | Floating stick in the lower left |
+| Aim | Drag or arrow keys | Drag the sky |
+| Jump or launch from the ground | Tap or hold Space | Tap or hold the up arrow |
+| Climb or descend | Space or C | Up or down arrow |
+| Sprint or boost | Hold Shift | Full stick on foot, select Sonic in flight |
+| Brake | B or S at speed | Pull the stick back |
+| Roll | Q or E | Roll button |
+| Change speed mode | 1, 2, 3 or F | Tap the speed mode |
+| Cut power or restart | X | Power button |
+| Visor or chase view | V | Camera button |
+| Restart at the selected location | R | Pause → Restart |
+| Save or retry an approach | K or L | Pause → Save or Retry approach |
+| Photo mode | G | Pause → Photo mode |
+| Controls | H | Pause → Controls |
+| Pause | Esc or P | Pause button |
+
+A held brake brings you to a hover. Release it and press back again to reverse. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restart the suit. Save an approach during powered flight to store position, velocity, heading, pitch, bank and speed mode for this session. A retry starts a fresh maneuver from that state.
+
+In photo mode, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. G or Esc exits the camera.
+
+![The same suit tumbling above Midtown with propulsion off](docs/power-off.jpg)
+
+## Choose a starting point
+
+| Start | What to try |
 | --- | --- |
-| ![Forward cockpit with working gauges](docs/cockpit.png) | ![Petrel banking over the channel](docs/petrel.png) |
+| Midtown | Launch, roll and reverse above the roofs. |
+| Park Avenue | Walk, sprint, jump and hold to launch between buildings. |
+| East River | Fly under the suspension bridge and turn back over the water. |
+| Downtown | Start in a hover above the skyline. Try a dive and a last-second brake. |
+| Stratosphere | Start 35 km up with the view aimed down. Hold forward to dive or climb toward 86 km. |
 
-## Develop locally
+**Street** is tuned for tight corners. **Sonic** opens up long runs over water. **Stratos** allows higher speeds as the atmosphere thins. Holding Shift in Street temporarily requests Sonic. When powered, the suit assists your turn back toward the city near the outer flight boundary.
 
-Use Node.js 22.12 or newer and npm. The release was built using Node 24. A network connection is needed for the initial dependency installation.
+Settings control lighting, paint, graphics, look sensitivity, pitch inversion, reduced motion and sound. Preferences use local storage when available. Auto adjusts render resolution. Performance favors simpler surfaces. Cinematic spends more on reflections, detail and resolution. Hardware-accelerated WebGL 2 is recommended. Software WebGL is slow on this scene. On mobile, open the served page in the browser.
+
+## Run and build
+
+Use Node.js 22.12 or newer and npm.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local address printed by Vite. The root `index.html` is the development entry point. To make a fresh offline release, run the following commands.
-
-```sh
-npm test
-npm run build
-```
-
-The build type-checks the TypeScript, bundles the game, then embeds the scripts, fonts, textures, height field and third-party notices in `dist/index.html` and `releases/Sunward.html`. Both files are identical. Progress and preferences use local browser storage when available. The game has no account, hosted backend or analytics dependency.
-
-## Put this project on GitHub
-
-The source archive includes a plain project folder and a Git bundle. Use either one. The bundle preserves the commit history. From the unpacked archive directory, clone it into a new working folder.
-
-```sh
-git clone Sunward.bundle my-sunward
-cd my-sunward
-git remote remove origin
-git status
-```
-
-Create an empty repository in your GitHub account with the visibility you want. Leave the optional initial files unchecked. Substitute your own repository URL in the commands below when you are ready to push.
-
-```sh
-git remote add origin https://github.com/YOUR-ACCOUNT/YOUR-REPOSITORY.git
-git push -u origin main
-```
-
-For a fresh history, use the plain `sunward` folder instead. Run `git init -b main`, `git add .` and `git commit -m "Initial flight game"` there, then add your own remote. No hosting, deployment or publishing step is built into the project.
-
-## Project layout
-
-| Path | What to change |
-| --- | --- |
-| `src/simulation/flight.ts` | Aircraft specifications, air density, lift, drag, trim, throttle, stall behavior, landing checks and the fixed-step clock |
-| `src/simulation/suit.ts` | Halcyon H1 6DOF rigid body, ten-thruster table and allocator, stabilizer-assisted flight (coordinated turns, hover/forward assist, anti-tumble guard), manual mode, free fall, supersonic boost and landing rules |
-| `src/render/suit.ts`, `suitFx.ts`, `suitPose.ts` | Halcyon H1 obsidian-and-gold armour model, procedural pose/IK, thruster VFX and cinematic boost aura |
-| `src/simulation/world.ts` | Terrain decoding, chart wrapping, runway coordinates, ground interpolation and obstacle queries |
-| `src/simulation/course.ts` | Gate locations, swept crossing tests, splits and retry penalties |
-| `src/render/aircraft.ts` | Fuselage stations, wing lofts, paint, trim, transparent canopy, landing gear, propeller or jet nozzle and afterburner |
-| `src/render/view.ts` and `cockpit.ts` | Camera motion, lighting, cockpit geometry and working gauges |
-| `src/render/terrain.ts` and `sky.ts` | Tile detail levels, atmosphere, wave shading and shore reflections |
-| `src/render/scenery.ts`, `grounds.ts`, `woodland.ts` and `airfields.ts` | Landmarks, towns, vegetation, street masks and runways |
-| `src/ui` and `src/style.css` | Input bindings, HUD, map, menus, touch layout and Web Audio |
-| `src/main.ts` | Menus, pause behavior, input dispatch, quality control, simulation and drawing |
-| `scripts` | Offline HTML packaging and optional original terrain and cloud generators |
-| `test` | Repeatable simulation and Chromium tests |
-
-## Reproduce the checks
+Open the address printed by Vite. The root route runs Skyfly.
 
 ```sh
 npm run check
-npx playwright install chromium
-npm run playtest
-npm run screenshots
-npm run benchmark
 ```
 
-The Playwright installation downloads a development browser. An existing Chromium executable can be selected with `CHROME_BIN`. Set `HEADED=1` to run in a visible window or `SWIFT_SHADER=1` for a local software-rendering comparison. Outputs are written to `verification/`. The browser tests launch the self-contained build directly. Build it before running any of them.
+This runs the simulation tests, type-checks the project and builds the release. The self-contained `dist/index.html` and `releases/Skyfly.html` are identical. They embed the renderer, physics WebAssembly, suit, sky, terrain, fonts and notices. Sound effects use Web Audio. There are no runtime service or account requirements. Desktop browsers that permit local HTML can open the downloaded file. The existing Pages workflow publishes `dist` on a push to main.
 
-The optional `?qa` query exposes read-only telemetry. Combining it with `&manual` enables deterministic stepping for the tests. Both paths use the same flight model and collision checks. The mouse route test flies through all 14 gates with Playwright mouse movements. The controller test uses a simulated standard gamepad to fly the Channel Run with both aircraft and the suit. The touch test sends simultaneous contact points through Chromium's input protocol; `test/suit.mjs` exercises the suit's keyboard, mouse-steering, touch, visor, supersonic-dash and stabilizer-toggle paths.
+## Inspect the work
 
-## Simulation and rendering
+- [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Measurements](docs/evidence/skyfly-flight.json) are reproducible with `npm run measure`.
+- [Verification notes](docs/SKYFLY_VERIFICATION.md) cover the standalone build, gameplay, mobile input and known limits.
+- `npm run playtest` exercises the last production build in Chromium. Install a Playwright browser with `npx playwright install chromium` or set `CHROME_BIN` to an existing executable. On CPU-only Linux with system Chromium, use `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
+- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
 
-One physics tick is 1/120 second. Each render callback contributes at most 0.1 seconds, so a stalled tab cannot trigger an unbounded catch-up. The renderer interpolates position and normalized orientation. The coordinate system uses meters, seconds and kilograms, with positive X east, positive Y up and negative Z north.
+| Path | Contents |
+| --- | --- |
+| `game/main.ts` | Boot, fixed-step clock, menus, audio and gameplay transitions |
+| `game/sim/flight.ts` | Assisted velocity control, turn rate, speed envelope and power state |
+| `game/sim/pose.ts`, `footwork.ts`, `ragdoll.ts` | Articulation, stance, two-bone leg solver, physical tumble and recovery |
+| `game/sim/city.ts`, `collision.ts` | Seeded buildings, bridge geometry, sweeps and camera obstruction |
+| `game/view/` | Three.js scene, sky, shaders, city detail, traffic, suit, cameras and effects |
+| `game/ui/`, `game/style.css` | Keyboard, mouse, multitouch, controls, instruments and sound |
+| `game/assets/` | Baked suit, pivot data, cloud light field and distant coastline |
+| `test/skyfly/` | Simulation tests, measurements, browser tests and video capture |
 
-The model resolves aerodynamic and propulsive forces against the actual velocity vector. A coordinated flight-path controller requests incidence and bank with finite response rates and lift limits. Low-speed protection, rotation assistance and an automatic flare keep it accessible. This is a fictional arcade model for play.
+## Regenerate art assets
 
-Terrain meshes use a shared elevation field, five sample spacings, frustum culling and a bounded cache for the closest tiles. Forest draw ranges and the adaptive pixel budget keep distant scenery inexpensive. Only the active aircraft casts into the small moving shadow map. A nonblocking fence limits queued frames while input and physics continue.
+The generated files are included. Only run the following when changing their source. The shell generator uses Blender's Python environment. The cloud and coastal fields use a C++17 compiler with OpenMP and FFmpeg with WebP support. Run from the repository root.
 
-## Regenerate the scenery
+```sh
+mkdir -p verification
+blender -b -t 4 --python-exit-code 1 --python scripts/armor.py
+g++ -std=c++17 -O3 -ffast-math -fopenmp scripts/sky.cpp -o verification/skyfield
+OMP_NUM_THREADS=3 verification/skyfield 4096 > verification/cloud-field.ppm
+ffmpeg -y -i verification/cloud-field.ppm -q:v 94 -compression_level 6 game/assets/cloud-field.webp
+g++ -std=c++17 -O3 -ffast-math -fopenmp scripts/coast.cpp -o verification/coast
+OMP_NUM_THREADS=3 verification/coast 3072 > verification/estuary.ppm
+ffmpeg -y -i verification/estuary.ppm -q:v 81 -compression_level 6 game/assets/estuary.webp
+```
 
-The ordinary build needs only the files already in Git. To change the islands themselves, edit `scripts/relief.cpp`. Run `npm run assets:land` on a system with a C++17 compiler named `g++`, OpenMP and FFmpeg with WebP support. It rebuilds the compressed height field and the two light maps. Match runway changes in both the baker and `src/simulation/world.ts`. The cloud atlas has its own `npm run assets:clouds` command. No external image service or asset download is involved.
+## Previous game and licenses
 
-## Dependencies and rights
+Sunward remains available at `/sunward.html` during development. Its code lives under `src/`. Run `npm run build:sunward` for `releases/Sunward.html` or `npm run test:sunward` for the original simulation tests. The [Sunward pilot guide](PILOT.md) and [earlier verification](docs/VERIFICATION.md) describe that version.
 
-Three.js is distributed under the MIT license. Outfit, Barlow Condensed and IBM Plex Mono are distributed under their bundled font licenses. [Third-party license texts](THIRD_PARTY_NOTICES.txt) are included in the game and the source. The aircraft, island field, interface, scenery and sound synthesis are authored in this project. No public license has been selected for the original game code.
+The suit, city, sky, interface and effects were authored for Skyfly. Three.js is MIT licensed. Rapier uses Apache 2.0. Outfit, Barlow Condensed and IBM Plex Mono ship under their bundled font licenses. [Third-party notices](THIRD_PARTY_NOTICES.txt) are embedded in the release. No public license has been selected for the original game code.

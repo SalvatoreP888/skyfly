@@ -1,0 +1,301 @@
+import { Euler, Quaternion, Vector3 } from 'three'
+import joints from '../assets/pivots.json'
+import { clamp, damp, PI, smooth, wrap } from './math'
+import type { Flight } from './flight'
+import { Foot } from './footwork'
+
+export type Joint = keyof typeof joints
+export const bones = Object.keys(joints) as Joint[]
+const euler = new Euler()
+const q = new Quaternion(),
+  tmp = new Vector3()
+const rest = (name: Joint) => new Vector3().fromArray(joints[name].slice(1) as number[])
+export function poseMap<T>(fn: (name: Joint) => T) {
+  return Object.fromEntries(bones.map((b) => [b, fn(b)])) as Record<Joint, T>
+}
+export const parents = poseMap((name) => joints[name][0] as Joint | null)
+export const offsets = poseMap((name) => {
+  const parent = parents[name]
+  return parent ? rest(name).sub(rest(parent)) : new Vector3(0, 0.017, 0)
+})
+export const makePose = () => poseMap(() => ({ p: new Vector3(), q: new Quaternion() }))
+export type Pose = ReturnType<typeof makePose>
+
+/** A running kinematic pose and the physics rig share identical joint pivots. */
+export class Performer {
+  pose = makePose()
+  readonly last = makePose()
+  private remember() {
+    for (const b of bones) {
+      this.last[b].p.copy(this.pose[b].p)
+      this.last[b].q.copy(this.pose[b].q)
+    }
+  }
+  private initialOffset = new Vector3()
+  readonly recovery = new Vector3()
+  private angular = poseMap(() => new Quaternion())
+  private previous = poseMap(() => new Quaternion())
+  private local = poseMap(() => new Quaternion())
+  private stretch = 0
+  private forward = 0
+  private hover = 0
+  private diving = 0
+  private crouch = 0
+  private bob = 0
+  private settle = 0
+  private swing = 0
+  private palmAim = new Vector3()
+  private palmCorrection = new Quaternion()
+  private rate = 1
+  private update(name: Joint, x: number, y = 0, z = 0, order: Euler['order'] = 'YXZ') {
+    q.setFromEuler(euler.set(x, y, z, order))
+    this.local[name].slerp(q, this.rate)
+  }
+  reset(f: Flight) {
+    this.right.clear()
+    this.left.clear()
+    this.stretch =
+      this.forward =
+      this.hover =
+      this.diving =
+      this.crouch =
+      this.bob =
+      this.settle =
+      this.swing =
+        0
+    this.recovery.setScalar(0)
+    this.play(f, 1, true)
+    this.remember()
+  }
+  captureRagdoll() {
+    for (const b of bones) {
+      const parent = parents[b]
+      const q = this.previous[b]
+      if (parent) q.copy(this.pose[parent].q).invert().multiply(this.pose[b].q)
+      else q.copy(this.pose[b].q)
+    }
+  }
+  fromRagdoll(f: Flight) {
+    for (const b of bones) {
+      const a = parents[b]
+      if (a) this.local[b].copy(this.pose[a].q).invert().multiply(this.pose[b].q)
+      else this.local[b].copy(this.pose[b].q)
+      this.angular[b].copy(this.previous[b]).invert().multiply(this.local[b])
+    }
+    this.bob = 0
+    this.initialOffset.copy(this.pose.hip.p).sub(f.p).sub(offsets.hip)
+    this.recovery.copy(this.initialOffset)
+    this.settle = 1
+  }
+  play(f: Flight, dt: number, instant = false) {
+    this.remember()
+    const t = f.time
+    const stride = f.stride,
+      run = f.running
+    const dash = smooth(3.7, 8.2, f.horizontal)
+    const jump = f.phase === 'jump' ? 1 : 0
+    const lift = f.powered
+    const falling = f.phase === 'fall' ? 1 : 0
+    const flight = lift ? smooth(6, 37, f.v.dot(f.aim)) * (1 - 0.78 * f.braking) : 0
+    this.stretch = damp(this.stretch, flight, flight > this.stretch ? 7.8 : 10, dt)
+    this.hover = damp(this.hover, lift ? 1 : 0, 8, dt)
+    this.diving = damp(this.diving, falling, 5.3, dt)
+    this.crouch = damp(this.crouch, clamp(f.land * 0.33 + f.slam * 1.18), 16, dt)
+    this.settle = Math.max(0, this.settle - dt * 2)
+    if (this.settle > 0) {
+      for (const b of bones) {
+        this.angular[b].slerp(q.identity(), 1 - Math.exp(-24 * dt))
+        this.local[b].multiply(this.angular[b])
+      }
+      this.recovery.copy(this.initialOffset).multiplyScalar(smooth(0.18, 1, this.settle))
+    }
+    this.rate = instant ? 1 : 1 - Math.exp(-23 * smooth(0, 0.51, 1 - this.settle) * dt)
+    const tuck = this.stretch
+    const wind = this.diving
+    const twist = wrap(f.yaw - f.bodyYaw)
+    const lean = clamp((f.accel.x * Math.sin(f.yaw) - f.accel.z * Math.cos(f.yaw)) * 0.005, -0.18, 0.26)
+    const targetPitch =
+      tuck * (Math.atan2(f.v.y, f.horizontal) - 1.49) -
+      wind * 1.18 +
+      this.hover * (f.braking * 0.46 - lean * 0.64) * (1 - tuck) -
+      run * (0.09 + dash * 0.18) -
+      this.crouch * 0.26
+    this.forward = damp(this.forward, targetPitch, 10, dt)
+    const hover = this.hover * (1 - tuck)
+    const brake = f.braking
+    const land = this.crouch
+    const start = f.launch
+    const stand = clamp(1 - this.hover - jump - wind)
+    const idle = stand * (1 - run)
+    this.swing = damp(this.swing, jump, 8, dt)
+    const bob =
+      run * (0.052 * Math.sin(stride) ** 2 - 0.066) +
+      hover * Math.sin(t * 2.75) * 0.037 -
+      land * 0.35 -
+      0.012 * idle +
+      0.012 * idle * Math.sin(t * 2.6) * 0.16
+    this.bob = damp(this.bob, bob, 29, dt)
+    // Roll about the direction of travel, independently of the camera.
+    q.setFromEuler(euler.set(0, -f.bodyYaw, 0, 'YXZ'))
+    q.multiply(this.axis.setFromEuler(euler.set(this.forward + (tuck * PI) / 2, 0, -f.bank - f.roll, 'XYZ')))
+    q.multiply(
+      this.axis.setFromEuler(
+        euler.set((-tuck * PI) / 2, -0.215 * idle + 0.101 * Math.sin(stride) * run, 0, 'YXZ'),
+      ),
+    )
+    this.local.hip.slerp(q, this.rate)
+    this.update(
+      'chest',
+      -0.047 - 0.048 * run + 0.067 * hover - 0.29 * land + 0.035 * Math.sin(2.25 * t) * idle - 0.04 * tuck,
+      -0.24 * idle - 0.13 * Math.sin(stride) * run - clamp(twist, -0.52, 0.52) * 0.33,
+      -0.12 * f.bank + 0.037 * idle,
+    )
+    this.update(
+      'head',
+      clamp(f.pitch - this.forward * 0.88 + 0.058 + land * 0.17, -0.51, 1.23),
+      clamp(-twist, -0.83, 0.83) - 0.18 * idle + 0.092 * idle * Math.sin(0.84 * t),
+      f.bank * 0.3 - 0.034 * idle,
+    )
+    for (const sign of [-1, 1]) {
+      const id = sign === 1 ? 'R' : 'L'
+      const phase = stride + (sign === 1 ? 0 : PI)
+      const cycle = Math.sin(phase)
+      const behind = Math.max(0, -Math.cos(phase))
+      const offset = sign === -1 ? 1 : 0
+      const flutter = Math.sin(t * 5.3 + sign) * hover
+      const legRise = this.swing * (0.29 + offset * 0.67) + wind * (0.28 + 0.12 * Math.sin(t * 4.6 + sign))
+      const sweep = cycle * run * (0.51 + 0.26 * dash)
+      const knee =
+        run * (0.16 + (0.57 + dash * 0.53) * behind) +
+        hover * (0.32 + 0.15 * offset) +
+        brake * 0.58 +
+        legRise +
+        land * (1.4 + 0.17 * offset) +
+        start * 0.21 +
+        idle * 0.16 +
+        tuck * 0.082
+      const thigh =
+        sweep +
+        knee * 0.55 +
+        legRise * 0.31 +
+        brake * 0.45 +
+        land * (0.25 - 0.47 * offset) -
+        0.17 * hover * offset +
+        f.bank * sign * 0.105 +
+        0.048 * flutter -
+        0.08 * tuck +
+        idle * (offset * 0.18 - 0.06)
+      this.update(
+        ('thigh' + id) as Joint,
+        thigh,
+        -sign * (0.105 * idle + 0.055 * hover),
+        sign *
+          (0.175 * idle +
+            0.15 * hover +
+            0.21 * brake +
+            0.18 * wind +
+            0.28 * land +
+            0.036 * tuck +
+            0.032 * run),
+      )
+      this.update(('shin' + id) as Joint, -knee)
+      this.update(
+        ('boot' + id) as Joint,
+        knee -
+          thigh -
+          0.71 * tuck -
+          0.5 * hover -
+          0.16 * wind -
+          0.16 * behind * run +
+          0.38 * brake -
+          0.12 * legRise,
+      )
+      const back = run * (-0.4 - 0.54 * cycle - 0.38 * dash * cycle)
+      const flare = sign * f.bank
+      const open =
+        0.117 +
+        idle * 0.084 +
+        hover * 0.32 +
+        tuck * 0.055 +
+        wind * 1.28 +
+        brake * 0.22 +
+        0.07 * flutter +
+        Math.max(0, flare) * 0.4 +
+        0.31 * this.swing +
+        land * (0.22 + 0.39 * offset)
+      const shoulder =
+        back -
+        0.22 * idle -
+        0.42 * hover -
+        0.15 * tuck +
+        0.17 * wind +
+        brake * 1.76 -
+        0.32 * start +
+        0.04 * flutter +
+        land * (offset ? -0.76 : 0.65) +
+        flare * 0.3
+      this.update(('arm' + id) as Joint, shoulder, sign * (0.27 * tuck - 0.11 * hover), sign * open)
+      const elbow =
+        0.27 * idle +
+        run * (0.89 + dash * 0.32) +
+        0.38 * hover +
+        0.05 * tuck +
+        0.34 * wind +
+        0.35 * brake +
+        0.62 * this.swing +
+        0.46 * land * offset +
+        0.06 * flutter
+      this.update(('fore' + id) as Joint, elbow, 0, -sign * (0.046 + brake * 0.093))
+      this.update(
+        ('hand' + id) as Joint,
+        -0.096 + hover * 0.16 + 0.12 * tuck - 0.52 * brake,
+        sign * (hover * 0.11 + 0.05 * tuck),
+        sign * (0.78 * hover + 1.1 * tuck + 0.52 * brake),
+      )
+    }
+    for (const b of bones) {
+      const parent = parents[b]
+      const bone = this.pose[b]
+      if (!parent) {
+        bone.p.copy(f.p).add(offsets.hip).add(this.recovery)
+        bone.p.y += this.bob
+        bone.q.copy(this.local[b])
+      } else {
+        const anchor = this.pose[parent]
+        bone.p.copy(anchor.p).add(tmp.copy(offsets[b]).applyQuaternion(anchor.q))
+        bone.q.multiplyQuaternions(anchor.q, this.local[b])
+      }
+    }
+    if (f.phase === 'walk') {
+      const drop = Math.max(this.left.place(f, this.pose, land), this.right.place(f, this.pose, land))
+      if (drop > 0) for (const b of bones) this.pose[b].p.y -= drop
+      this.left.solve(this.pose, this.local)
+      this.right.solve(this.pose, this.local)
+    } else {
+      this.left.clear()
+      this.right.clear()
+    }
+    // Solve each wrist from the thrust axis. During braking, present palms to the airflow.
+    if (this.hover > 0.001) {
+      for (const sign of [-1, 1]) {
+        const hand = this.pose[sign < 0 ? 'handL' : 'handR']
+        const palm = tmp.set(-sign, 0, 0).applyQuaternion(hand.q)
+        const desired = this.palmAim
+          .set(sign * 0.125, -1, 0.06)
+          .normalize()
+          .applyQuaternion(this.pose.hip.q)
+        desired.lerp(f.aim, brake * 0.96).normalize()
+        q.setFromUnitVectors(palm, desired)
+        hand.q.premultiply(this.palmCorrection.identity().slerp(q, this.hover * 0.94 * (1 - this.settle)))
+        // Favor a natural arm silhouette over forcing the nozzle to turn
+        // all the way around when a brake interrupts a fast roll.
+        const elbow = this.pose[sign < 0 ? 'foreL' : 'foreR']
+        const angle = elbow.q.angleTo(hand.q)
+        if (angle > 1.78) hand.q.slerp(elbow.q, 1 - 1.78 / angle)
+      }
+    }
+  }
+  private axis = new Quaternion()
+  private left = new Foot(-1)
+  private right = new Foot(1)
+}
