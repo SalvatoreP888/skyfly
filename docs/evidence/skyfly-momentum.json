@@ -78,12 +78,12 @@
         },
         {
           "mode": "Stratos",
-          "entryMps": 2679.79,
-          "afterOneSecondMps": 2648.42,
-          "forwardM": 2663.91,
+          "entryMps": 2679.81,
+          "afterOneSecondMps": 2648.43,
+          "forwardM": 2663.92,
           "lateralM": 0,
           "dropM": 2.53,
-          "brakeTapStopM": 1129.95,
+          "brakeTapStopM": 1129.96,
           "brakeTapStopS": 3.25
         }
       ],
@@ -92,13 +92,13 @@
           "pitchDegrees": -360,
           "minimumMps": 47,
           "maximumMps": 48.38,
-          "endpointErrorM": 8.85
+          "endpointErrorM": 9.18
         },
         {
           "pitchDegrees": 360,
           "minimumMps": 47,
           "maximumMps": 48.38,
-          "endpointErrorM": 8.86
+          "endpointErrorM": 9.18
         }
       ]
     }

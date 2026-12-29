@@ -8,9 +8,9 @@ A browser flight sandbox with two pilots. Run down an avenue, lift off from a ro
 
 ## Choose a pilot
 
-**Atlas** flies on boot, back and palm jets. Airbrakes open on the inside of a turn, then fold against the armor when you straighten out.
+**Atlas** flies on boot, back and palm jets. In a bank, the outside arm opens and the inside knee tucks. The shoulders turn first and the boots swing through last. On a hard stop, the right palm fires forward and the left catches up.
 
-**Dhor** flies by the pull of a charged hammer. Point it toward an opening and the hammer swings in first. Dhor follows in a wider arc. His split scarf follows the slipstream. When you cut power, the arcs go dark. The head and handle stay in his grip and can hit the ground before he does.
+**Dhor** flies by the pull of a charged hammer. On a sharp turn he draws the hammer in, then reaches as it pulls his shoulder across. His hips swing behind it and his free arm balances the turn. Cut power and the arcs go dark. The hammer stays in his grip and can hit the ground before he does.
 
 ![Dhor following his hammer over the city](docs/dhor.jpg)
 
@@ -21,6 +21,8 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 **Midtown** begins on a roof. Let the suit lift you into a hover, hold **W** straight away for a low launch, or hold **C** during the windup to stay on foot. Drag the view toward a gap and hold **W** to fly. Let go to coast. Look sideways and watch the buildings slide by while your flight path stays the same. Tap **B** to brake to a hover, or thrust again to change course. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Release the stick to coast and pull back to brake. Tap the power symbol to cut or restart.
 
 **Momentum** is the default. The small dot shows your aim. The blue winged circle shows where you’re moving when the two directions diverge. A blue arrow points toward a flight path outside the frame. Two arrows mean you’re moving behind the camera. Right drag or drag from the camera button to look around under full thrust. Release to look forward again. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
+
+**Try a reversal over Downtown.** Hold **W** to build speed. Add **D** for a beat, then switch from **D** to **A** while keeping **W** down. On a stick, sweep from the upper right to the upper left. Hit **J** or choose **Pause → Instant replay**. Drag the camera above the pilot and select **0.25×** to watch the turn develop.
 
 **To take a wider turn**, ease off as you turn in. On keyboard, use the mouse wheel or **−** and **=** to set flight thrust for W, A and D in 10% steps. The speed selector shows the setting. **0** restores full thrust. On touch or a controller, push the left stick partway. The lighter the input, the farther you carry your old heading. Reducing thrust alone won’t brake you in Momentum or Acro.
 
@@ -81,7 +83,7 @@ In replay, use the right stick to orbit, the left stick to zoom and R3 to restor
 
 ## Replay a flight
 
-Press **J** to watch the last eight seconds from an orbiting camera. Live flight freezes until you return. The replay starts at half speed. Scrub to a moment, tap the speed to switch between quarter, half and normal speed, or press **Space** to play and pause. Drag to take over the camera and tap the camera on the timeline to restore automatic movement. Reduce motion starts with a fixed camera angle. Replay stays in memory and resets on a new start or retry.
+Press **J** to watch the last eight seconds from an orbiting camera. Live flight freezes until you return. The replay starts at half speed. Scrub to a moment, tap the speed to switch between quarter, half and normal speed, or press **Space** to play and pause. Drag to take over the camera and tap the camera on the timeline to restore automatic movement. The camera looks ahead through the recorded poses so there’s room for Dhor’s swing. With **Reduce motion** on, playback starts at one angle and distance chosen for the whole replay. Replay stays in memory and resets on a new start or retry.
 
 ![Dhor flying over the rooftops in instant replay](docs/replay.jpg)
 
@@ -128,15 +130,16 @@ This runs the simulation tests, type-checks the project and builds the release. 
 - [Verification notes](docs/SKYFLY_VERIFICATION.md) cover the standalone build, gameplay, mobile input and known limits.
 - `npm run test:stress` simulates an hour of flying, tumbling, restarting and retrying. [The recorded runs](docs/evidence/skyfly-stress.json) include the seeds and maximum joint separation. Add `-- --analog` to run the [partial thrust trials](docs/evidence/skyfly-stress-analog.json) instead.
 - `npm run playtest` exercises the last production build in Chromium. Install a Playwright browser with `npx playwright install chromium` or set `CHROME_BIN` to an existing executable. On CPU-only Linux with system Chromium, use `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
+- `npm run record -- weight` records both pilots reversing course in Momentum, including overhead and side replays. [Compare the timing of the turn](docs/SKYFLY_VERIFICATION.md#how-the-pilots-change-direction).
 - `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Run `npm run record -- turn` to capture the side-by-side turn above as a still and a video. Use `npm run record -- throttle` to compare full and partial thrust in Momentum. Use `npm run record -- handling` for a captioned demonstration of free look, Acro and river skimming. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
 
 | Path | Contents |
 | --- | --- |
 | `game/main.ts` | Boot, fixed-step clock, menus, audio and gameplay transitions |
 | `game/sim/flight.ts`, `momentum.ts` | Thrust, coasting, Assisted velocity control, speed envelope and power state |
-| `game/sim/take.ts` | In-memory replay of the last eight seconds, including joint and cloth movement |
-| `game/sim/hammer.ts`, `sash.ts`, `game/view/storm.ts` | Dhor's turning guide, cloth motion and electrical effects |
-| `game/sim/pose.ts`, `footwork.ts`, `ragdoll.ts` | Articulation, stance, two-bone leg solver, physical tumble and recovery |
+| `game/sim/take.ts`, `game/view/replay.ts` | Eight-second replay with joint and cloth movement, plus camera framing for each shot |
+| `game/sim/hammer.ts`, `reach.ts`, `sash.ts`, `game/view/storm.ts` | Dhor's hammer, arm reach, cloth and electrical effects |
+| `game/sim/inertia.ts`, `skeleton.ts`, `pose.ts`, `footwork.ts`, `ragdoll.ts` | Load response, joint pivots, flight poses, foot placement, physical tumble and recovery |
 | `game/sim/city.ts`, `collision.ts` | Seeded buildings, bridge geometry, sweeps and camera obstruction |
 | `game/view/` | Three.js scene, sky, shaders, city detail, traffic, suit, cameras and effects |
 | `game/ui/`, `game/style.css` | Keyboard, mouse, multitouch, controls, instruments and sound |

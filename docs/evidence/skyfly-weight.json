@@ -1,0 +1,36 @@
+{
+  "tickHz": 120,
+  "handling": "momentum",
+  "forwardTicks": 260,
+  "forwardRightTicks": 48,
+  "forwardLeftTicks": 72,
+  "reversals": [
+    {
+      "pilot": "atlas",
+      "afterSwitchMs": {
+        "chestPointsLeft": 158,
+        "velocityTurnsLeft": 192,
+        "hipsPointLeft": 275,
+        "bootsSwingRight": 275
+      },
+      "peakChestToHipDegrees": 10.219
+    },
+    {
+      "pilot": "dhor",
+      "afterSwitchMs": {
+        "hammerCrossesLeft": 158,
+        "wristCrossesLeft": 333,
+        "chestPointsLeft": 158,
+        "velocityTurnsLeft": 275,
+        "hipsPointLeft": 375,
+        "bootsSwingRight": 375
+      },
+      "hammerSweepM": 1.938,
+      "elbowFlexionDegrees": {
+        "folded": 53.933,
+        "extended": 7.45
+      },
+      "peakChestToHipDegrees": 19.047
+    }
+  ]
+}

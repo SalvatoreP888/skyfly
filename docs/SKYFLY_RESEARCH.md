@@ -20,7 +20,7 @@ After four seconds of level thrust, release and turn the view 120°. These are A
 | Sonic | 455.97 m/s | 359.43 m/s | 403.46 m | 2.38 m |
 | Stratos | 2,679.57 m/s | 2,648.20 m/s | 2,663.69 m | 2.53 m |
 
-A 125 ms brake tap then stopped Atlas within 10.79 m in Street. A five-second loop ended 5.62 m from the start for Atlas and 8.85 m for Dhor. His hammer leads his body through a wider arc. Hard direct impacts can interrupt either pilot’s flight. Press **J** to inspect the last eight seconds, including every articulated joint during a shutdown.
+A 125 ms brake tap then stopped Atlas within 10.79 m in Street. A five-second loop ended 5.62 m from the start for Atlas and 9.18 m for Dhor. His hammer leads his body through a wider arc. Hard direct impacts can interrupt either pilot’s flight. Press **J** to inspect the last eight seconds, including every articulated joint during a shutdown.
 
 [Reproduce the trials](https://github.com/SalvatoreP888/skyfly/blob/main/test/skyfly/measure.mts) · [Recorded results](https://github.com/SalvatoreP888/skyfly/blob/main/docs/evidence/skyfly-momentum.json). These trials measure motion. Comfort and enjoyment still need human playtesting.
 
@@ -35,9 +35,9 @@ Start in Street mode at 810 m, pointing horizontally. Hold full thrust for two s
 | Atlas | Assisted | 46.96 | 8.20 | 44.76 | 0.00 |
 | Atlas | Momentum | 47.00 | 11.64 | 33.88 | 0.00 |
 | Atlas | Acro | 47.00 | 46.43 | 33.78 | 23.85 |
-| Dhor | Assisted | 46.96 | 10.31 | 43.56 | 0.00 |
-| Dhor | Momentum | 47.00 | 19.72 | 38.72 | 0.00 |
-| Dhor | Acro | 47.00 | 49.93 | 35.79 | 23.84 |
+| Dhor | Assisted | 46.96 | 10.96 | 43.30 | 0.00 |
+| Dhor | Momentum | 47.00 | 21.56 | 39.98 | 0.00 |
+| Dhor | Acro | 47.00 | 51.05 | 37.07 | 23.84 |
 
 **Momentum** corrects sideslip. In [a second trial](https://github.com/SalvatoreP888/skyfly/blob/main/docs/SKYFLY_VERIFICATION.md#partial-thrust) Atlas entered at 47 m/s. Half a second after turning, he retained 45.36 m/s along the original course at 2% thrust and 11.64 m/s at full thrust. **Acro** leaves the correction to the pilot. Gravity acts throughout the Acro run. Dhor’s hammer continues pulling while it swings.
 
@@ -51,7 +51,7 @@ To inspect the scenery while keeping the thrust axis fixed, use right drag or dr
 
 Twenty investigations covered implementation examples, simulations, academic leads and proposed playtests. The measurements below describe specific development snapshots, including bugs found **before** fixes. Several probes intentionally inject extreme speeds. They aren't measurements of a real jet suit, physical phone performance, or player enjoyment.
 
-**Inspected** links point to code or material examined in the studies. **Reading leads** identify background material known through prior work or secondary sources. Network restrictions prevented verification of those originals. Proposed tests and numerical tuning targets are design judgments. All timing measurements come from the game or the named test material.
+**Inspected** links point to code or material examined in the studies. **Reading leads** identify background material known through prior work or secondary sources. These leads remain unverified. Proposed tests and numerical tuning targets are design judgments. All timing measurements come from the game or the named test material.
 
 ## What to build around
 
@@ -90,7 +90,9 @@ An early restart moved the hip 82 cm in one tick on the roof and 2.35 m on water
 
 With hundreds of authored motions, an animation database and motion matching would be worth evaluating. For a small procedural rig, use the preceding two poses and compare position, angular velocity and joint separation on either side of a switch.
 
-Inspected [Three.js quaternion interpolation](https://github.com/mrdoob/three.js/blob/r180/src/math/Quaternion.js). Reading leads include [Lasseter on anticipation and follow-through](https://doi.org/10.1145/37401.37407) and [Holden on spring dynamics](https://theorangeduck.com/page/spring-roll-call).
+[Holden’s analysis of damping](https://theorangeduck.com/page/spring-roll-call) shows how a spring can pass the target before settling. Atlas’s legs use a damping ratio of 0.59 to follow through, while his shoulders use 0.78 for a quicker stop. At 120 Hz, each step updates velocity before position, the semi-implicit Euler method in [Fiedler’s integration comparison](https://gafferongames.com/post/integration_basics/). The values are tuning choices for Skyfly.
+
+Also inspected [Three.js quaternion interpolation](https://github.com/mrdoob/three.js/blob/r180/src/math/Quaternion.js). Reading lead on [anticipation and follow-through](https://doi.org/10.1145/37401.37407).
 
 ### 02 · Give shutdown its own physics
 
@@ -104,7 +106,9 @@ Inspected [Jolt swing/twist limits](https://github.com/jrouwe/JoltPhysics/blob/m
 
 The first plume pointed along the fingers, sometimes 67–71° away from the palm normal in hover. A synthetic full brake at 70 m/s pushed the discrepancy above 150°. Orient the wrist toward the desired thrust axis. Derive the first few centimeters of the plume from the actual palm. Airflow can bend it farther downstream.
 
-Use a soft elbow and an uneven knee bend to keep a hover alive. Let gaze and upper chest lead acceleration. Trail the boots. Open the outside arm into a bank. Show palms first when braking, then bring the knees through. Check each transition from the side as well as the chase camera.
+In the original [right-to-left reversal](https://github.com/SalvatoreP888/skyfly/blob/main/docs/SKYFLY_VERIFICATION.md#how-the-pilots-change-direction), Atlas's chest and hips switched direction only one physics tick apart. The new rig measures acceleration in the pilot's control frame. Separate damped springs drive the shoulders, belt and boots. The chest now turns 14 ticks ahead of the hips. The outside arm opens as the inside knee bends. During a hard stop the right palm leads the left. Both wrists stay inside a limited range of motion, including when the desired jet direction reverses.
+
+Dhor's hammer used to trail the change in velocity by 308 ms while the elbow stayed at 10°. The head now sweeps toward the thrust request first. The pulling direction follows it at a lower angular speed. As the elbow extends the grip takes the load. In the new reversal the mallet crosses the centerline about 117 ms before his velocity turns left. The arm solver includes the shaft beyond the wrist in its reach and checks the upper arm and forearm against the helmet.
 
 Inspected the rig, its pivot file and the plume shader. Reading leads include [USPA freefall instruction](https://www.uspa.org/SIM/4) and [Gravity Industries' arm-directed jets](https://gravity.co/). A turbine and a fictional palm nozzle have different axes.
 
@@ -112,7 +116,7 @@ Inspected the rig, its pivot file and the plume shader. Reading leads include [U
 
 Use actual frame presentation times. An FFprobe trial on a variable-rate sample returned 0, 40, 200 and 320 ms. Dividing frame number by a nominal frame rate would misplace those events. Split at edits. Mark last contact, first clearance, maximum extension, settled glide, brake onset and maximum flare. Record uncertain frames as ranges.
 
-Track visible joints relative to the pelvis, normalize by projected torso length, and log horizon roll separately. A single shot cannot uniquely determine depth or twist. Validate a new animation on intermediate silhouettes that were left out during tuning. This is a protocol for a future accessible clip.
+Track visible joints relative to the pelvis, normalize by projected torso length, and log horizon roll separately. A single shot cannot uniquely determine depth or twist. Validate a new animation on intermediate silhouettes that were left out during tuning. The [flight references on Tenor](https://tenor.com/search/ironman-flying-gifs) include a side-on pass with a shallow arch through the torso and a bank with uneven hand positions. Those silhouettes informed the trim and brake poses. The timings above come from the simulation. Skyfly uses its own meshes and joint rotations.
 
 Inspected FFprobe timing output. Reading leads include [monocular pose ambiguity](https://openaccess.thecvf.com/content_CVPR_2019/html/Li_Generating_Multiple_Hypotheses_for_3D_Human_Pose_Estimation_With_Mixture_CVPR_2019_paper.html) and [Gleicher on motion retargeting](https://doi.org/10.1145/280814.280820).
 
@@ -136,7 +140,7 @@ Inspected [ArduPilot L1 guidance](https://github.com/ArduPilot/ardupilot/blob/ma
 
 A right turn in a nearly vertical dive caused 46°/s of apparent camera roll with reduced motion enabled. Yaw becomes twist near the vertical. The chase framing angle also pushed an 82° dive past straight down. Limit the framing tilt, measure twist around local camera Z and compensate near vertical. Unwind gently on leveling. Let the character roll farther than the camera.
 
-Sweep the camera arm for obstructions. Maintain a clear sightline above the helmet to the future flight path. Compare in portrait and landscape. A fixed field of view, quiet horizon and reduced effects are useful comfort controls.
+On narrow screens, a hard sideways thrust could swing the hammer out of frame. Project a sphere enclosing the hammer head against the four edges of the camera view. Ease the camera back and across when the hammer approaches an edge. With reduced motion, reserve that extra space in advance. Sweep the camera arm for obstructions after adjusting the shot.
 
 Inspected [Godot's spring arm](https://github.com/godotengine/godot-docs/blob/master/tutorials/3d/spring_arm.rst) and [W3C guidance on motion](https://github.com/w3c/wcag/blob/main/understanding/21/animation-from-interactions.html). Secondary leads on [stable references](https://doi.org/10.1109/VR.2018.8446210) and [peripheral masking](https://doi.org/10.1109/3DUI.2016.7460053) concern VR. Their comfort thresholds need independent browser testing.
 
@@ -257,7 +261,7 @@ Skyfly uses that angular relationship. Every unpowered tick, each of 15 segments
 | Posture at cutoff | Entry | After 0.25 s | After 0.50 s |
 | --- | ---: | ---: | ---: |
 | Upright | 200 m/s | 182.27 m/s | 169.25 m/s |
-| Streamlined | 200 m/s | 189.87 m/s | 179.16 m/s |
+| Streamlined | 200 m/s | 189.63 m/s | 178.57 m/s |
 
 These are simulated hip speeds at 800 m world height. The test holds hover or forward for four seconds, sets identical horizontal speed and cuts power. Each body is free to rotate. See `poseCutAt200Mps` in the measurements.
 

@@ -1,0 +1,210 @@
+{
+  "viewport": [
+    860,
+    480
+  ],
+  "scenario": "Midtown hover",
+  "quality": "Auto",
+  "sequence": [
+    {
+      "commit": "240b521acbb86a29bfe97b624cec016fe8595cd4",
+      "sha256": "6b525126cb858ef1d051bf6a3382b3ca3b77fde6ae974162af3e5056b882a8aa",
+      "size": 7592601,
+      "results": [
+        {
+          "name": "real animation loop, graphics context restored",
+          "stats": {
+            "frames": 36,
+            "triangles": 53520,
+            "draws": 24,
+            "width": 525,
+            "height": 293,
+            "software": true,
+            "samples": "single"
+          }
+        }
+      ],
+      "requests": [
+        "?qa"
+      ],
+      "errors": [],
+      "browser": "156.0.8078.79",
+      "render": {
+        "software": true,
+        "width": 325,
+        "height": 181,
+        "samples": 16,
+        "intervals": [
+          100,
+          100,
+          133,
+          133,
+          150,
+          167,
+          200,
+          200,
+          200,
+          200,
+          217,
+          217,
+          217,
+          267,
+          300,
+          400
+        ],
+        "medianMs": 200,
+        "maxMs": 400
+      }
+    },
+    {
+      "commit": "47b91c22057b96bf06b4e26a82045a6a169508e6",
+      "sha256": "5e5a4be36b184f88ce875b4524a94a7549446fcecb2e32ab7b89c60462216bf0",
+      "size": 7604026,
+      "results": [
+        {
+          "name": "real animation loop, graphics context restored",
+          "stats": {
+            "frames": 35,
+            "triangles": 53436,
+            "draws": 24,
+            "width": 525,
+            "height": 293,
+            "software": true,
+            "samples": "single"
+          }
+        }
+      ],
+      "requests": [
+        "?qa"
+      ],
+      "errors": [],
+      "browser": "156.0.8078.79",
+      "render": {
+        "software": true,
+        "width": 325,
+        "height": 181,
+        "samples": 16,
+        "intervals": [
+          100,
+          117,
+          150,
+          150,
+          167,
+          183,
+          183,
+          183,
+          217,
+          217,
+          233,
+          267,
+          283,
+          283,
+          317,
+          500
+        ],
+        "medianMs": 200,
+        "maxMs": 500
+      }
+    },
+    {
+      "commit": "47b91c22057b96bf06b4e26a82045a6a169508e6",
+      "sha256": "5e5a4be36b184f88ce875b4524a94a7549446fcecb2e32ab7b89c60462216bf0",
+      "size": 7604026,
+      "results": [
+        {
+          "name": "real animation loop, graphics context restored",
+          "stats": {
+            "frames": 36,
+            "triangles": 53496,
+            "draws": 24,
+            "width": 525,
+            "height": 293,
+            "software": true,
+            "samples": "single"
+          }
+        }
+      ],
+      "requests": [
+        "?qa"
+      ],
+      "errors": [],
+      "browser": "156.0.8078.79",
+      "render": {
+        "software": true,
+        "width": 325,
+        "height": 181,
+        "samples": 16,
+        "intervals": [
+          83,
+          100,
+          100,
+          117,
+          133,
+          133,
+          133,
+          167,
+          183,
+          200,
+          200,
+          217,
+          267,
+          367,
+          400,
+          450
+        ],
+        "medianMs": 175,
+        "maxMs": 450
+      }
+    },
+    {
+      "commit": "240b521acbb86a29bfe97b624cec016fe8595cd4",
+      "sha256": "6b525126cb858ef1d051bf6a3382b3ca3b77fde6ae974162af3e5056b882a8aa",
+      "size": 7592601,
+      "results": [
+        {
+          "name": "real animation loop, graphics context restored",
+          "stats": {
+            "frames": 36,
+            "triangles": 53436,
+            "draws": 24,
+            "width": 525,
+            "height": 293,
+            "software": true,
+            "samples": "single"
+          }
+        }
+      ],
+      "requests": [
+        "?qa"
+      ],
+      "errors": [],
+      "browser": "156.0.8078.79",
+      "render": {
+        "software": true,
+        "width": 367,
+        "height": 205,
+        "samples": 16,
+        "intervals": [
+          67,
+          100,
+          100,
+          117,
+          117,
+          117,
+          117,
+          133,
+          167,
+          167,
+          167,
+          183,
+          267,
+          283,
+          283,
+          300
+        ],
+        "medianMs": 150,
+        "maxMs": 300
+      }
+    }
+  ]
+}

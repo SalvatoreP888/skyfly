@@ -136,8 +136,8 @@
     },
     {
       "pose": "streamlined",
-      "speedAfter250msMps": 189.87,
-      "speedAfter500msMps": 179.16
+      "speedAfter250msMps": 189.63,
+      "speedAfter500msMps": 178.57
     }
   ],
   "shutdowns": [
@@ -153,25 +153,25 @@
       "start": "Midtown",
       "setup": "lateral",
       "impactCues": 0,
-      "peakWristDeg": 66.38,
-      "peakWristAfter65msDeg": 41.99,
-      "maxJointGapMm": 0.17
+      "peakWristDeg": 58.67,
+      "peakWristAfter65msDeg": 50.81,
+      "maxJointGapMm": 0.03
     },
     {
       "start": "Midtown",
       "setup": "dash",
       "impactCues": 0,
-      "peakWristDeg": 84.56,
-      "peakWristAfter65msDeg": 44.86,
-      "maxJointGapMm": 0.21
+      "peakWristDeg": 80.96,
+      "peakWristAfter65msDeg": 42.15,
+      "maxJointGapMm": 0.03
     },
     {
       "start": "Midtown",
       "setup": "turn",
       "impactCues": 0,
-      "peakWristDeg": 80.56,
-      "peakWristAfter65msDeg": 43.34,
-      "maxJointGapMm": 0.03
+      "peakWristDeg": 63.85,
+      "peakWristAfter65msDeg": 45.02,
+      "maxJointGapMm": 0.07
     },
     {
       "start": "Midtown",
@@ -192,26 +192,26 @@
     {
       "start": "Park Avenue",
       "setup": "lateral",
-      "impactCues": 2,
-      "peakWristDeg": 72.93,
-      "peakWristAfter65msDeg": 60.75,
-      "maxJointGapMm": 0.32
+      "impactCues": 3,
+      "peakWristDeg": 64.67,
+      "peakWristAfter65msDeg": 64.67,
+      "maxJointGapMm": 2.87
     },
     {
       "start": "Park Avenue",
       "setup": "dash",
       "impactCues": 1,
-      "peakWristDeg": 84.55,
-      "peakWristAfter65msDeg": 49.69,
-      "maxJointGapMm": 0.49
+      "peakWristDeg": 81.38,
+      "peakWristAfter65msDeg": 50.59,
+      "maxJointGapMm": 0.91
     },
     {
       "start": "Park Avenue",
       "setup": "turn",
       "impactCues": 2,
-      "peakWristDeg": 70.04,
+      "peakWristDeg": 69.88,
       "peakWristAfter65msDeg": 65.89,
-      "maxJointGapMm": 1.66
+      "maxJointGapMm": 1.01
     },
     {
       "start": "Park Avenue",
@@ -219,7 +219,7 @@
       "impactCues": 0,
       "peakWristDeg": 72.57,
       "peakWristAfter65msDeg": 38.25,
-      "maxJointGapMm": 0.02
+      "maxJointGapMm": 0.01
     },
     {
       "start": "East River",
@@ -233,25 +233,25 @@
       "start": "East River",
       "setup": "lateral",
       "impactCues": 1,
-      "peakWristDeg": 67.63,
-      "peakWristAfter65msDeg": 65.89,
-      "maxJointGapMm": 1.18
+      "peakWristDeg": 59.15,
+      "peakWristAfter65msDeg": 53.93,
+      "maxJointGapMm": 0.45
     },
     {
       "start": "East River",
       "setup": "dash",
       "impactCues": 1,
-      "peakWristDeg": 84.55,
-      "peakWristAfter65msDeg": 48.64,
-      "maxJointGapMm": 0.12
+      "peakWristDeg": 81.72,
+      "peakWristAfter65msDeg": 50.31,
+      "maxJointGapMm": 0.33
     },
     {
       "start": "East River",
       "setup": "turn",
       "impactCues": 1,
-      "peakWristDeg": 80.58,
-      "peakWristAfter65msDeg": 50.17,
-      "maxJointGapMm": 0.12
+      "peakWristDeg": 66.5,
+      "peakWristAfter65msDeg": 50.2,
+      "maxJointGapMm": 0.18
     },
     {
       "start": "East River",
@@ -259,7 +259,7 @@
       "impactCues": 0,
       "peakWristDeg": 73.21,
       "peakWristAfter65msDeg": 38.57,
-      "maxJointGapMm": 0.03
+      "maxJointGapMm": 0.02
     },
     {
       "start": "Downtown",
@@ -273,33 +273,33 @@
       "start": "Downtown",
       "setup": "lateral",
       "impactCues": 0,
-      "peakWristDeg": 71.93,
-      "peakWristAfter65msDeg": 40.03,
-      "maxJointGapMm": 0.07
+      "peakWristDeg": 62.81,
+      "peakWristAfter65msDeg": 48.76,
+      "maxJointGapMm": 0.08
     },
     {
       "start": "Downtown",
       "setup": "dash",
       "impactCues": 0,
-      "peakWristDeg": 84.55,
-      "peakWristAfter65msDeg": 49.94,
-      "maxJointGapMm": 0.25
+      "peakWristDeg": 81.06,
+      "peakWristAfter65msDeg": 48.7,
+      "maxJointGapMm": 0.12
     },
     {
       "start": "Downtown",
       "setup": "turn",
       "impactCues": 0,
-      "peakWristDeg": 80.58,
-      "peakWristAfter65msDeg": 43.37,
-      "maxJointGapMm": 0.26
+      "peakWristDeg": 65.2,
+      "peakWristAfter65msDeg": 48.54,
+      "maxJointGapMm": 0.13
     },
     {
       "start": "Downtown",
       "setup": "climb",
       "impactCues": 0,
       "peakWristDeg": 73.87,
-      "peakWristAfter65msDeg": 43.66,
-      "maxJointGapMm": 0.04
+      "peakWristAfter65msDeg": 43.65,
+      "maxJointGapMm": 0.05
     }
   ],
   "eastRiver": [
