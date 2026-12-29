@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import shellUrl from '../assets/shell.glb?url'
+import dhorUrl from '../assets/dhor.glb?url'
 import { bones, poseMap, type Joint } from '../sim/pose'
 import type { Flight } from '../sim/flight'
 import { common, type Rig } from './atmosphere'
@@ -10,6 +11,12 @@ export const finishes = [
   { name: 'Carbon', shell: 0x353e47, accent: 0xde7834, core: 0xff983e },
   { name: 'Cobalt', shell: 0x214787, accent: 0xb9cdda, core: 0x7caaff },
   { name: 'Inferno', shell: 0xd2291c, accent: 0x3d3034, core: 0xffcf7f },
+]
+export const stormFinishes = [
+  { name: 'Tempest', shell: 0x244363, accent: 0xe9a147, core: 0x31ffe8 },
+  { name: 'Ember', shell: 0x2b212f, accent: 0xd86a2f, core: 0xff9738 },
+  { name: 'Glacier', shell: 0xc9dedd, accent: 0x3675a7, core: 0x7ebaff },
+  { name: 'Jade', shell: 0x0b5a52, accent: 0xbccc8c, core: 0xd3ff57 },
 ]
 const vertex = `
 varying vec3 n,p,v;
@@ -53,6 +60,11 @@ void main(){
   if(m==7.){albedo=vec3(.013,.026,.043);gloss=.99;}
   if(m==8.){albedo=vec3(.022,.026,.032);gloss=.24;}
   if(m==9.)albedo=vec3(.7);
+  if(m==11.){albedo=vec3(.72,.42,.17);gloss=.71;}
+  if(m==12.){albedo=vec3(.205,.102,.067);gloss=.16;}
+  if(m==13.){albedo=energy*(.14+.4*charge);gloss=.76;}
+  if(m==14.){albedo=vec3(.105,.139,.174);gloss=.51;}
+  if(m==15.){albedo=accent*.84;gloss=.13;}
   if(m==6.||m==10.){
     vec3 led=m==6.?energy:accent;
     gl_FragColor=vec4(mix(vec3(.072,.106,.12),led*1.4+.32,charge),1.);
@@ -112,6 +124,7 @@ export class Suit {
   private constructor(
     private u: Rig,
     object: T.Group,
+    private dhor: boolean,
   ) {
     const material = new T.ShaderMaterial({
       uniforms: { ...u, ...this.uniforms },
@@ -142,30 +155,32 @@ export class Suit {
       this.shadow.add(s)
       return m
     })
-    for (const key of ['backL', 'backR', 'legL', 'legR'] as const) {
-      const mesh = object.getObjectByName('brake' + key[0].toUpperCase() + key.slice(1)) as T.Mesh
-      const parent = this.meshes[mesh.userData.hinge as Joint]
-      // Both mesh positions are still in the bind pose here.
-      mesh.position.sub(parent.position)
-      mesh.material = material
-      mesh.renderOrder = -5
-      parent.add(mesh)
-      const shadow = new T.Mesh(mesh.geometry, shade)
-      shadow.frustumCulled = false
-      shadow.matrixAutoUpdate = false
-      shadow.renderOrder = -4
-      this.shadow.add(shadow)
-      this.panels.push({ parent, mesh, shadow, key, sign: key.endsWith('R') ? 1 : -1 })
-    }
+    if (!dhor)
+      for (const key of ['backL', 'backR', 'legL', 'legR'] as const) {
+        const mesh = object.getObjectByName('brake' + key[0].toUpperCase() + key.slice(1)) as T.Mesh
+        const parent = this.meshes[mesh.userData.hinge as Joint]
+        // Both mesh positions are still in the bind pose here.
+        mesh.position.sub(parent.position)
+        mesh.material = material
+        mesh.renderOrder = -5
+        parent.add(mesh)
+        const shadow = new T.Mesh(mesh.geometry, shade)
+        shadow.frustumCulled = false
+        shadow.matrixAutoUpdate = false
+        shadow.renderOrder = -4
+        this.shadow.add(shadow)
+        this.panels.push({ parent, mesh, shadow, key, sign: key.endsWith('R') ? 1 : -1 })
+      }
     this.root.add(this.shadow)
     this.paint(0)
   }
-  static async load(u: Rig) {
-    const data = await new GLTFLoader().loadAsync(shellUrl)
-    return new Suit(u, data.scene)
+  static async load(u: Rig, dhor = false) {
+    const data = await new GLTFLoader().loadAsync(dhor ? dhorUrl : shellUrl)
+    return new Suit(u, data.scene, dhor)
   }
   paint(index: number) {
-    const paint = finishes[index] ?? finishes[0]
+    const palette = this.dhor ? stormFinishes : finishes
+    const paint = palette[index] ?? palette[0]
     this.uniforms.paint.value.setHex(paint.shell).convertLinearToSRGB()
     this.uniforms.accent.value.setHex(paint.accent).convertLinearToSRGB()
     this.uniforms.energy.value.setHex(paint.core).convertLinearToSRGB()
@@ -176,7 +191,7 @@ export class Suit {
     this.uniforms.fade.value = visibility
     this.shadow.visible = f.height < 10 && !f.overWater
     this.u.pilot.value.copy(f.p)
-    this.u.jet.value.set(f.p.x, f.p.y - 0.64, f.p.z, f.thrust)
+    this.u.jet.value.set(f.p.x, f.p.y - 0.64, f.p.z, f.dhor ? 0 : f.thrust)
     if (this.shadow.visible) {
       const s = this.u.sun.value,
         k = 1 / Math.max(0.4, s.y)

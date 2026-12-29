@@ -4,6 +4,8 @@ import { Ragdoll } from './ragdoll'
 import { Vector3 } from 'three'
 import { City, SEA, starts, surfaceGravity } from './city'
 import { Collision, stand } from './collision'
+import { Hammer, type Pilot } from './hammer'
+import { Sash } from './sash'
 import { clamp, damp, mix, PI, smooth, TAU, wrap } from './math'
 
 export const DT = 1 / 120
@@ -38,6 +40,8 @@ export const neutral = (): Controls => ({
   mode: -1,
 })
 export type Approach = {
+  pilot: Pilot
+  hammer: ReturnType<Hammer['save']>
   p: Vector3
   v: Vector3
   yaw: number
@@ -82,6 +86,12 @@ const temp = new Vector3()
 export class Flight {
   readonly collision: Collision
   readonly body = new Performer()
+  readonly hammer = new Hammer()
+  readonly sash = new Sash()
+  pilot: Pilot = 'atlas'
+  get dhor() {
+    return this.pilot === 'dhor'
+  }
   private ragdoll?: Ragdoll
   readonly p = new Vector3()
   readonly v = new Vector3()
@@ -159,6 +169,8 @@ export class Flight {
   }
   saveApproach(location: number): Approach {
     return {
+      pilot: this.pilot,
+      hammer: this.hammer.save(),
       p: this.p.clone(),
       v: this.v.clone(),
       yaw: this.yaw,
@@ -172,7 +184,7 @@ export class Flight {
     }
   }
   retry(mark: Approach) {
-    this.spawn(mark.location)
+    this.spawn(mark.location, mark.pilot)
     this.p.copy(mark.p)
     this.v.copy(mark.v)
     this.speed = this.v.length()
@@ -192,9 +204,13 @@ export class Flight {
     this.sonic = this.mach >= 1
     this.limit = this.topSpeed(this.tier)
     this.face()
+    this.hammer.restore(mark.hammer)
     this.body.reset(this)
+    this.sash.advance(this, DT, true)
   }
-  spawn(index: number) {
+  spawn(index: number, pilot: Pilot = this.pilot) {
+    this.pilot = pilot
+    this.hammer.reset()
     this.ragdoll?.dispose()
     this.ragdoll = undefined
     const s = starts[index] ?? starts[0]
@@ -237,6 +253,7 @@ export class Flight {
     this.thrust = s.airborne ? 0.36 : 0
     this.face()
     this.body.reset(this)
+    this.sash.advance(this, DT, true)
   }
   ignite() {
     if (this.ragdoll) {
@@ -340,6 +357,7 @@ export class Flight {
       target.y = Math.max(20, target.y)
       this.launching -= dt
     }
+    if (this.dhor) this.hammer.pull(target, dt)
     if (this.blocked.lengthSq() > 0) {
       const push = target.dot(this.blocked)
       const gap = this.collision.wallDistance(this.p, this.blocked)
@@ -373,6 +391,7 @@ export class Flight {
     const force = temp.subVectors(target, v).multiplyScalar(blend)
     force.addScaledVector(v, drag * 0.78)
     let capacity = 66 + power * 186 + rocket * 1100
+    if (this.dhor && !idle) capacity *= 0.56 + 0.61 * this.hammer.tension
     if (this.launching > 0) capacity += 45
     capacity = Math.max(capacity, 1.55 * (this.speed - maxSpeed))
     if (idle) capacity = Math.max(capacity, this.speed * (braking ? 4.2 : 1.72))
@@ -387,7 +406,7 @@ export class Flight {
       const angle = Math.atan2(axis.length(), v.dot(target))
       if (axis.lengthSq() < 1e-8) axis.set(0, -this.turnDirection, 0)
       else axis.normalize()
-      const maxTurn = mix(3.9, 2, power) - 0.3 * rocket
+      const maxTurn = (mix(3.9, 2, power) - 0.3 * rocket) * (this.dhor ? 0.84 : 1)
       this.steerRate = Math.min(
         (maxTurn * dt) / 0.075 + this.steerRate,
         maxTurn,
@@ -418,7 +437,9 @@ export class Flight {
     this.braking = damp(this.braking, stopping ? (braking ? 1 : 0.72) : 0, stopping ? 14 : 5, dt)
     const heading = this.horizontal > 10 ? Math.atan2(v.x, -v.z) : this.yaw
     const direction = wrap(heading - this.yaw)
-    this.bodyYaw += wrap(this.yaw + direction * 0.43 - this.bodyYaw) * (1 - Math.exp(-10 * dt))
+    this.bodyYaw +=
+      wrap(this.yaw + direction * (this.dhor ? 0.7 : 0.43) - this.bodyYaw) *
+      (1 - Math.exp(-(this.dhor ? 7 : 10) * dt))
   }
   tick(c: Controls, dt = DT) {
     this.time += dt
@@ -443,6 +464,7 @@ export class Flight {
       this.ignite()
     } else if (c.cut && !this.ragdoll) {
       this.phase = 'off'
+      this.hammer.reset()
       this.ragdoll = new Ragdoll(
         this.collision,
         this.body.pose,
@@ -451,6 +473,7 @@ export class Flight {
         this.v,
         this.bank,
         dt,
+        this.dhor,
       )
       this.returning = false
       this.thrust =
@@ -486,6 +509,7 @@ export class Flight {
       this.impact = Math.max(0, this.impact - dt * 1.65)
       this.boom = Math.max(0, this.boom - dt * 1.24)
       this.accel.setScalar(0)
+      this.sash.advance(this, dt)
       return
     }
     const jumped = this.phase === 'walk' && first
@@ -624,6 +648,7 @@ export class Flight {
     this.impact = Math.max(0, this.impact - dt * 1.75)
     this.boom = Math.max(0, this.boom - dt * 1.24)
     this.body.play(this, dt)
+    this.sash.advance(this, dt)
   }
   dispose() {
     this.collision.dispose()

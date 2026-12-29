@@ -9,6 +9,7 @@ const anchor = new T.Vector3(),
 const e = new T.Euler()
 export class Chase {
   readonly camera = new T.PerspectiveCamera(58, 1, 0.12, 18000)
+  screenHeight = 840
   private yaw = 0
   private pitch = 0
   private roll = 0
@@ -123,15 +124,24 @@ export class Chase {
     if (intro > 0) {
       if (intro === 1 || this.lastIntro === 1) {
         const drift = Math.sin(time * 0.19) * 0.066 * motion
-        const fov = 48 + 12 * portrait
-        const pitch = f.p.y > 10000 ? -0.42 : mix(-0.112, -0.117, portrait)
-        const yaw = f.yaw + mix(0.068, -0.129, portrait) + drift * 0.4
+        const stacked = Number(aspect <= 1)
+        const compact = stacked * clamp((840 - this.screenHeight) / 280)
+        const short = (1 - stacked) * clamp((470 - this.screenHeight) / 150)
+        const fov = 48 + 12 * stacked
+        const pitch = f.p.y > 10000 ? -0.42 : mix(-0.112, -0.117, stacked)
+        const yaw = f.yaw + mix(0.068, -0.129, stacked) + drift * 0.4
         this.introFov = fov
         this.introQ.setFromEuler(e.set(pitch, -yaw, 0, 'YXZ'))
-        const right = clamp(0.23 * aspect, 0.15, 0.51) * (1 - 0.86 * portrait)
-        const distance = 3.12 + 0.075 * portrait
+        const right = clamp(0.23 * aspect, 0.15, 0.51) * (1 - 0.86 * stacked) - (f.dhor ? 0.095 : 0)
+        const distance =
+          3.12 +
+          0.075 * stacked +
+          compact * 0.57 +
+          (f.dhor ? 0.15 + stacked * 0.21 + clamp((0.51 - aspect) * 3, 0, 0.48) : 0)
         const w = 2 * Math.tan((fov * Math.PI) / 360) * distance
-        this.introP.set(-right * w + drift, 0.06 - 0.68 * portrait, distance).applyQuaternion(this.introQ)
+        this.introP
+          .set(-right * w + drift, 0.06 - 0.75 * stacked - 0.36 * compact - 0.115 * short, distance)
+          .applyQuaternion(this.introQ)
       }
       // Blend the camera arms around the moving pilot. A fixed world-space
       // start leaves the character above the top of the frame during launch.

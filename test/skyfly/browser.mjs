@@ -390,6 +390,68 @@ async function touch() {
   await done('portrait and landscape, simultaneous touch, cancellation and click-only controls')
 }
 
+async function dhor() {
+  const { page: p, click, read, advance, shot, done } = await boot(390, 844, true)
+  await click('dhor')
+  await advance(0.22)
+  assert.equal((await read()).pilot, 'dhor')
+  assert.equal(await button(p, 'dhor').getAttribute('aria-pressed'), 'true')
+  assert.equal(await p.locator('#livery-name').textContent(), 'Tempest')
+  await shot('dhor-portrait')
+  await click('next')
+  await click('next')
+  await click('start')
+  await advance(1.3)
+  const boost = await button(p, 'boost').boundingBox()
+  const cdp = await p.context().newCDPSession(p)
+  const finger = { id: 1, x: boost.x + boost.width / 2, y: boost.y + boost.height / 2 }
+  const touch = async (type, points) =>
+    cdp.send('Input.dispatchTouchEvent', { type: 'touch' + type, touchPoints: points })
+  await touch('Start', [finger])
+  const rushing = await advance(1.72)
+  assert.ok(rushing.speed > 350)
+  await shot('dhor-river')
+  const effects = () =>
+    p.evaluate(() => {
+      const view = skyfly.view
+      return [
+        view.suit.root.visible,
+        view.dhor.root.visible,
+        view.effects.exhaust.flame.visible,
+        view.storm.arc.visible,
+        view.storm.glow.visible,
+      ]
+    })
+  assert.deepEqual(await effects(), [false, true, false, true, true])
+  await touch('End', [])
+  await click('pause')
+  await click('save')
+  await click('power')
+  const fall = await advance(0.5)
+  assert.equal(fall.phase, 'off')
+  assert.equal(fall.thrust, 0)
+  assert.deepEqual(await effects(), [false, true, false, false, false])
+  await shot('dhor-cut')
+  await click('power')
+  assert.equal((await advance(0.65)).phase, 'fly')
+  await click('pause')
+  await click('retry')
+  assert.deepEqual((await read()).p, rushing.p)
+  await click('pause')
+  await click('settings')
+  await click('reduced-up')
+  await click('back')
+  await click('resume')
+  await advance(0.05)
+  assert.deepEqual(await effects(), [false, true, false, false, true])
+  await click('pause')
+  await click('home')
+  await click('atlas')
+  assert.equal((await advance(0.1)).pilot, 'atlas')
+  assert.equal(await button(p, 'atlas').getAttribute('aria-pressed'), 'true')
+  await done('Dhor pilot selection, hammer charge, touch boost, shutdown, retry and reduced motion')
+}
+
 async function live() {
   const { page: p, click, read, down, up, shot, done } = await boot(860, 480, false, true)
   await click('start')
@@ -528,6 +590,9 @@ async function layouts() {
     }
   }
   await scan('home')
+  await click('dhor')
+  await scan('Dhor pilot selection')
+  await click('atlas')
   await click('start')
   await advance(0.95)
   await scan('flight')
@@ -537,12 +602,33 @@ async function layouts() {
   await press('g')
   assert.equal((await advance()).screen, 'photo')
   await scan('photo mode')
-  await done('touch controls and readouts in ' + sizes.length * 4 + ' layouts')
+  await done('touch controls and readouts in ' + sizes.length * 5 + ' layouts')
 }
 
 async function capture() {
   const { page, click, advance, shot, press, down, up, done } = await boot(1500, 884)
   await shot('menu')
+  await click('dhor')
+  await advance(0.3)
+  await shot('dhor')
+  await click('start')
+  await advance(2)
+  await down('w')
+  await advance(1.65)
+  await advance(0.12)
+  await shot('dhor-flight')
+  await up('w')
+  await press('g')
+  await press('h')
+  await page.evaluate(() => {
+    Object.assign(skyfly.view.orbit, { yaw: 2.12, pitch: 0.27, range: 3.8 })
+  })
+  await advance(0)
+  await shot('dhor-hammer')
+  await press('g')
+  await click('pause')
+  await click('home')
+  await click('atlas')
   await click('start')
   await advance(2)
   await down('w')
@@ -587,6 +673,7 @@ try {
   report.browser = browser.version()
   if (!mode || mode === 'desktop') await desktop()
   if (!mode || mode === 'touch') await touch()
+  if (!mode || mode === 'dhor') await dhor()
   if (!mode || mode === 'layouts') await layouts()
   if (!mode || mode === 'live') await live()
   if (!mode || mode === 'offline' || mode === 'file') await offlineFile()

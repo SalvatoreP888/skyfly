@@ -76,13 +76,23 @@ export class Sound {
       this.voices[i].filter.frequency.setTargetAtTime(freq, t, 0.057)
       this.voices[i].gain.gain.setTargetAtTime(gain, t, !f.powered && i < 2 ? 0.014 : 0.061)
     }
-    sync(0, 141 + thrust * 205 + burn * 403, thrust * (0.86 + 0.34 * burn))
-    sync(1, (316 + thrust * 659 + burn * 610) * flutter, 0.125 * thrust)
+    if (f.dhor) {
+      const pulse = 0.5 + 0.5 * Math.sin(29 * f.time + Math.sin(f.time * 51))
+      sync(0, 103 + thrust * 83 + burn * 91, thrust * (1.4 + 0.38 * burn))
+      sync(1, (3070 + 930 * pulse) * flutter, (0.032 + 0.089 * pulse) * thrust * (0.67 + 0.5 * burn))
+    } else {
+      sync(0, 141 + thrust * 205 + burn * 403, thrust * (0.86 + 0.34 * burn))
+      sync(1, (316 + thrust * 659 + burn * 610) * flutter, 0.125 * thrust)
+    }
     sync(2, 260 + 1270 * wind, (0.015 * f.density + 0.42 * wind) * (0.98 - 0.57 * f.boom))
     const proximity = 1 - smooth(3, 37, f.height)
     sync(3, f.overWater ? 2760 : 420, wind * (proximity * 0.38 + 0.21 * smooth(0.2, 0, Math.abs(f.mach - 1))))
     this.motor.gain.setTargetAtTime(thrust * 0.083, t, f.powered ? 0.05 : 0.015)
-    this.fan.frequency.setTargetAtTime((84 + thrust * 82 + 144 * burn) * flutter, t, 0.085)
+    this.fan.frequency.setTargetAtTime(
+      (f.dhor ? 51 + thrust * 46 + 36 * burn : 84 + thrust * 82 + 144 * burn) * flutter,
+      t,
+      0.085,
+    )
   }
   cue(name: Cue, intensity: number) {
     const ctx = this.context
@@ -123,6 +133,13 @@ export class Sound {
     switch (name) {
       case 'launch':
       case 'reignite':
+        if (this.options.dhor) {
+          event(6400, 210, 0.88, 0.35)
+          event(1640, 185, 0.49, 0.22, false, 0.063)
+          event(196, 39, 0.71, 0.77, true, 0.046)
+          event(860, 71, 1.18, 1.4, false, 0.12)
+          break
+        }
         event(85, 282, 0.32, 0.48, true)
         event(1500, 67, 1.1, 0.94)
         event(285, 2700, 0.38, 0.54, false, 0.043)

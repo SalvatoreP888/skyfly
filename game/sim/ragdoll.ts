@@ -3,6 +3,7 @@ import { Quaternion, Vector3 } from 'three'
 import { SEA, surfaceGravity } from './city'
 import type { Collision } from './collision'
 import { clamp, smooth } from './math'
+import { hammerCenter, hammerHalf } from './hammer'
 import { bones, offsets, parents, poseMap, type Joint, type Pose } from './pose'
 
 interface Segment {
@@ -47,6 +48,9 @@ const unitX = { x: 1, y: 0, z: 0 }
 const area = poseMap((b) => 2 * specs[b].radius * specs[b].length)
 const totalArea = bones.reduce((sum, b) => sum + area[b], 0)
 const totalMass = bones.reduce((sum, b) => sum + specs[b].mass, 0)
+const headMass = 7.4,
+  handleMass = 0.8
+const malletOffset = hammerCenter.clone().sub(specs.handR.center)
 
 // An end-on limb sheds less speed than a broadside one. Interpolate
 // with sin³(angle), then weight by the side area of each segment.
@@ -95,8 +99,9 @@ export class Ragdoll {
     v: Vector3,
     bank: number,
     dt: number,
+    private dhor = false,
   ) {
-    this.world.numSolverIterations = 8
+    this.world.numSolverIterations = dhor ? 12 : 8
     this.world.integrationParameters.maxCcdSubsteps = 2
     this.origin.copy(p)
     this.drift.copy(v)
@@ -128,6 +133,30 @@ export class Ragdoll {
       )
       const collider = R.ColliderDesc.capsule(Math.max(0.004, length / 2 - radius), radius)
       this.world.createCollider(collider.setMass(mass).setRestitution(0.15).setFriction(0.69), rb)
+      if (dhor && b === 'handR') {
+        // A compound body keeps the handle locked into the fingers while
+        // the leverage of the head is felt all the way up to the shoulder.
+        const edge = 0.02
+        const head = R.ColliderDesc.roundCuboid(
+          hammerHalf.x - edge,
+          hammerHalf.y - edge,
+          hammerHalf.z - edge,
+          edge,
+        )
+          .setTranslation(malletOffset.x, malletOffset.y, malletOffset.z)
+          .setMass(headMass)
+          .setFriction(0.78)
+          .setRestitution(0.085)
+        const grip = R.ColliderDesc.cuboid(0.033, 0.033, 0.334)
+          .setTranslation(0, -0.002, -0.068)
+          .setMass(handleMass)
+        this.world.createCollider(head, rb)
+        this.world.createCollider(grip, rb)
+        rb.setLinvel(
+          vel.add(tmp.crossVectors(startSpin, axis.copy(rb.localCom()).applyQuaternion(m.q))),
+          true,
+        )
+      }
       return rb
     })
     for (const b of bones) {
@@ -156,8 +185,12 @@ export class Ragdoll {
     const released = !this.flying && p.y > SEA + 2.2 && !this.scene.nearby(p, 2.2).length
     if (released) {
       this.drift.setScalar(0)
+      const extra = this.dhor ? headMass + handleMass : 0
       for (const b of bones)
-        this.drift.addScaledVector(tmp.copy(this.parts[b].linvel()), specs[b].mass / totalMass)
+        this.drift.addScaledVector(
+          tmp.copy(this.parts[b].linvel()),
+          (specs[b].mass + (b === 'handR' ? extra : 0)) / (totalMass + extra),
+        )
     }
     for (const b of bones) {
       const body = this.parts[b]
@@ -210,7 +243,7 @@ export class Ragdoll {
         .applyQuaternion(rot)
         .multiplyScalar(rel.w < 0 ? -1 : 1)
       const omega = spin.copy(parent.angvel()).sub(body.angvel())
-      const gap = limit - angle
+      const gap = (this.dhor && b === 'armR' ? 2.94 : limit) - angle
       // Stop outward motion before the next substep crosses the limit.
       // When an impact forces a joint past it, return over several substeps.
       const speed = -axis.dot(omega)
@@ -273,10 +306,22 @@ export class Ragdoll {
       // speed until the last meter. The armor absorbs the excess energy at impact.
       let nearest = Infinity
       if (p.y < 565) {
-        const s = this.drift.length() * dt + 1.42
+        const s = this.drift.length() * dt + (this.dhor ? 2.55 : 1.42)
         const nearby = this.scene.nearby(p, s)
         const sea = p.y < SEA + s
         if (nearby.length || sea) {
+          if (this.dhor) {
+            const hand = this.parts.handR
+            rot.copy(hand.rotation())
+            const center = axis
+              .copy(malletOffset)
+              .applyQuaternion(rot)
+              .add(hand.translation())
+              .add(this.origin)
+            const lever = spin.copy(center).sub(this.origin).sub(hand.worldCom())
+            const velocity = tmp.copy(hand.angvel()).cross(lever).add(hand.linvel()).add(this.drift)
+            nearest = this.scene.sweepHammer(center, rot, velocity, dt) / dt
+          }
           // Sweep each oriented capsule's bounds. A flight parallel to a roof keeps its momentum.
           for (const b of bones) {
             const part = this.parts[b]

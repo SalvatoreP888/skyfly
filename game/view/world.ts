@@ -5,6 +5,7 @@ import { Orbit } from './orbit'
 import { Metropolis } from './metropolis'
 import { Effects } from './effects'
 import { Suit } from './suit'
+import { Storm } from './storm'
 import type { Flight } from '../sim/flight'
 import type { Options } from '../ui/overlay'
 
@@ -13,6 +14,8 @@ export class View {
   private scene = new T.Scene()
   private u = lightRig()
   private suit!: Suit
+  private dhor!: Suit
+  private storm!: Storm
   private city!: Metropolis
   private renderer: T.WebGLRenderer
   readonly chase = new Chase()
@@ -77,11 +80,13 @@ export class View {
     this.renderer.outputColorSpace = T.SRGBColorSpace
   }
   async init() {
-    const [sky, suit] = await Promise.all([makeSky(this.u), Suit.load(this.u)])
+    const [sky, suit, dhor] = await Promise.all([makeSky(this.u), Suit.load(this.u), Suit.load(this.u, true)])
     this.suit = suit
+    this.dhor = dhor
+    this.storm = new Storm(this.u, dhor, this.f.sash.strands[0].length)
     this.effects = new Effects(this.u, suit)
     this.city = new Metropolis(this.u, this.f.city)
-    this.scene.add(sky, suit.root, this.city.root, this.effects.root)
+    this.scene.add(sky, suit.root, dhor.root, this.city.root, this.effects.root, this.storm.root)
     this.settings()
     this.reset()
   }
@@ -102,6 +107,7 @@ export class View {
   settings() {
     const { paint, light, reduced } = this.prefs
     this.suit.paint(paint)
+    this.dhor.paint(paint)
     this.chase.reduced = reduced
     if (light !== this.lastLight && !this.lost) {
       setLight(this.u, light)
@@ -118,6 +124,7 @@ export class View {
     this.width = innerWidth
     this.height = innerHeight
     this.chase.camera.aspect = this.width / Math.max(1, this.height)
+    this.chase.screenHeight = this.height
     this.limit = 0
   }
   reset() {
@@ -187,7 +194,11 @@ export class View {
     else this.chase.update(this.f, Math.min(dt, 0.12), intro, t)
     this.city.update(cam.position, cam)
     const visibility = this.orbit.active ? 1 : this.chase.visibility
-    this.suit.update(this.f, visibility)
+    this.dhor.root.visible = this.f.dhor
+    this.suit.root.visible = !this.f.dhor
+    const active = this.f.dhor ? this.dhor : this.suit
+    active.update(this.f, visibility)
+    this.storm.update(this.f, cam, visibility > 0.2, this.prefs.reduced)
     this.effects.update(
       this.f,
       cam,

@@ -26,6 +26,7 @@ async function boot() {
     sound = new Sound(options)
   await RAPIER.init()
   const flight = new Flight(new City())
+  if (options.dhor) flight.spawn(0, 'dhor')
   const view = new View(flight, options, touch)
   const canvas = view.canvas
   await view.init()
@@ -99,6 +100,17 @@ async function boot() {
       dirty = true
       return
     }
+    if ((key === 'atlas' || key === 'dhor') && ui.screen === 'home') {
+      if (flight.pilot === key) return
+      options.dhor = key === 'dhor'
+      flight.spawn(ui.location, key)
+      bookmark = undefined
+      ui.canRetry = false
+      view.reset()
+      ui.refresh()
+      dirty = true
+      return
+    }
     if (key.startsWith('paint-') && /\d/.test(key)) {
       options.paint = Number(key.slice(-1))
       view.settings()
@@ -117,7 +129,7 @@ async function boot() {
           options.volume = vol - 1
           sound.unlock()
         }
-      } else if (k !== 'audio') {
+      } else if (k !== 'audio' && k !== 'dhor') {
         const n = { quality: 3, sensitivity: 5, light: 3, paint: 4 }[k]
         options[k] = (options[k] + d + n) % n
       }
@@ -287,6 +299,7 @@ async function boot() {
         if (intro && !view.still) {
           flight.time += DT
           flight.body.play(flight, DT)
+          flight.sash.advance(flight, DT)
         }
         sceneTime += DT
       }
@@ -315,6 +328,7 @@ async function boot() {
   function read() {
     return {
       screen: ui.screen,
+      pilot: flight.pilot,
       phase: flight.phase,
       age: flight.time,
       p: flight.p.toArray(),

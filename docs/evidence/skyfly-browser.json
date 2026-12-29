@@ -1,5 +1,5 @@
 {
-  "size": 6272648,
+  "size": 7554154,
   "results": [
     {
       "name": "desktop flight and menus",
@@ -26,13 +26,25 @@
       }
     },
     {
-      "name": "touch controls and readouts in 48 layouts",
+      "name": "Dhor pilot selection, hammer charge, touch boost, shutdown, retry and reduced motion",
       "stats": {
-        "frames": 4,
-        "triangles": 131598,
-        "draws": 53,
+        "frames": 8,
+        "triangles": 136922,
+        "draws": 52,
         "width": 390,
         "height": 844,
+        "software": true,
+        "samples": "single"
+      }
+    },
+    {
+      "name": "touch controls and readouts in 60 layouts",
+      "stats": {
+        "frames": 4,
+        "triangles": 150934,
+        "draws": 55,
+        "width": 768,
+        "height": 1024,
         "software": true,
         "samples": "single"
       }
@@ -43,14 +55,15 @@
         "frames": 39,
         "triangles": 53520,
         "draws": 24,
-        "width": 525,
-        "height": 293,
+        "width": 472,
+        "height": 263,
         "software": true,
         "samples": "single"
       }
     }
   ],
   "requests": [
+    "/?qa&manual",
     "/?qa&manual",
     "/?qa&manual",
     "/?qa&manual",
@@ -63,8 +76,8 @@
     "width": 367,
     "height": 205,
     "samples": 16,
-    "medianMs": 100,
-    "maxMs": 167
+    "medianMs": 83,
+    "maxMs": 200
   },
   "download": {
     "source": "memory",

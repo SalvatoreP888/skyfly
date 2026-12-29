@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { Vector3 } from 'three'
+import { Vector3, type Quaternion } from 'three'
+import { hammerHalf } from './hammer'
 import { City, SEA } from './city'
 import { clamp, smooth } from './math'
 
@@ -13,6 +14,7 @@ export type Threat = 'dive' | 'obstacle'
 export class Collision {
   private world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
   private suit = new RAPIER.Cuboid(0.435, HALF, 0.435)
+  private mallet = new RAPIER.Cuboid(hammerHalf.x, hammerHalf.y, hammerHalf.z)
   private camera = new RAPIER.Ball(0.185)
   private down = { x: 0, y: -1, z: 0 }
   private heading = new Vector3()
@@ -44,6 +46,17 @@ export class Collision {
   wallDistance(p: Vector3, outward: Vector3) {
     const direction = this.heading.copy(outward).negate()
     return this.world.castShape(p, identity, direction, this.suit, 6, false)?.toi ?? Infinity
+  }
+  sweepHammer(center: Vector3, rotation: Quaternion, velocity: Vector3, time: number) {
+    const floor = this.heading.set(0, 1, 0).applyQuaternion(rotation)
+    const height =
+      hammerHalf.y * Math.abs(floor.y) +
+      hammerHalf.x * Math.abs(this.heading.set(1, 0, 0).applyQuaternion(rotation).y) +
+      hammerHalf.z * Math.abs(this.heading.set(0, 0, 1).applyQuaternion(rotation).y)
+    const gap = center.y - height - SEA
+    const water = gap <= 0 ? 0 : velocity.y < 0 ? -gap / velocity.y : Infinity
+    const solid = this.world.castShape(center, rotation, velocity, this.mallet, time, true)
+    return Math.min(water, solid?.toi ?? Infinity)
   }
   /** Predict a hard hit if velocity is maintained. Reuse the movement sweep
    * so that a clear path under a bridge or beside a spire stays clear. */

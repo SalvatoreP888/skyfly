@@ -154,6 +154,7 @@ export class Performer {
     this.forward = damp(this.forward, targetPitch, 10, dt)
     const hover = this.hover * (1 - tuck)
     const brake = f.braking
+    const pull = f.dhor ? f.hammer.tension * this.hover : 0
     const land = this.crouch
     const start = f.launch
     const stand = clamp(1 - this.hover - jump - wind)
@@ -178,8 +179,8 @@ export class Performer {
     this.update(
       'chest',
       -0.047 - 0.048 * run + 0.067 * hover - 0.29 * land + 0.035 * Math.sin(2.25 * t) * idle - 0.04 * tuck,
-      -0.24 * idle - 0.13 * Math.sin(stride) * run - clamp(twist, -0.52, 0.52) * 0.33,
-      -0.12 * f.bank + 0.037 * idle,
+      -0.24 * idle - 0.13 * Math.sin(stride) * run - clamp(twist, -0.52, 0.52) * 0.33 + 0.19 * pull,
+      -0.12 * f.bank + 0.037 * idle + 0.17 * pull,
     )
     this.update(
       'head',
@@ -197,6 +198,7 @@ export class Performer {
       const legRise = this.swing * (0.29 + offset * 0.67) + wind * (0.28 + 0.12 * Math.sin(t * 4.6 + sign))
       const sweep = cycle * run * (0.51 + 0.26 * dash)
       const knee =
+        pull * (offset * 0.63 + 0.07 + 0.035 * Math.sin(t * 7 + sign)) +
         run * (0.16 + (0.57 + dash * 0.53) * behind) +
         hover * (0.32 + 0.15 * offset) +
         brake * 0.58 +
@@ -206,6 +208,7 @@ export class Performer {
         idle * 0.16 +
         tuck * 0.082
       const thigh =
+        pull * (0.34 * offset - 0.065) +
         sweep +
         knee * 0.55 +
         legRise * 0.31 +
@@ -221,7 +224,8 @@ export class Performer {
         thigh,
         -sign * (0.105 * idle + 0.055 * hover),
         sign *
-          (0.175 * idle +
+          (0.065 * pull +
+            0.175 * idle +
             0.15 * hover +
             0.21 * brake +
             0.18 * wind +
@@ -243,7 +247,32 @@ export class Performer {
       )
       const back = run * (-0.4 - 0.54 * cycle - 0.38 * dash * cycle)
       const flare = sign * f.bank
+      if (f.dhor && sign === 1) {
+        // The hammer is rigidly gripped. Lead with the shoulder, extend
+        // the elbow under tension and swing the weight up to arrest a dive.
+        const grip = this.hover
+        const swing = 0.17 * Math.sin(stride) * run
+        const heading = f.hammer.heading
+        const desired = Math.atan2(heading.y, Math.hypot(heading.x, heading.z))
+        const lead = clamp(1.44 + desired - this.forward, 1.12, 2.96)
+        const raise = 2.33 * grip + (lead - 2.33) * pull + 0.32 * brake - (1 - grip) * (0.21 + swing)
+        this.update(
+          'armR',
+          raise,
+          -0.2 * pull - clamp(twist, -0.62, 0.62) * 0.53,
+          0.38 + 0.11 * pull + 0.12 * hover + 0.18 * land,
+        )
+        this.update('foreR', 0.48 + 0.17 * grip - 0.48 * pull + 0.42 * run + 0.18 * land, 0, 0.05)
+        this.update(
+          'handR',
+          -1.09 + 0.49 * grip + 0.22 * run + 0.39 * land,
+          -0.35 + 0.18 * grip,
+          -0.045 - 0.11 * pull,
+        )
+        continue
+      }
       const open =
+        0.31 * pull +
         0.117 +
         idle * 0.084 +
         hover * 0.32 +
@@ -255,6 +284,7 @@ export class Performer {
         0.31 * this.swing +
         land * (0.22 + 0.39 * offset)
       const shoulder =
+        -0.34 * pull +
         back -
         0.22 * idle -
         0.42 * hover -
@@ -307,7 +337,7 @@ export class Performer {
       this.right.clear()
     }
     // Solve each wrist from the thrust axis. During braking, present palms to the airflow.
-    if (this.hover > 0.001) {
+    if (!f.dhor && this.hover > 0.001) {
       for (const sign of [-1, 1]) {
         const hand = this.pose[sign < 0 ? 'handL' : 'handR']
         const palm = tmp.set(-sign, 0, 0).applyQuaternion(hand.q)

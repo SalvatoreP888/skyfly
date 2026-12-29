@@ -1,4 +1,7 @@
 const drawings = {
+  atlas: '<path d="M4 8 7 3h10l3 5v8l-4 5H8l-4-5Z"/><path d="m4 8 3.5 5h9L20 8M6 9h12M9 18h6"/>',
+  hammer:
+    '<path d="m12 7 5-5 5 5-5 5m-1 0-4 4-5-5 4-4m-2 7L3 20l-1-2 6-6M16 3l5 5m-12 2 5 5"/><circle cx="14.5" cy="8.5" r="2.5"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   minus: '<path d="M5 12h14"/>',
   save: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>',

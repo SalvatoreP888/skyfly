@@ -213,7 +213,7 @@ p {
 }
 h1 {
   width: clamp(312px, 39.4vw, 710px);
-  margin: 0 0 clamp(38px, 6.3vh, 84px) -0.45vw;
+  margin: 0 0 clamp(20px, 3.6vh, 52px) -0.45vw;
   line-height: 0;
   filter: drop-shadow(1px 4px 16px #030c1d22);
 }
@@ -248,6 +248,36 @@ h1 svg {
 .primary:focus-visible {
   background: #fff;
   color: #081320;
+}
+#app.dhor {
+  --accent: #16796f;
+  --light: #5dffec;
+}
+#pilots {
+  display: flex;
+  margin-bottom: 16px;
+  width: clamp(218px, 17vw, 288px);
+  background: #0813209e;
+  border: 1px solid #d4e2f743;
+  border-radius: 5px;
+  padding: 3px;
+}
+#pilots button {
+  transition: transform 0.2s;
+  flex: 1;
+  min-height: 40px;
+  border-radius: 3px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #e9f0fa;
+}
+#pilots button[aria-pressed='true'] {
+  background: #f8faff;
+  color: #0e1c30;
+}
+#pilots svg {
+  width: 19px;
+  height: 19px;
 }
 .brand nav,
 #corner,
@@ -1018,7 +1048,16 @@ kbd {
   h1 {
     width: 38vw;
     max-width: 70vh;
-    margin-bottom: 6vh;
+    margin-bottom: 2.8vh;
+  }
+  #pilots {
+    width: 182px;
+    margin-bottom: 8px;
+  }
+  #pilots button {
+    font-size: 14px;
+    min-height: 33px;
+    gap: 6px;
   }
   .primary {
     min-height: 44px;
@@ -1155,7 +1194,11 @@ kbd {
   }
   h1 {
     width: min(70vw, 370px);
-    margin: 0 0 3.2vh;
+    margin: 0 0 1.8vh;
+  }
+  #pilots {
+    width: min(70vw, 290px);
+    margin-bottom: 10px;
   }
   .primary {
     min-height: 52px;

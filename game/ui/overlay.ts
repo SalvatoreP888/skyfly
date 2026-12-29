@@ -4,7 +4,7 @@ import type { Threat } from '../sim/collision'
 import { modes, type Flight } from '../sim/flight'
 import { clamp } from '../sim/math'
 import { lighting } from '../view/atmosphere'
-import { finishes } from '../view/suit'
+import { finishes, stormFinishes } from '../view/suit'
 import { icon, logo, mark, type Icon } from './icons'
 
 export const byId = (id: string) => document.getElementById(id)!
@@ -15,6 +15,7 @@ const txt = (id: string, text: string) => {
 export const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
 const storageKey = 'skyfly.controls.v1'
 const defaults = {
+  dhor: false,
   audio: true,
   invert: false,
   reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -29,7 +30,7 @@ export function preferences(): Options {
   const prefs = { ...defaults }
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
-    for (const key of ['invert', 'reduced', 'audio'] as const)
+    for (const key of ['invert', 'reduced', 'audio', 'dhor'] as const)
       if (typeof saved[key] === 'boolean') prefs[key] = saved[key]
     for (const key of ['light', 'paint', 'quality', 'sensitivity', 'volume'] as const) {
       const max = { light: 2, paint: 3, quality: 2, sensitivity: 4, volume: 4 }
@@ -125,9 +126,9 @@ const footer = `
       ${button('prev', 'left', 'Previous start point', 'thin')}
       ${button('next', 'right', 'Next start point', 'thin')}
     </div>
-    <div id="liveries" aria-label="Suit paint">
+    <div id="liveries" aria-label="Armor finish">
       <span id="livery-name"></span>
-      ${finishes.map((f, i) => `<button data-do="paint-${i}" aria-label="${f.name} paint" title="${f.name}" style="--base:#${f.shell.toString(16).padStart(6, '0')};--stripe:#${f.accent.toString(16).padStart(6, '0')}"><i></i></button>`).join('')}
+      ${finishes.map((_, i) => `<button data-do="paint-${i}"><i></i></button>`).join('')}
     </div>
   </footer>`
 
@@ -154,6 +155,10 @@ export class Overlay {
         <div class="brand">
           <div class="eyebrow">${mark}<span>Free flight</span></div>
           <h1><span>Skyfly</span>${logo}</h1>
+          <div id="pilots" role="group" aria-label="Choose pilot">
+            <button data-do="atlas" title="Atlas · Jet suit">${icon('atlas')}Atlas</button>
+            <button data-do="dhor" title="Dhor · Gravity hammer">${icon('hammer')}Dhor</button>
+          </div>
           <button data-do="start" class="primary"><span id="start-label">Launch</span>${icon('arrow')}</button>
           <nav>${row('controls', 'game', 'Controls')}${row('settings', 'settings', 'Settings')}</nav>
         </div>
@@ -279,11 +284,20 @@ export class Overlay {
   }
   refresh() {
     const prefs = this.options
+    const palette = prefs.dhor ? stormFinishes : finishes
+    this.ui.classList.toggle('dhor', prefs.dhor)
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#pilots button'))
+      b.setAttribute('aria-pressed', String(b.dataset.do === (prefs.dhor ? 'dhor' : 'atlas')))
     this.ui.classList.toggle('reduced', prefs.reduced)
-    document
-      .querySelectorAll<HTMLButtonElement>('#liveries button')
-      .forEach((b, i) => b.setAttribute('aria-pressed', String(prefs.paint === i)))
-    txt('livery-name', finishes[prefs.paint].name)
+    document.querySelectorAll<HTMLButtonElement>('#liveries button').forEach((b, i) => {
+      const paint = palette[i]
+      b.setAttribute('aria-pressed', String(prefs.paint === i))
+      b.setAttribute('aria-label', paint.name + ' paint')
+      b.title = paint.name
+      b.style.setProperty('--base', '#' + paint.shell.toString(16).padStart(6, '0'))
+      b.style.setProperty('--stripe', '#' + paint.accent.toString(16).padStart(6, '0'))
+    })
+    txt('livery-name', palette[prefs.paint].name)
     const a = this.ui.querySelector<HTMLButtonElement>('[data-do=audio]')!
     a.innerHTML = icon(prefs.audio ? 'sound' : 'mute')
     a.setAttribute('aria-pressed', String(prefs.audio))
@@ -343,7 +357,7 @@ export class Overlay {
       const on = (v: boolean) => (v ? 'On' : 'Off')
       const items = [
         ['light', 'Time of day', lighting[o.light].name],
-        ['paint', 'Suit paint', finishes[o.paint].name],
+        ['paint', 'Armor finish', (o.dhor ? stormFinishes : finishes)[o.paint].name],
         ['quality', 'Graphics', ['Auto', 'Performance', 'Cinematic'][o.quality]],
         [
           'sensitivity',
@@ -374,7 +388,7 @@ export class Overlay {
     if (s === 'controls') {
       content = `<nav class="toggle"><button data-do="keyboard" aria-pressed="${!this.controlTouch}">Keyboard</button>
       <button data-do="touch" aria-pressed="${this.controlTouch}">Touch</button></nav>
-      <p>Look where you want to fly. Release to hover. Cut power to tumble until you restart.</p>
+      <p>${this.options.dhor ? 'Point the hammer where you want to fly. Dhor follows its pull.' : 'Look where you want to fly.'} Release to hover. Cut power to tumble until you restart.</p>
       <div class="chart">${help
         .filter((line) => !this.controlTouch || line[2])
         .map(

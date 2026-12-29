@@ -98,7 +98,7 @@ function jets(u: Rig, suit: Suit) {
   flame.renderOrder = 11
   const a = geo.attributes
   function update(f: Flight, visible: boolean, reduced: boolean) {
-    flame.visible = glow.visible = visible && f.powered
+    flame.visible = glow.visible = visible && f.powered && !f.dhor
     if (!flame.visible) return
     const cruise = smooth(12, 38, f.v.dot(f.aim))
     const charge = f.thrust

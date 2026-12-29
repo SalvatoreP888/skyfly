@@ -2,9 +2,19 @@
 
 **[Play Skyfly on GitHub Pages](https://salvatorep888.github.io/skyfly/)** · [Controls](#first-flight) · [Flight research](docs/SKYFLY_RESEARCH.md)
 
-A browser flight sandbox about learning what a powered suit can do. Run down an avenue, lift off from a roof, dive from the stratosphere or skim a river. Switch off every thruster in midair and let the suit tumble. There are no missions, weapons or automatic rescues after a shutdown.
+A browser flight sandbox with two pilots. Run down an avenue, lift off from a roof, dive from the stratosphere or skim a river. Cut power in midair and let your momentum carry you into a tumble. Choose when to recover.
 
 ![Chase view over Midtown during a flight in the Atlas suit](docs/skyfly.jpg)
+
+## Choose a pilot
+
+**Atlas** flies on boot, back and palm jets. Airbrakes open on the inside of a turn, then fold against the armor when you straighten out.
+
+**Dhor** flies by the pull of a charged hammer. Point it toward an opening and the hammer swings in first. Dhor follows in a wider arc. His split scarf follows the slipstream. When you cut power, the arcs go dark. The head and handle stay in his grip and can hit the ground before he does.
+
+![Dhor following his hammer over the city](docs/dhor.jpg)
+
+Both pilots use the same controls. Pick one above Launch or return to the main menu to switch. The four paint buttons change to match the pilot. Returning to the other pilot clears the saved approach.
 
 ## First flight
 
@@ -30,7 +40,7 @@ A browser flight sandbox about learning what a powered suit can do. Run down an 
 | Controls | H | Pause → Controls |
 | Pause | Esc or P | Pause button |
 
-A held brake brings you to a hover. Release it and press back again to reverse. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restart the suit. Save an approach during powered flight to store position, velocity, heading, pitch, bank and speed mode for this session. A retry starts a fresh maneuver from that state.
+A held brake brings you to a hover. Release it and press back again to reverse. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restore power. Save an approach during powered flight to store the pilot, position, velocity, heading, pitch, bank, hammer pull and speed mode for this session. A retry starts a fresh maneuver from that state.
 
 In photo mode, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. G or Esc exits the camera.
 
@@ -80,6 +90,7 @@ This runs the simulation tests, type-checks the project and builds the release. 
 | --- | --- |
 | `game/main.ts` | Boot, fixed-step clock, menus, audio and gameplay transitions |
 | `game/sim/flight.ts` | Assisted velocity control, turn rate, speed envelope and power state |
+| `game/sim/hammer.ts`, `sash.ts`, `game/view/storm.ts` | Dhor's turning guide, cloth motion and electrical effects |
 | `game/sim/pose.ts`, `footwork.ts`, `ragdoll.ts` | Articulation, stance, two-bone leg solver, physical tumble and recovery |
 | `game/sim/city.ts`, `collision.ts` | Seeded buildings, bridge geometry, sweeps and camera obstruction |
 | `game/view/` | Three.js scene, sky, shaders, city detail, traffic, suit, cameras and effects |
@@ -89,7 +100,7 @@ This runs the simulation tests, type-checks the project and builds the release. 
 
 ## Regenerate art assets
 
-The generated files are included. Only run the following when changing their source. The shell generator uses Blender's Python environment. The cloud and coastal fields use a C++17 compiler with OpenMP and FFmpeg with WebP support. Run from the repository root.
+The generated files are included. Only run the following when changing their source. The Blender script builds both pilots with `scripts/meshkit.py` and `scripts/dhor.py`. The cloud and coastal fields use a C++17 compiler with OpenMP and FFmpeg with WebP support. Run from the repository root.
 
 ```sh
 mkdir -p verification

@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DT, Flight, neutral, ceiling, type Controls, type Cue } from '../../game/sim/flight'
 import { City, SEA, starts, ROOF } from '../../game/sim/city'
 import { stand } from '../../game/sim/collision'
+import { hammerCenter, hammerHalf } from '../../game/sim/hammer'
 import { bones, parents, offsets } from '../../game/sim/pose'
 import { smooth, wrap } from '../../game/sim/math'
 import { Chase } from '../../game/view/camera'
@@ -22,7 +23,7 @@ f.cue = (cue) => events.push(cue)
 after(() => f.dispose())
 
 function start(i = 0) {
-  f.spawn(i)
+  f.spawn(i, 'atlas')
   events.length = 0
 }
 function command(intent: Partial<Controls> = {}, seconds = DT) {
@@ -536,6 +537,77 @@ test('a 22 m vertical step hits a needle even from above the culling threshold',
   assert.ok(hit.grounded)
   near(p.y, top.top + stand, 0.001)
   near(v.y, 0, 0.001)
+})
+
+test('Dhor leads with a gripped hammer, including when the pilot changes direction', async () => {
+  const bytes = readFileSync(new URL('../../game/assets/dhor.glb', import.meta.url))
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '')
+  for (const name of bones) assert.ok(scene.getObjectByName(name) instanceof Mesh)
+  const geometry = (scene.getObjectByName('handR') as Mesh).geometry
+  geometry.computeBoundingBox()
+  near(geometry.boundingBox!.min.z, hammerCenter.z - hammerHalf.z, 0.016)
+  const head = () => {
+    const hand = f.body.pose.handR
+    return hammerCenter.clone().applyQuaternion(hand.q).add(hand.p)
+  }
+  f.spawn(2, 'dhor')
+  command({ forward: 1 }, 0.22)
+  assert.ok(head().sub(f.p).dot(f.aim) > 0.52)
+  command({ forward: 1 }, 1.4)
+  assert.ok(head().sub(f.p).dot(f.aim) > 1.28)
+  command({ yaw: Math.PI / 2, forward: 1 })
+  command({ forward: 1 }, 0.15)
+  assert.ok(f.hammer.heading.dot(f.aim) > 0.99)
+  assert.ok(f.v.clone().normalize().dot(f.aim) < 0.72)
+  const mark = f.saveApproach(2)
+  start()
+  f.retry(mark)
+  assert.equal(f.pilot, 'dhor')
+  assert.equal(f.hammer.tension, mark.hammer.tension)
+  assert.deepEqual(f.hammer.heading, mark.hammer.heading)
+  assert.ok(f.hammer.tension > 0.99)
+})
+
+test('the hammer head sweeps before the wrist and stays attached in a rooftop fall', () => {
+  f.spawn(0, 'dhor')
+  const q = f.body.pose.handR.q.clone().identity()
+  const a = new Vector3(-21, ROOF + 3, 930)
+  near(f.collision.sweepHammer(a, q, new Vector3(0, -450, 0), DT), (3 - hammerHalf.y) / 450, 0.0001)
+  f.ignite()
+  command({}, 1.6)
+  command({ cut: true })
+  let peak = 0
+  for (let tick = 0; tick < 420; ++tick) {
+    command()
+    assert.equal(f.phase, 'off')
+    assert.equal(f.thrust, 0)
+    assert.equal(f.hammer.tension, 0)
+    peak = Math.max(peak, maxGap())
+  }
+  assert.ok(peak < 0.01)
+  assert.ok(f.height < 0.35)
+  command({ cut: true })
+  command({ rise: true }, 0.6)
+  assert.equal(f.pilot, 'dhor')
+  assert.ok(f.powered && f.height > 6)
+})
+
+test('Dhor can boost under the bridge, roll and cut while the scarf keeps its length', () => {
+  f.spawn(2, 'dhor')
+  command({ boost: true }, 2.4)
+  assert.ok(f.mach > 1 && f.height > 10 && f.p.z < 1584)
+  command({ forward: 1, roll: 1 }, 0.27)
+  command({ cut: true })
+  command({}, 0.5)
+  assert.equal(f.phase, 'off')
+  for (const [k, tail] of f.sash.strands.entries()) {
+    const collar = new Vector3(-0.171 + k * 0.016, 0.49, 0.218 - k * 0.004)
+      .applyQuaternion(f.body.pose.chest.q)
+      .add(f.body.pose.chest.p)
+    near(tail[0].p.distanceTo(collar), 0, 0.0001)
+    for (let i = 1; i < tail.length; ++i)
+      near(tail[i].p.distanceTo(tail[i - 1].p), (k === 0 ? 1.39 : 1.14) / 16, 0.00001)
+  }
 })
 
 test('wall sweep retains tangential speed and recovery clears centered geometry', () => {
