@@ -208,6 +208,20 @@ export class Take {
   close() {
     this.active = this.running = false
   }
+  /** Inspect recorded poses without seeking, playing cues or losing a
+   * fractional tick of playback. The visitor borrows the current image. */
+  inspect(visit: (image: FlightImage, time: number) => void) {
+    if (!this.active) return
+    const at = this.frame
+    try {
+      for (let i = 0; i < this.count; i++) {
+        this.read(i)
+        visit(this.image, this.position)
+      }
+    } finally {
+      this.read(at)
+    }
+  }
   seek(second: number, trace?: (frame: FlightImage) => void) {
     if (!this.active || !Number.isFinite(second)) return
     const target = clamp(Math.round(second / DT), 0, this.count - 1)

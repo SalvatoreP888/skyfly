@@ -1,5 +1,6 @@
 import { type PerspectiveCamera, Vector2, Vector3 } from 'three'
-import { clamp, smooth } from '../sim/math'
+import { clamp } from '../sim/math'
+import { orbitFov, replayFocus, ReplayShot } from './replay'
 import type { Take } from '../sim/take'
 import type { Flight } from '../sim/flight'
 import { SEA } from '../sim/city'
@@ -7,7 +8,14 @@ import { SEA } from '../sim/city'
 /** A temporary camera, independent of the pilot's heading and chase smoothing. */
 export class Orbit {
   active = false
-  directed = false
+  private mode: 'auto' | 'fixed' | 'manual' = 'manual'
+  private readonly shot = new ReplayShot()
+  get directed() {
+    return this.mode === 'auto'
+  }
+  set directed(on: boolean) {
+    this.mode = on ? 'auto' : 'manual'
+  }
   private focus = new Vector3()
   private eye = new Vector3()
   private yaw = 0
@@ -110,8 +118,9 @@ export class Orbit {
     this.range = clamp(metres, 1.68, 24)
     this.dirty = true
   }
-  open(f: Flight, cam: PerspectiveCamera, visor: boolean) {
-    this.directed = false
+  open(f: Flight, cam: PerspectiveCamera, visor: boolean, mode: 'auto' | 'fixed' | 'manual' = 'manual') {
+    this.mode = mode
+    this.shot.reset()
     this.active = this.dirty = true
     this.focus.copy(f.body.pose.hip.p)
     this.focus.y += 0.092
@@ -128,20 +137,12 @@ export class Orbit {
   }
   place(f: Flight, cam: PerspectiveCamera, take?: Take) {
     if (take?.active) {
-      const frame = take.image
-      const hip = frame.body.pose.hip.p,
-        chest = frame.body.pose.chest.p
-      this.focus.lerpVectors(hip, chest, 0.8)
-      this.focus.y = Math.max(frame.ground + 0.24, this.focus.y)
-      if (this.directed) {
-        // Keep the shot on its own azimuth. Rapid steering, rolls and
-        // tumbles rotate the subject instead of whipping the lens around.
-        const t = take.position / Math.max(5, take.duration)
-        const arc = smooth(0, 1, t)
-        const portrait = Math.max(1, 0.96 / cam.aspect)
-        this.yaw = -take.startYaw + (frame.dhor ? 1 : -1) * (0.44 + 2.98 * arc)
-        this.pitch = 0.16 + 0.18 * Math.cos(t * 2 * Math.PI + 0.93)
-        this.range = (3.42 + 0.72 * Math.sin(t * Math.PI) + 0.32 * Number(frame.dhor)) * portrait
+      replayFocus(take.image, this.focus)
+      if (this.mode !== 'manual') {
+        this.shot.place(take, cam.aspect, this.directed, this.yaw, this.pitch)
+        this.yaw = this.shot.yaw
+        this.pitch = this.shot.pitch
+        this.range = this.shot.range
       }
     }
     const ground = take?.active ? take.image.ground : f.ground
@@ -176,7 +177,7 @@ export class Orbit {
     cam.lookAt(this.focus)
     cam.near = 0.055
     cam.far = Math.max(13500, cam.position.y + 32000)
-    cam.fov = 46
+    cam.fov = orbitFov
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld()
     this.dirty = false

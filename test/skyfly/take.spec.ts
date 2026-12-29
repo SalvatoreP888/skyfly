@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import RAPIER from '@dimforge/rapier3d-compat'
+import { PerspectiveCamera, Vector3 } from 'three'
 import { City } from '../../game/sim/city'
 import { DT, Flight, neutral, type Controls } from '../../game/sim/flight'
 import { Take, type FlightImage } from '../../game/sim/take'
 import { bones } from '../../game/sim/pose'
+import { hammerCenter, hammerHalf } from '../../game/sim/hammer'
+import { orbitFov, replayFocus, ReplayShot } from '../../game/view/replay'
 
 await RAPIER.init()
 const f = new Flight(new City())
@@ -126,6 +129,88 @@ test('scrubbing a loaded reversal restores the hammer trail and one accent at th
   assert.ok(strain[0] > right.time && strain[0] <= crossing.time)
   take.close()
 })
+test('planning a replay leaves the clock, sub-tick time, pose and cue order intact', () => {
+  f.spawn(3, 'dhor')
+  take.clear()
+  fly(1020, { forward: 1 })
+  fly(48, { forward: 1, side: 1 })
+  fly(1, { cut: true })
+  fly(28)
+  assert.ok(take.open())
+  const heard: string[] = []
+  const observe = (_: FlightImage, events: ReadonlyArray<{ key: string }>) =>
+    heard.push(...events.map((e) => e.key))
+  take.seek(take.duration - 29 * DT)
+  take.running = true
+  take.advance(DT, observe)
+  const original = state(take.image)
+  const { position, clock } = take
+  const shot = new ReplayShot()
+  shot.place(take, 390 / 844, true, 0, 0)
+  assert.deepEqual(state(take.image), original)
+  assert.equal(take.position, position)
+  assert.equal(take.clock, clock)
+  assert.ok(take.running)
+  assert.deepEqual(heard, [])
+  take.advance(DT, observe)
+  assert.equal(take.image.phase, 'off')
+  assert.deepEqual(heard, ['cut'])
+  take.close()
+})
+
+test('automatic and fixed replays frame the entire sweep across resizes and seeks', () => {
+  const point = new Vector3(),
+    focus = new Vector3()
+  const corners = []
+  for (const x of [-1, 1])
+    for (const y of [-1, 1])
+      for (const z of [-1, 1]) corners.push(new Vector3(x, y, z).multiply(hammerHalf).add(hammerCenter))
+  for (const pilot of ['atlas', 'dhor'] as const) {
+    f.spawn(3, pilot)
+    f.p.y = 940
+    take.clear()
+    fly(215, { forward: 1 })
+    for (const side of [1, -1, 1, -1]) fly(70, { side })
+    fly(125, { brake: true })
+    assert.ok(take.open())
+    const shot = new ReplayShot()
+    for (const moving of [true, false])
+      for (const aspect of [16 / 9, 390 / 844, 1]) {
+        const cam = new PerspectiveCamera(orbitFov, aspect, 0.055, 32000)
+        const update = (tick: number) => {
+          take.seek(tick * DT)
+          shot.place(take, aspect, moving, 1.2, 0.15)
+        }
+        update(0)
+        let previous = shot.range
+        for (let i = 0; i < 620; i++) {
+          update(i)
+          if (moving) assert.ok(Math.abs(shot.range - previous) < 0.045)
+          else assert.equal(shot.range, previous)
+          previous = shot.range
+          replayFocus(take.image, focus)
+          cam.position.setFromSphericalCoords(shot.range, Math.PI / 2 - shot.pitch, shot.yaw).add(focus)
+          cam.lookAt(focus)
+          cam.updateMatrixWorld()
+          const pose = take.image.body.pose
+          const check = (world: Vector3) => {
+            point.copy(world).project(cam)
+            assert.ok(Math.max(Math.abs(point.x), Math.abs(point.y)) < 0.98 && point.z > 0 && point.z < 1)
+          }
+          for (const b of bones) check(pose[b].p)
+          if (pilot === 'dhor')
+            for (const corner of corners)
+              check(point.copy(corner).applyQuaternion(pose.handR.q).add(pose.handR.p))
+        }
+        const last = [shot.range, shot.yaw, shot.pitch]
+        update(36)
+        update(619)
+        assert.deepEqual([shot.range, shot.yaw, shot.pitch], last)
+      }
+    take.close()
+  }
+})
+
 test('replay speed and pause keep cue timing exact and stop on the latest frame', () => {
   f.spawn(0, 'atlas')
   take.clear()

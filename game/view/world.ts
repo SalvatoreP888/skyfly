@@ -142,8 +142,7 @@ export class View {
   }
   openReplay() {
     if (!this.take.open()) return false
-    this.orbit.open(this.f, this.chase.camera, this.chase.visor)
-    this.orbit.directed = !this.prefs.reduced
+    this.orbit.open(this.f, this.chase.camera, this.chase.visor, this.prefs.reduced ? 'fixed' : 'auto')
     this.seek(0)
     this.take.running = true
     return true

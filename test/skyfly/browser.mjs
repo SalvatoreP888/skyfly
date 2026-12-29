@@ -822,8 +822,8 @@ async function dhor() {
   const boost = await button(p, 'boost').boundingBox()
   const cdp = await p.context().newCDPSession(p)
   const finger = { id: 1, x: boost.x + boost.width / 2, y: boost.y + boost.height / 2 }
-  const touch = async (type, points) => {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touch' + type, touchPoints: points })
+  const touch = async (type, points, timestamp) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touch' + type, touchPoints: points, timestamp })
     // Chrome can coalesce a second finger's movement until the next frame.
     if (type === 'Move')
       await p.evaluate(
@@ -930,6 +930,7 @@ async function dhor() {
   await click('replay')
   const replay = await advance(3.1)
   assert.equal(replay.replay.phase, 'fly')
+  assert.ok(replay.replay.auto && (await swing()).framed, 'automatic replay frames the hammer')
   assert.equal(replay.phase, 'off')
   assert.deepEqual(replay.p, fall.p)
   assert.deepEqual(await effects(), [false, true, false, true, true])
@@ -958,6 +959,15 @@ async function dhor() {
   assert.deepEqual(await effects(), [false, true, false, false, true])
   assert.equal((await swing()).trail, false)
   await click('pause')
+  await click('replay')
+  const fixed = await advance(0)
+  assert.ok(!fixed.replay.auto && (await swing()).framed, 'reduced motion frames the hammer without orbiting')
+  const lens = () => p.evaluate(() => skyfly.view.chase.camera.quaternion.toArray())
+  const orientation = await lens()
+  await advance(0.08)
+  const moved = await lens()
+  assert.ok(moved.every((v, i) => Math.abs(v - orientation[i]) < 1e-8))
+  await click('back')
   await click('settings')
   await click('handling-down')
   assert.equal((await read()).handling, 'acro')
@@ -985,11 +995,19 @@ async function dhor() {
   await touch('Move', [{ ...stick, y: 641 }])
   await touch('End', [])
   assert.ok((await advance(1 / 120, false)).speed > 0.2, 'quick flick reaches the sim')
-  assert.ok((await advance(1 / 120, false)).coasting)
-  await touch('Start', [rollTouch])
-  await touch('End', [])
+  const coast = await advance(1 / 120, false)
+  assert.ok(coast.coasting)
+  // Set the event times explicitly. Slow graphics or time spent in the
+  // driver between commands must not turn this 33 ms tap into a long hold.
+  const release = Date.now() / 1000
+  await touch('Start', [rollTouch], release - 4 / 120)
+  await touch('End', [], release)
   const flick = await advance(0.42, false)
-  assert.ok(flick.up[0] > 0.02 && flick.up[0] < 0.55, 'brief roll press reaches the sim')
+  const rollAngle = Math.acos(coast.up.reduce((dot, v, i) => dot + v * flick.up[i], 0))
+  assert.ok(
+    flick.up[0] > coast.up[0] && Math.abs(rollAngle - 0.12) < 0.005,
+    'four ticks of roll, got ' + rollAngle,
+  )
   await click('pause')
   await click('home')
   await click('atlas')
