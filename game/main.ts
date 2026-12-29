@@ -2,6 +2,7 @@ import './style.css'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { City } from './sim/city'
 import { DT, Flight, modes, type Approach } from './sim/flight'
+import { handlingModes, type Handling } from './sim/momentum'
 import { smooth } from './sim/math'
 import { byId, Overlay, preferences, touch } from './ui/overlay'
 import { Input } from './ui/input'
@@ -25,15 +26,23 @@ async function boot() {
   const ui = new Overlay(options),
     sound = new Sound(options)
   await RAPIER.init()
-  const flight = new Flight(new City(), options.assisted ? 'assisted' : 'momentum')
+  const flight = new Flight(new City(), options.handling)
   flight.tumbleOnImpact = !options.absorb
-  const changeHandling = () => {
-    options.assisted = !options.assisted
-    flight.setHandling(options.assisted ? 'assisted' : 'momentum')
+  const changeHandling = (next: Handling) => {
+    options.handling = next
+    flight.setHandling(next)
     if (ui.screen === 'settings') ui.guide(flight, false)
     if (ui.playing) {
       ui.guide(flight, false)
-      ui.toast(flight, options.assisted ? 'Assisted · Release to hover' : 'Momentum · Release to coast')
+      ui.toast(
+        flight,
+        flight.acro
+          ? 'Acro · Q / E roll · B levels'
+          : !flight.free
+            ? 'Assisted · Release to hover'
+            : 'Momentum · Release to coast',
+        2.25,
+      )
     }
   }
   if (options.dhor) flight.spawn(0, 'dhor')
@@ -147,16 +156,19 @@ async function boot() {
       dirty = true
       return
     }
-    if (ui.playing && key === 'handling') {
-      changeHandling()
+    if (ui.playing && (key === 'handling' || key === 'acro')) {
+      const requested = key === 'acro' ? 'acro' : 'assisted'
+      changeHandling(options.handling === requested ? 'momentum' : requested)
       ui.refresh()
       return
     }
     if (ui.screen === 'settings' && key.includes('-')) {
       const [k, step] = key.split('-') as [keyof typeof options, string]
       const d = step === 'up' ? 1 : -1
-      if (k === 'assisted') changeHandling()
-      else if (k === 'absorb') {
+      if (k === 'handling') {
+        const i = handlingModes.indexOf(options.handling)
+        changeHandling(handlingModes[(i + d + handlingModes.length) % handlingModes.length])
+      } else if (k === 'absorb') {
         options.absorb = !options.absorb
         flight.tumbleOnImpact = !options.absorb
       } else if (k === 'invert' || k === 'reduced') options[k] = !options[k]
@@ -419,6 +431,7 @@ async function boot() {
       speed: flight.speed,
       thrust: flight.thrust,
       heading: flight.heading,
+      up: flight.acro ? flight.attitude.up.toArray() : null,
       looking: view.chase.glance.active,
       pitch: flight.pitch,
       bank: flight.bank,

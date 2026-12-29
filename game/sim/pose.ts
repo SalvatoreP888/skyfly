@@ -36,7 +36,7 @@ export class Airbrakes {
     const load = f.powered ? smooth(4, 22, f.speed * Math.sqrt(f.density)) : 0
     const decel = -f.v.dot(f.accel) / Math.max(1, f.speed)
     const brake = Math.max(f.braking * 1.36, 0.78 * smooth(70, 220, decel))
-    const turn = 0.66 * f.bank + 0.48 * Math.sin(f.roll)
+    const turn = 0.66 * f.bank + 0.48 * (f.acro ? f.attitude.spin : Math.sin(f.roll))
     const left = load * clamp(brake - Math.min(0, turn))
     const right = load * clamp(brake + Math.max(0, turn))
     // The larger surfaces lead. Torsion springs return them to the stowed
@@ -129,7 +129,8 @@ export class Performer {
     const jump = f.phase === 'jump' ? 1 : 0
     const lift = f.powered
     const falling = f.phase === 'fall' ? 1 : 0
-    const aligned = f.free && f.coasting ? f.speed : f.v.dot(f.aim)
+    const acro = f.acro && lift
+    const aligned = f.free && (f.coasting || acro) ? f.speed : f.v.dot(f.aim)
     const flight = lift ? smooth(6, 37, aligned) * (1 - 0.78 * f.braking) : 0
     this.stretch = damp(this.stretch, flight, flight > this.stretch ? 7.8 : 10, dt)
     this.hover = damp(this.hover, lift ? 1 : 0, 8, dt)
@@ -153,10 +154,15 @@ export class Performer {
     this.float = damp(this.float, f.coasting ? smooth(5, 25, f.speed) : 0, f.coasting ? 6 : 10, dt)
     const glide = this.float
     const wind = this.diving
-    const twist = f.coasting ? 0 : wrap(f.yaw - f.bodyYaw)
-    const lean = clamp((f.accel.x * Math.sin(f.yaw) - f.accel.z * Math.cos(f.yaw)) * 0.005, -0.18, 0.26)
+    const twist = f.coasting || acro ? 0 : wrap(f.yaw - f.bodyYaw)
+    const lean = clamp(
+      (acro ? f.accel.dot(f.aim) : f.accel.x * Math.sin(f.yaw) - f.accel.z * Math.cos(f.yaw)) * 0.005,
+      -0.18,
+      0.26,
+    )
     const along = f.v.x * Math.sin(f.bodyYaw) - f.v.z * Math.cos(f.bodyYaw)
-    const slope = Math.atan2(f.v.y, f.free ? along : f.horizontal)
+    const slope = acro ? 0 : Math.atan2(f.v.y, f.free ? along : f.horizontal)
+    const pitch = acro ? 0 : f.pitch
     const targetPitch =
       tuck * (f.free ? wrap(slope - 1.49) : slope - 1.49) -
       wind * 1.18 +
@@ -173,8 +179,8 @@ export class Performer {
     const start = f.launch
     // The chest leads the corkscrew. Tuck the inside knee while the
     // outside arm balances it, then unwind the shoulders on the exit.
-    const spin = Math.sin(0.5 * f.roll)
-    const lead = Math.sin(f.roll)
+    const spin = acro ? f.attitude.spin : Math.sin(0.5 * f.roll)
+    const lead = acro ? spin * 0.4 : Math.sin(f.roll)
     const catchLoad = Math.sin(PI * this.settle) ** 2
     const push = Math.sin(PI * start) ** 2 * (1 - this.settle)
     const stand = clamp(1 - this.hover - jump - wind)
@@ -188,8 +194,13 @@ export class Performer {
       0.012 * idle * Math.sin(t * 2.6) * 0.16
     this.bob = damp(this.bob, bob, 29, dt)
     // Roll about the direction of travel, independently of the camera.
-    q.setFromEuler(euler.set(0, -f.bodyYaw, 0, 'YXZ'))
-    q.multiply(this.axis.setFromEuler(euler.set(this.forward + (tuck * PI) / 2, 0, -f.bank - f.roll, 'XYZ')))
+    if (acro) q.copy(f.attitude.rotation)
+    else q.setFromEuler(euler.set(0, -f.bodyYaw, 0, 'YXZ'))
+    q.multiply(
+      this.axis.setFromEuler(
+        euler.set(this.forward + (tuck * PI) / 2, 0, acro ? -f.bank * 0.35 : -f.bank - f.roll, 'XYZ'),
+      ),
+    )
     q.multiply(
       this.axis.setFromEuler(
         euler.set((-tuck * PI) / 2, -0.215 * idle + 0.101 * Math.sin(stride) * run, 0, 'YXZ'),
@@ -212,8 +223,8 @@ export class Performer {
       'head',
       clamp(
         (f.free
-          ? wrap((f.coasting ? slope : f.pitch) - this.forward) + 0.12 * Math.sin(this.forward)
-          : f.pitch - this.forward * 0.88) +
+          ? wrap((f.coasting ? slope : pitch) - this.forward) + 0.12 * Math.sin(this.forward)
+          : pitch - this.forward * 0.88) +
           0.058 +
           land * 0.17 +
           0.4 * f.compression +
@@ -298,9 +309,11 @@ export class Performer {
         const grip = Math.max(this.hover, 0.76 * f.charge)
         const swing = 0.17 * Math.sin(stride) * run
         const heading = f.hammer.heading
-        const desired = Math.atan2(heading.y, Math.hypot(heading.x, heading.z))
+        const desired = acro
+          ? Math.asin(clamp(f.attitude.up.dot(heading), -1, 1))
+          : Math.atan2(heading.y, Math.hypot(heading.x, heading.z))
         const hammerLead = clamp(
-          1.44 + (f.free ? wrap((tuck > 0.6 ? f.pitch : desired) - this.forward) : desired - this.forward),
+          1.44 + (f.free ? wrap((tuck > 0.6 ? pitch : desired) - this.forward) : desired - this.forward),
           1.12,
           2.96,
         )

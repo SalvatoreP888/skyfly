@@ -1,12 +1,12 @@
 {
-  "size": 7573245,
+  "size": 7577630,
   "results": [
     {
       "name": "desktop flight and menus",
       "stats": {
-        "frames": 31,
-        "triangles": 42768,
-        "draws": 26,
+        "frames": 34,
+        "triangles": 48720,
+        "draws": 23,
         "width": 508,
         "height": 303,
         "software": true,
@@ -28,9 +28,9 @@
     {
       "name": "Dhor pilot selection, hammer charge, touch boost, shutdown, retry and reduced motion",
       "stats": {
-        "frames": 16,
-        "triangles": 136050,
-        "draws": 51,
+        "frames": 18,
+        "triangles": 136922,
+        "draws": 52,
         "width": 390,
         "height": 844,
         "software": true,
@@ -52,11 +52,11 @@
     {
       "name": "real animation loop, graphics context restored",
       "stats": {
-        "frames": 36,
-        "triangles": 53436,
+        "frames": 38,
+        "triangles": 53520,
         "draws": 24,
-        "width": 525,
-        "height": 293,
+        "width": 472,
+        "height": 263,
         "software": true,
         "samples": "single"
       }
@@ -73,11 +73,11 @@
   "browser": "156.0.8078.79",
   "render": {
     "software": true,
-    "width": 325,
-    "height": 181,
+    "width": 367,
+    "height": 205,
     "samples": 16,
-    "medianMs": 258,
-    "maxMs": 400
+    "medianMs": 117,
+    "maxMs": 200
   },
   "download": {
     "source": "memory",

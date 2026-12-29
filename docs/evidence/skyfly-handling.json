@@ -1,0 +1,57 @@
+{
+  "tickHz": 120,
+  "initialWorldHeightM": 810,
+  "secondsBeforeTurn": 2,
+  "yawDegrees": 90,
+  "secondsAfterTurn": 0.5,
+  "crossThrust": [
+    {
+      "pilot": "atlas",
+      "handling": "momentum",
+      "entryForwardMps": 47,
+      "forwardMps": 11.64,
+      "rightMps": 33.88,
+      "downMps": 0
+    },
+    {
+      "pilot": "dhor",
+      "handling": "momentum",
+      "entryForwardMps": 47,
+      "forwardMps": 19.72,
+      "rightMps": 38.72,
+      "downMps": 0
+    },
+    {
+      "pilot": "atlas",
+      "handling": "assisted",
+      "entryForwardMps": 46.96,
+      "forwardMps": 8.2,
+      "rightMps": 44.76,
+      "downMps": 0
+    },
+    {
+      "pilot": "dhor",
+      "handling": "assisted",
+      "entryForwardMps": 46.96,
+      "forwardMps": 10.31,
+      "rightMps": 43.56,
+      "downMps": 0
+    },
+    {
+      "pilot": "atlas",
+      "handling": "acro",
+      "entryForwardMps": 47,
+      "forwardMps": 46.43,
+      "rightMps": 33.78,
+      "downMps": 23.85
+    },
+    {
+      "pilot": "dhor",
+      "handling": "acro",
+      "entryForwardMps": 47,
+      "forwardMps": 49.93,
+      "rightMps": 35.79,
+      "downMps": 23.84
+    }
+  ]
+}

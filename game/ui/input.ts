@@ -28,6 +28,7 @@ const taps: Record<string, string> = {
   KeyH: 'controls',
   KeyM: 'mouse',
   KeyT: 'handling',
+  KeyY: 'acro',
   KeyG: 'photo',
   KeyJ: 'replay',
   KeyK: 'save',
@@ -41,7 +42,7 @@ const taps: Record<string, string> = {
 }
 type Hold = 'sink' | 'rise' | 'boost'
 type Drag = {
-  type: 'stick' | 'look' | 'glance' | Hold
+  type: 'stick' | 'look' | 'glance' | 'bank' | Hold
   x: number
   y: number
   element: HTMLElement
@@ -52,6 +53,7 @@ export class Input {
   private pointers = new Map<number, Drag>()
   private stickX = 0
   private stickY = 0
+  private touchRoll = 0
   private accessible = { rise: 0, sink: 0, boost: 0 }
   access(key: Hold) {
     this.accessible[key] = key === 'rise' ? 0.46 : key === 'boost' ? 0.75 : 0.63
@@ -209,7 +211,8 @@ export class Input {
     const button = target.closest<HTMLButtonElement>('button')
     const cmd = button?.dataset.do
     const cameraTouch = e.pointerType === 'touch' && cmd === 'view'
-    if (button && cmd !== 'rise' && cmd !== 'sink' && cmd !== 'boost' && !cameraTouch) return
+    const rollTouch = this.f.acro && e.pointerType === 'touch' && cmd === 'roll'
+    if (button && cmd !== 'rise' && cmd !== 'sink' && cmd !== 'boost' && !cameraTouch && !rollTouch) return
     if (e.button !== 0 && e.button !== 2) return
     e.preventDefault()
     this.activate()
@@ -220,8 +223,9 @@ export class Input {
       e.pointerType !== 'mouse' &&
       x < innerWidth * (innerHeight > innerWidth ? 0.46 : 0.38) &&
       y > innerHeight - Math.min(innerHeight * 0.64, 272)
-    const type: Drag['type'] =
-      cameraTouch || e.button === 2
+    const type: Drag['type'] = rollTouch
+      ? 'bank'
+      : cameraTouch || e.button === 2
         ? 'glance'
         : cmd === 'rise' || cmd === 'sink' || cmd === 'boost'
           ? cmd
@@ -237,6 +241,10 @@ export class Input {
       /* capture can be unavailable for synthetic input */
     }
     element.classList.add('pressed')
+    if (type === 'bank') {
+      this.touchRoll = 1
+      this.ui.consumeTap(e.pointerId)
+    }
     if (type === 'stick') {
       const stickEl = byId('stick'),
         radius = stickEl.offsetWidth * 0.5
@@ -252,7 +260,10 @@ export class Input {
     e.preventDefault()
     const dx = e.clientX - p.x,
       dy = e.clientY - p.y
-    if (p.type === 'look' || p.type === 'glance') {
+    if (p.type === 'bank') {
+      if (dx < -15) this.touchRoll = -1
+      else if (dx > -6) this.touchRoll = 1
+    } else if (p.type === 'look' || p.type === 'glance') {
       if (p.type === 'glance' && !p.dragged && e.pointerType === 'touch') {
         if (Math.hypot(dx, dy) < 6) return
         p.dragged = true
@@ -278,6 +289,7 @@ export class Input {
     if (!p) return
     this.pointers.delete(pointerId)
     if (p.type === 'glance') this.glance.release()
+    if (p.type === 'bank') this.touchRoll = 0
     p.element.classList.remove('pressed')
     if (p.type === 'stick') {
       this.stickX = this.stickY = 0
@@ -319,7 +331,7 @@ export class Input {
     this.accessible.boost -= DT
     c.brake = this.brakePulse || !!key('KeyB') || (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
     this.brakePulse = false
-    c.roll = this.rolls || (this.f.free ? key('KeyE') - key('KeyQ') : 0)
+    c.roll = this.rolls || (this.f.acro ? this.touchRoll : 0) || (this.f.free ? key('KeyE') - key('KeyQ') : 0)
     c.cut = this.cut > 0
     c.mode = this.next
     this.jumpPulse = false

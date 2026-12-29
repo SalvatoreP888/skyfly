@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import RAPIER from '@dimforge/rapier3d-compat'
 import { City, starts } from '../../game/sim/city'
 import { Flight, DT, neutral, modes, type Controls } from '../../game/sim/flight'
+import { handlingModes } from '../../game/sim/momentum'
 import { stand } from '../../game/sim/collision'
 import type { Pilot } from '../../game/sim/hammer'
 import { bones, offsets, parents } from '../../game/sim/pose'
@@ -291,3 +292,45 @@ const freeResults = {
   pilots: [momentum('atlas'), momentum('dhor')],
 }
 writeFileSync('verification/skyfly-momentum.json', JSON.stringify(freeResults, null, 2) + '\n')
+
+// Rotate the thrust command while the throttle stays open. Resolve the
+// remaining velocity against the original three axes in the world.
+const crossThrust = handlingModes.flatMap((handling) =>
+  (['atlas', 'dhor'] as const).map((pilot) => {
+    const f = new Flight(city, handling)
+    f.spawn(3, pilot)
+    f.p.y = 810
+    f.yaw = f.pitch = f.bodyYaw = 0
+    if (f.acro) f.attitude.reset(f)
+    tick(f, { forward: 1 }, seconds(2))
+    const entryForwardMps = digits(-f.v.z)
+    tick(f, { forward: 1, yaw: Math.PI / 2 })
+    tick(f, { forward: 1 }, seconds(0.5) - 1)
+    assert.ok(f.powered && f.v.x > 0)
+    const row = {
+      pilot,
+      handling,
+      entryForwardMps,
+      forwardMps: digits(-f.v.z),
+      rightMps: digits(f.v.x),
+      downMps: digits(-f.v.y),
+    }
+    f.dispose()
+    return row
+  }),
+)
+writeFileSync(
+  'verification/skyfly-handling.json',
+  JSON.stringify(
+    {
+      tickHz: 1 / DT,
+      initialWorldHeightM: 810,
+      secondsBeforeTurn: 2,
+      yawDegrees: 90,
+      secondsAfterTurn: 0.5,
+      crossThrust,
+    },
+    null,
+    2,
+  ) + '\n',
+)

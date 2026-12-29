@@ -2,6 +2,7 @@ import { Euler, Vector3, type PerspectiveCamera } from 'three'
 import { locationName, starts } from '../sim/city'
 import type { Threat } from '../sim/collision'
 import { modes, type Flight } from '../sim/flight'
+import { handlingModes, type Handling } from '../sim/momentum'
 import { clamp } from '../sim/math'
 import type { Take } from '../sim/take'
 import { lighting } from '../view/atmosphere'
@@ -35,7 +36,7 @@ function pointInstrument(el: HTMLElement, direction: Vector3, camera: Perspectiv
   el.hidden = true
 }
 const defaults = {
-  assisted: false,
+  handling: 'momentum' as Handling,
   absorb: false,
   dhor: false,
   audio: true,
@@ -52,7 +53,9 @@ export function preferences(): Options {
   const prefs = { ...defaults }
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
-    for (const key of ['invert', 'reduced', 'audio', 'dhor', 'assisted', 'absorb'] as const)
+    if (handlingModes.includes(saved.handling)) prefs.handling = saved.handling
+    else if (saved.assisted === true) prefs.handling = 'assisted'
+    for (const key of ['invert', 'reduced', 'audio', 'dhor', 'absorb'] as const)
       if (typeof saved[key] === 'boolean') prefs[key] = saved[key]
     for (const key of ['light', 'paint', 'quality', 'sensitivity', 'volume'] as const) {
       const max = { light: 2, paint: 3, quality: 2, sensitivity: 4, volume: 4 }
@@ -79,7 +82,7 @@ export const help = [
   ['Climb / descend', 'Space / C', 'Up / down'],
   ['Sprint / boost', 'Hold Shift', 'Run / hold »'],
   ['Brake to hover', 'S or B', 'Pull back'],
-  ['Switch handling', 'T', 'Settings'],
+  ['Assisted / Acro', 'T / Y', 'Settings → Handling'],
   ['Speed mode', 'F or 1 2 3', 'Tap speed mode'],
   ['Roll', 'Q / E', 'Roll button'],
   ['Cut / restart power', 'X', 'Power button'],
@@ -399,8 +402,8 @@ export class Overlay {
       const items = [
         ['light', 'Time of day', lighting[o.light].name],
         ['paint', 'Armor finish', (o.dhor ? stormFinishes : finishes)[o.paint].name],
-        ['assisted', 'Handling', o.assisted ? 'Assisted' : 'Momentum'],
-        ...(!o.assisted ? [['absorb', 'Hard impacts', o.absorb ? 'Absorb' : 'Tumble']] : []),
+        ['handling', 'Handling', { assisted: 'Assisted', momentum: 'Momentum', acro: 'Acro' }[o.handling]],
+        ...(o.handling !== 'assisted' ? [['absorb', 'Hard impacts', o.absorb ? 'Absorb' : 'Tumble']] : []),
         ['quality', 'Graphics', ['Auto', 'Performance', 'Cinematic'][o.quality]],
         [
           'sensitivity',
@@ -431,7 +434,7 @@ export class Overlay {
     if (s === 'controls') {
       content = `<nav class="toggle"><button data-do="keyboard" aria-pressed="${!this.controlTouch}">Keyboard</button>
       <button data-do="touch" aria-pressed="${this.controlTouch}">Touch</button></nav>
-      <p>${this.options.dhor ? 'Aim the hammer. Dhor follows its pull.' : 'Aim and thrust to fly.'} ${this.options.assisted ? 'Release to hover.' : 'Release to coast. The winged circle tracks your path. Brake to hover.'} Cut power to tumble until you restart.</p>
+      <p>${this.options.dhor ? 'Aim the hammer. Dhor follows its pull.' : 'Aim and thrust to fly.'} ${this.options.handling === 'acro' ? 'Gravity stays on. Hold roll to bank and release to keep the angle. ' + (this.controlTouch ? 'Slide left on roll to reverse. Pull back to level.' : 'Press B to level.') : this.options.handling === 'assisted' ? 'Release to hover.' : 'Release to coast. The winged circle tracks your path. Brake to hover.'} Cut power to tumble until you restart.</p>
       <div class="chart">${help
         .filter((line) => !this.controlTouch || line[2])
         .map(
@@ -494,15 +497,20 @@ export class Overlay {
     this.hintTime = showHint ? f.time + 8 : 0
     this.standing = f.phase === 'walk' && !f.preparing
     this.showCoastHint = showHint && this.mobile
-    byId('hint').innerHTML = this.mobile
-      ? this.standing
-        ? 'Hold ↑ to launch · Drag to look'
-        : 'Left stick to fly · Drag to look'
-      : this.standing
-        ? `${badge('WASD')} Move   ${badge('Space')} Hold to launch`
-        : f.free
-          ? `${badge('W')} Thrust · Release to coast   ${icon('mouse')} Drag to aim   ${badge('B')} Brake`
-          : `${badge('WASD')} Fly   ${icon('mouse')} Drag to look   ${badge('Space')} Rise   ${badge('C')} Land`
+    byId('hint').innerHTML =
+      f.acro && !this.standing
+        ? this.mobile
+          ? 'Acro · Hold roll or drag it left · Pull back to level'
+          : `Acro   ${badge('Q')} / ${badge('E')} Roll   ${badge('B')} Level and brake`
+        : this.mobile
+          ? this.standing
+            ? 'Hold ↑ to launch · Drag to look'
+            : 'Left stick to fly · Drag to look'
+          : this.standing
+            ? `${badge('WASD')} Move   ${badge('Space')} Hold to launch`
+            : f.free
+              ? `${badge('W')} Thrust · Release to coast   ${icon('mouse')} Drag to aim   ${badge('B')} Brake`
+              : `${badge('WASD')} Fly   ${icon('mouse')} Drag to look   ${badge('Space')} Rise   ${badge('C')} Land`
     byId('toast').textContent = ''
   }
   toast(f: Flight, label: string, duration = 1.7) {

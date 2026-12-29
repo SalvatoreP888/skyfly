@@ -22,7 +22,9 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 
 **Momentum** is the default. The small dot shows your aim. The winged circle shows where you’re moving when the two diverge. Right drag or drag from the camera button to look around under full thrust. Release to look forward again. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
 
-**Hard impacts** in Momentum knock the power out and send you tumbling. You can glance off a wall or land with **C** without losing control. Hit a wall, roof or the water head-on above 42 m/s and you'll need to relight with **X** or the power button. Choose **Settings → Hard impacts → Absorb** to stay powered on contact.
+**Acro** gives you direct control of pitch, yaw and roll. Press **Y** or select **Settings → Handling → Acro**. Hold **Q** or **E** and release at any angle. On touch, hold the roll button to turn right or drag it left to reverse. The camera turns with you. Thrust acts along the suit’s axes, so the up control pushes sideways during a quarter roll. Gravity stays on during thrust, and steering preserves sideways momentum. **B** or pulling back levels the suit and brakes to a hover. Press **Y** again for Momentum.
+
+**Hard impacts** in Momentum and Acro knock the power out and send you tumbling. You can glance off a wall or land with **C** without losing control. Hit a wall, roof or the water head-on above 42 m/s and you'll need to relight with **X** or the power button. Choose **Settings → Hard impacts → Absorb** to stay powered on contact.
 
 **East River** is a good place to practice. Fly straight to pass under the first bridge, climb above the bridge deck to pass over it, or descend to throw a wake across the water. In Momentum a shallow hit skips off the water and costs you speed. A fall from the waterfront leaves you floating until you restart. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
 
@@ -36,7 +38,7 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 | Sprint or boost | Hold Shift | Full stick on foot, hold » in flight |
 | Brake | B or S at speed | Pull the stick back |
 | Roll | Q or E | Roll button |
-| Change handling | T | Settings → Handling |
+| Toggle Assisted or Acro | T or Y | Settings → Handling |
 | Change speed mode | 1, 2, 3 or F | Tap the speed mode |
 | Cut power or restart | X | Power button |
 | Visor or chase view | V | Camera button |
@@ -94,10 +96,10 @@ This runs the simulation tests, type-checks the project and builds the release. 
 
 ## Inspect the work
 
-- [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Assisted measurements](docs/evidence/skyfly-flight.json) and [Momentum measurements](docs/evidence/skyfly-momentum.json) are reproducible with `npm run measure`.
+- [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Assisted measurements](docs/evidence/skyfly-flight.json), [Momentum measurements](docs/evidence/skyfly-momentum.json) and [heading changes under thrust](docs/evidence/skyfly-handling.json) are reproducible with `npm run measure`.
 - [Verification notes](docs/SKYFLY_VERIFICATION.md) cover the standalone build, gameplay, mobile input and known limits.
 - `npm run playtest` exercises the last production build in Chromium. Install a Playwright browser with `npx playwright install chromium` or set `CHROME_BIN` to an existing executable. On CPU-only Linux with system Chromium, use `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
-- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
+- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Use `npm run record -- handling` for a captioned demonstration of free look, Acro and river skimming. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
 
 | Path | Contents |
 | --- | --- |

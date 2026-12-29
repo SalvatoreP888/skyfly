@@ -29,6 +29,10 @@ export class Chase {
   private previous = new T.Quaternion()
   private difference = new T.Quaternion()
   private tracking = false
+  private freeFrame = new T.Quaternion()
+  private releaseFrame = new T.Quaternion()
+  private followingRoll = false
+  private levelingRoll = false
   private lastIntro = 1
   private introP = new T.Vector3()
   private introQ = new T.Quaternion()
@@ -45,13 +49,38 @@ export class Chase {
     this.speedFov = this.shake = this.roll = this.glide = this.skimming = 0
     this.surge = this.loose = this.shoulder = 0
     this.tracking = false
+    this.followingRoll = f.acro && (f.powered || f.phase === 'off')
+    this.levelingRoll = false
+    if (this.followingRoll) {
+      this.freeFrame.copy(f.attitude.rotation)
+      this.releaseFrame.copy(f.attitude.rotation)
+    }
     this.leveling = 0
     this.reach = 1
     this.lastIntro = 1
   }
   // Near vertical, turning the heading twists the entire image. Counter only
   // that twist, then let the horizon settle as the pilot levels off.
-  private orient(pitch: number, yaw: number, bank: number, dt: number) {
+  private orient(f: Flight, pitch: number, yaw: number, bank: number, dt: number) {
+    if (f.acro && (f.powered || f.phase === 'off')) {
+      // Smooth the actual orientation, not three angles that can jump at
+      // vertical. Local tilt and the pilot's free look are applied last.
+      if (!this.followingRoll) this.freeFrame.setFromEuler(e.set(this.pitch, -this.yaw, 0, 'YXZ'))
+      this.freeFrame.slerp(f.attitude.rotation, 1 - Math.exp(-(this.actualFirst ? 48 : 25) * dt))
+      this.followingRoll = true
+      this.tracking = false
+      this.leveling = 0
+      this.camera.quaternion
+        .copy(this.freeFrame)
+        .multiply(this.difference.setFromEuler(e.set(pitch - this.pitch, this.yaw - yaw, bank, 'YXZ')))
+      this.releaseFrame.copy(this.camera.quaternion)
+      this.glance.apply(this.camera.quaternion, dt)
+      return
+    }
+    if (this.followingRoll) {
+      this.followingRoll = false
+      this.levelingRoll = true
+    }
     const next = this.unbanked.setFromEuler(e.set(pitch, -yaw, 0, 'YXZ'))
     const vertical = smooth(1.12, 1.385, Math.abs(Math.asin(Math.sin(pitch))))
     if (this.tracking) {
@@ -64,6 +93,14 @@ export class Chase {
     this.previous.copy(next)
     this.tracking = true
     this.camera.quaternion.setFromEuler(e.set(pitch, -yaw, bank + this.leveling, 'YXZ'))
+    if (this.levelingRoll) {
+      // Exit Acro or land while inverted. Limit the total angular step,
+      // including the change from local tilt to a world-space horizon.
+      const target = this.camera.quaternion
+      this.releaseFrame.rotateTowards(target, (this.reduced ? 2.5 : 4.3) * dt)
+      this.levelingRoll = this.releaseFrame.angleTo(target) > 1e-5
+      target.copy(this.releaseFrame)
+    }
     this.glance.apply(this.camera.quaternion, dt)
   }
   update(f: Flight, dt: number, intro: number, time: number) {
@@ -112,7 +149,7 @@ export class Chase {
       anchor.copy(f.p)
       offset.copy(target).sub(anchor)
       cam.position.copy(anchor).addScaledVector(offset, f.collision.cameraFraction(anchor, target))
-      this.orient(pitch, yaw, this.roll * 0.67, dt)
+      this.orient(f, pitch, yaw, this.roll * 0.67, dt)
       cam.fov = 73 + this.speedFov * 0.62 * motion + portrait * 6
       this.visibility = 0
     } else {
@@ -120,7 +157,7 @@ export class Chase {
       const tilt =
         (-0.048 - 0.118 * this.glide - 0.052 * this.walk - 0.135 * this.skimming) *
         (1 - smooth(1.08, 1.46, Math.abs(Math.asin(Math.sin(pitch)))))
-      this.orient(pitch + tilt, yaw, roll, dt)
+      this.orient(f, pitch + tilt, yaw, roll, dt)
       cam.fov =
         (this.reduced ? 63 : 58 + this.speedFov - 3 * this.walk + 4 * this.loose + 4.7 * this.surge) +
         7 * portrait

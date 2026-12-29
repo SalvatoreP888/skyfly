@@ -10,17 +10,20 @@ import { launch, monitor } from '../launch.mjs'
 const movie = !process.argv.includes('sample')
 const shutdown = process.argv.includes('shutdown')
 const duo = process.argv.includes('duo')
-const folder = duo
-  ? 'verification/duo' + (movie ? '' : '-sample')
-  : shutdown
-    ? 'verification/shutdown' + (movie ? '' : '-sample')
-    : movie
-      ? 'verification/flight'
-      : 'verification/storyboard'
+const handling = process.argv.includes('handling')
+const folder = handling
+  ? 'verification/handling' + (movie ? '' : '-sample')
+  : duo
+    ? 'verification/duo' + (movie ? '' : '-sample')
+    : shutdown
+      ? 'verification/shutdown' + (movie ? '' : '-sample')
+      : movie
+        ? 'verification/flight'
+        : 'verification/storyboard'
 const width = movie ? (shutdown ? 960 : 1280) : 848
 const height = (width * 9) / 16
 const fps = 24
-const takeEvery = movie ? 1 : shutdown || duo ? 6 : 12
+const takeEvery = movie ? 1 : shutdown || duo || handling ? 6 : 12
 const rate = 48000
 const html = readFileSync('releases/Skyfly.html')
 const server = createServer((_, response) => {
@@ -116,7 +119,94 @@ try {
     }
   }
 
-  if (duo) {
+  if (handling) {
+    // Capture-only captions describe the actual keyboard inputs below.
+    // Keep the real HUD, but give the captions the space used by hints.
+    await page.addStyleTag({
+      content: `
+      #hint,#keys {display:none!important}
+      #instruction {position:fixed; bottom:var(--bottom); left:50%; transform:translateX(-50%); display:flex;
+       align-items:center; gap:13px; background:#061422d9; letter-spacing:.016em; font:540 18px Outfit;
+       border-left:3px solid var(--accent); padding:11px 21px 11px 16px; border-radius:3px; white-space:nowrap;}
+      #instruction kbd{font-size:16px;color:#fff;min-width:31px;height:29px;background:#162739;}
+      @media (max-width:1024px){#instruction{font-size:14px;padding:8px 12px;gap:8px}#instruction kbd{font-size:13px}}
+    `,
+    })
+    const label = (keys, action) =>
+      page.evaluate(
+        ([keys, action]) => {
+          const card =
+            document.getElementById('instruction') ?? document.body.appendChild(document.createElement('div'))
+          card.id = 'instruction'
+          card.replaceChildren()
+          for (const key of keys) {
+            const tag = card.appendChild(document.createElement('kbd'))
+            tag.textContent = key
+          }
+          card.append(action)
+        },
+        [keys, action],
+      )
+    await button('start')
+    await label(['W'], 'Build speed')
+    await down('w')
+    await fly(38)
+    const heading = track.at(-1).heading
+    await label(['Z', '←'], 'Look left under thrust')
+    await down('z', 'ArrowLeft')
+    await fly(13)
+    await up('ArrowLeft')
+    await fly(20)
+    assert.equal(track.at(-1).looking, true)
+    assert.ok(Math.abs(track.at(-1).heading - heading) < 1e-8)
+    await up('z')
+    await fly(12)
+    await label(['Y', 'E'], 'Enter Acro and roll right')
+    await key('y')
+    await down('e')
+    await fly(21)
+    await up('e')
+    await label(['W'], 'Stay inverted')
+    await fly(26)
+    const inverted = track.at(-1)
+    assert.ok(inverted.up[1] < -0.99 && inverted.v[1] < -15)
+    await up('w')
+    await key('b')
+    await label(['B'], 'Brake and level out')
+    await fly(33)
+    assert.ok(track.at(-1).up[1] > 0.999 && track.at(-1).speed < 0.5)
+    await key('y')
+    await key('Escape')
+    await button('home')
+    await button('dhor')
+    await button('settings')
+    await button('light-up')
+    await key('Escape')
+    await button('next')
+    await button('next')
+    await button('start')
+    await label(['W', '↓'], 'Dip toward the river')
+    await down('w', 'ArrowDown')
+    await fly(4)
+    await up('ArrowDown')
+    await fly(37)
+    await up('w')
+    await label([], 'Release thrust to coast')
+    await fly(17)
+    assert.ok(track.at(-1).v[1] > 5 && track.at(-1).height < 0.3)
+    await label([], 'Skip off the surface')
+    await fly(53)
+    assert.ok(track.at(-1).v[1] > 2 && track.at(-1).height < 0.2)
+    await label(['↑', 'Shift'], 'Level out and boost')
+    await down('w', 'ArrowUp')
+    await fly(4)
+    await up('ArrowUp')
+    await down('Shift')
+    await fly(57)
+    await up('w', 'Shift')
+    const end = track.at(-1)
+    assert.ok(end.phase === 'fly' && end.speed > 410 && end.p[2] < 1584)
+  } else if (duo) {
     // All alternate angles come from the in-game replay of the preceding
     // flight. The timeline is the only thing that moves backwards.
     const clip = async (start, count, showControls = false) => {
@@ -355,11 +445,13 @@ if (movie) {
       '160k',
       '-movflags',
       '+faststart',
-      duo
-        ? 'verification/Skyfly-duo.mp4'
-        : shutdown
-          ? 'verification/Skyfly-shutdown.mp4'
-          : 'verification/Skyfly-flight.mp4',
+      handling
+        ? 'verification/Skyfly-handling.mp4'
+        : duo
+          ? 'verification/Skyfly-duo.mp4'
+          : shutdown
+            ? 'verification/Skyfly-shutdown.mp4'
+            : 'verification/Skyfly-flight.mp4',
     ],
     { stdio: 'inherit' },
   )

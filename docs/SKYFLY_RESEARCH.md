@@ -24,6 +24,29 @@ A 125 ms brake tap then stopped Atlas within 10.79 m in Street. A five-second lo
 
 [Reproduce the trials](https://github.com/SalvatoreP888/skyfly/blob/main/test/skyfly/measure.mts) · [Recorded results](https://github.com/SalvatoreP888/skyfly/blob/main/docs/evidence/skyfly-momentum.json). These checks establish what the controls do. The next question for human pilots is whether the extra freedom makes a missed turn more satisfying to recover from.
 
+## Turning under thrust
+
+A pilot turns right to face a side street while holding full thrust. Should the suit pull them into the turn, or let them slide past the opening? A small change in the controller makes the difference visible.
+
+Start in Street mode at 810 m, pointing horizontally. Hold full thrust for two seconds. Rotate the aim 90° right in a single simulation tick and keep thrusting. The table gives the components of velocity half a second later. Forward refers to the original direction. All values are in metres per second.
+
+| Pilot | Handling | Forward at entry | Forward | Right | Down |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Atlas | Assisted | 46.96 | 8.20 | 44.76 | 0.00 |
+| Atlas | Momentum | 47.00 | 11.64 | 33.88 | 0.00 |
+| Atlas | Acro | 47.00 | 46.43 | 33.78 | 23.85 |
+| Dhor | Assisted | 46.96 | 10.31 | 43.56 | 0.00 |
+| Dhor | Momentum | 47.00 | 19.72 | 38.72 | 0.00 |
+| Dhor | Acro | 47.00 | 49.93 | 35.79 | 23.84 |
+
+**Momentum** damps sideways motion during forward thrust. **Acro** leaves it to the pilot to counter that motion. Dhor’s hammer takes time to swing through the turn, so it adds a little more speed along the original heading. Gravity acts throughout the Acro run, including the two seconds before the turn.
+
+### Trying it over the city
+
+Press **Y** at altitude to enter Acro. Roll with **Q** or **E**, release halfway, and keep flying upside down. On touch, select Acro in Handling and hold the roll button. Drag left to reverse it. The orientation persists until you steer again. Brake to level out. The suit follows three local axes, so the up control pushes sideways during a quarter roll.
+
+To inspect the scenery while keeping the thrust axis fixed, use right drag or drag from the camera button. [Read the measurements](https://github.com/SalvatoreP888/skyfly/blob/main/docs/evidence/skyfly-handling.json) or [inspect the rotation code](https://github.com/SalvatoreP888/skyfly/blob/main/game/sim/attitude.ts).
+
 ## How to read the evidence
 
 Twenty investigations covered implementation examples, simulations, academic leads and proposed playtests. The measurements below describe specific development snapshots, including bugs found **before** fixes. Several probes intentionally inject extreme speeds. They aren't measurements of a real jet suit, physical phone performance, or player enjoyment.
@@ -47,7 +70,7 @@ For a future collection of paired poses, [La Forge's benchmark notes](https://gi
 
 ## Assisted flight measurements
 
-Run `npm run measure` for both handling modes. This comparison uses Assisted. Turn the commanded heading by 180° after four seconds of level flight. Separately, start from the same speed and measure distance until velocity falls below 1 m/s. Street and Sonic start at 800 m world height, Stratos at 35 km.
+Run `npm run measure` for all three handling modes. This comparison uses Assisted. Turn the commanded heading by 180° after four seconds of level flight. Separately, start from the same speed and measure distance until velocity falls below 1 m/s. Street and Sonic start at 800 m world height, Stratos at 35 km.
 
 | Flight mode | Entry speed | Slowest in reversal | Release to stop | Brake to stop |
 | --- | ---: | ---: | ---: | ---: |
