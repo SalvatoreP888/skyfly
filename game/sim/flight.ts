@@ -411,6 +411,9 @@ export class Flight {
     this.limit = maxSpeed
     const liftSpeed = gear === 0 ? (vertical > 0 ? 26 : 34) : gear === 1 ? 260 : maxSpeed
     let forward = boosted && c.forward >= 0 && vertical === 0 ? 1 : c.forward
+    // The automatic rise only lasts while the pilot leaves the jets alone.
+    // Keep the physical push off the roof and let the first command steer it.
+    if (this.free && this.launching > 0 && (braking || vertical || forward || c.side)) this.launching = 0
     if (this.launching > 0 && forward < 0) forward = 0
     const target = this.target.copy(this.aim).multiplyScalar(forward > 0 ? forward * maxSpeed : forward * 12)
     // Only Assisted couples lateral input to heading at speed.
@@ -585,7 +588,7 @@ export class Flight {
     const first = c.rise && !this.jumpHeld
     if (this.preparing) {
       this.windup = Math.max(0, this.windup - dt)
-      if (c.cut) this.windup = 0
+      if (c.cut || (this.free && (c.sink || c.brake || c.forward < -0.2))) this.windup = 0
       else if (!this.preparing || c.rise || c.sink || c.forward || c.side || c.boost || c.roll) this.ignite()
     }
     const crash =

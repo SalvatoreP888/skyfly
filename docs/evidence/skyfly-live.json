@@ -1,0 +1,30 @@
+{
+  "size": 7583712,
+  "results": [
+    {
+      "name": "real animation loop, graphics context restored",
+      "stats": {
+        "frames": 37,
+        "triangles": 53436,
+        "draws": 24,
+        "width": 525,
+        "height": 293,
+        "software": true,
+        "samples": "single"
+      }
+    }
+  ],
+  "requests": [
+    "/?qa"
+  ],
+  "errors": [],
+  "browser": "156.0.8078.79",
+  "render": {
+    "software": true,
+    "width": 325,
+    "height": 181,
+    "samples": 16,
+    "medianMs": 125,
+    "maxMs": 183
+  }
+}

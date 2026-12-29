@@ -56,7 +56,8 @@ async function boot() {
     last = performance.now(),
     lastDraw = 0,
     accumulator = 0,
-    starting = 0
+    starting = 0,
+    cameraRate = 1
   let intro = true
   let lastTier = flight.tier
   let first = true
@@ -264,6 +265,7 @@ async function boot() {
         flight.spawn(ui.location)
         view.reset()
         starting = fromTitle && !options.reduced ? 1.12 : 0
+        cameraRate = 1
         lastTier = flight.tier
         if (ui.location === 0) {
           if (starting) flight.prepareLaunch()
@@ -378,10 +380,26 @@ async function boot() {
     }
     for (let i = 0; i < ticks; i++) {
       if (ui.playing) {
-        flight.tick(input.read(ticks - i))
+        const controls = input.read(ticks - i)
+        flight.tick(controls)
         take.record(flight, sceneTime + DT)
         if (!options.reduced) view.effects.sample(flight)
-        starting = Math.max(0, starting - DT)
+        // Finish the establishing shot promptly once the player takes control.
+        if (
+          starting > 0 &&
+          (controls.forward ||
+            controls.side ||
+            controls.yaw ||
+            controls.pitch ||
+            controls.roll ||
+            controls.rise ||
+            controls.sink ||
+            controls.boost ||
+            controls.brake ||
+            controls.cut)
+        )
+          cameraRate = 4
+        starting = Math.max(0, starting - DT * cameraRate)
         if (flight.tier !== lastTier) {
           lastTier = flight.tier
           ui.toast(flight, modes[lastTier] + ' mode', 1)

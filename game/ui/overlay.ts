@@ -19,18 +19,38 @@ const storageKey = 'skyfly.controls.v1'
 const travel = new Vector3()
 // Both symbols use the same view transform. The camera looks slightly
 // downward in chase, so screen center isn't the direction of thrust.
-function pointInstrument(el: HTMLElement, direction: Vector3, camera: PerspectiveCamera, enabled: boolean) {
+function pointInstrument(
+  el: HTMLElement,
+  direction: Vector3,
+  camera: PerspectiveCamera,
+  enabled: boolean,
+  offscreen = false,
+) {
   if (enabled) {
     travel.copy(direction).transformDirection(camera.matrixWorldInverse)
-    if (travel.z < -0.1) {
-      const x = (travel.x * camera.projectionMatrix.elements[0]) / -travel.z
-      const y = (travel.y * camera.projectionMatrix.elements[5]) / -travel.z
-      if (Math.abs(x) < 0.9 && Math.abs(y) < 0.76) {
-        el.style.left = 50 * (1 + x) + '%'
-        el.style.top = 50 * (1 - y) + '%'
-        el.hidden = false
-        return
-      }
+    const x = travel.x * camera.projectionMatrix.elements[0]
+    const y = travel.y * camera.projectionMatrix.elements[5]
+    const forward = -travel.z
+    if (forward > 0.1 && Math.abs(x) < 0.9 * forward && Math.abs(y) < 0.76 * forward) {
+      if (el.dataset.edge) delete el.dataset.edge
+      el.style.left = 50 * (1 + x / forward) + '%'
+      el.style.top = 50 * (1 - y / forward) + '%'
+      el.hidden = false
+      return
+    }
+    if (offscreen) {
+      // Do not perspective-divide a velocity behind the camera. Its bearing
+      // must still point left when drifting left past the edge of the view.
+      const wide = clamp(1 - 155 / innerWidth, 0.58, 0.86)
+      const tall = clamp(1 - 212 / innerHeight, 0.44, 0.72)
+      const radius = Math.hypot(x / wide, y / tall)
+      const directAft = forward < -0.999
+      el.dataset.edge = forward < 0 ? 'rear' : 'side'
+      el.style.left = directAft ? '50%' : 50 * (1 + x / radius) + '%'
+      el.style.top = 50 * (1 + (directAft ? tall : -y / radius)) + '%'
+      el.style.setProperty('--course', (directAft ? Math.PI / 2 : Math.atan2(-travel.y, travel.x)) + 'rad')
+      el.hidden = false
+      return
     }
   }
   el.hidden = true
@@ -134,7 +154,10 @@ function hud() {
         <div id="ladder">${Array.from({ length: 13 }, (_, i) => '<i data-mark="' + (60 - i * 10) + '"></i>').join('')}</div>
       </div>
       <div id="aim"></div>
-      <div id="vector" hidden aria-hidden="true"><svg width="32" height="22" viewBox="0 0 32 22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="16" cy="12" r="5"/><path d="M1 12h10m10 0h10M16 1v6"/></svg></div>
+      <div id="vector" hidden aria-hidden="true">
+        <svg viewBox="0 0 32 22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="16" cy="12" r="5"/><path d="M1 12h10m10 0h10M16 1v6"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2.6"><path d="m10 3 9 9-9 9"/><path d="m3 5 7 7-7 7"/></svg>
+      </div>
       <section class="flight-info">
         <button data-do="tier" id="gear" title="Switch speed mode (F)">${icon('boost')}<span id="geartext">Street</span>${icon('right')}</button>
         <div class="metrics">
@@ -231,7 +254,7 @@ export class Overlay {
           ${button('capture', 'save', 'Save picture')}
           ${button('back', 'close', 'Exit photo mode')}
         </div>
-        <div id="photo-hint">Drag to orbit · Tap the sky to hide controls</div>
+        <div id="photo-hint">Drag to orbit · ${this.mobile ? 'Pinch to zoom · ' : ''}Tap the sky to hide controls</div>
         <div id="timeline" role="group" aria-label="Replay controls" hidden>
           ${button('playback', 'pause', 'Pause replay')}
           <span id="timecode">0.0</span>
@@ -594,6 +617,7 @@ export class Overlay {
       f.v,
       cam,
       f.free && f.powered && !starting && f.speed > 8 && (looking || f.v.dot(f.aim) < 0.998 * f.speed),
+      !looking,
     )
     txt('geartext', off ? 'Offline' : f.burn > 0.5 && f.tier === 0 ? 'Boost' : modes[f.tier])
     txt('cutlabel', off ? 'Restart' : 'Cut power')

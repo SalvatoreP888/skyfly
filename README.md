@@ -18,9 +18,9 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 
 ## First flight
 
-**Midtown** begins with a rooftop launch. Hold **W** and drag the view toward a gap. Let go to coast. Look sideways and watch the buildings slide by while your flight path stays the same. Tap **B** to brake to a hover, or thrust again to change course. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Release the stick to coast and pull back to brake. Tap the power symbol to cut or restart.
+**Midtown** begins on a roof. Let the suit lift you into a hover, hold **W** straight away for a low launch, or hold **C** during the windup to stay on foot. Drag the view toward a gap and hold **W** to fly. Let go to coast. Look sideways and watch the buildings slide by while your flight path stays the same. Tap **B** to brake to a hover, or thrust again to change course. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Release the stick to coast and pull back to brake. Tap the power symbol to cut or restart.
 
-**Momentum** is the default. The small dot shows your aim. The winged circle shows where you’re moving when the two diverge. Right drag or drag from the camera button to look around under full thrust. Release to look forward again. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
+**Momentum** is the default. The small dot shows your aim. The blue winged circle shows where you’re moving when the two directions diverge. A blue arrow points toward a flight path outside the frame. Two arrows mean you’re moving behind the camera. Right drag or drag from the camera button to look around under full thrust. Release to look forward again. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
 
 **Acro** gives you direct control of pitch, yaw and roll. Press **Y** or choose **Acro** from the handling menu on the launch or pause screen. Hold **Q** or **E** and release at any angle. On touch, hold the roll button to turn right or drag it left to reverse. The camera turns with you. Thrust acts along the suit’s axes, so the up control pushes sideways during a quarter roll. Gravity stays on during thrust, and steering preserves sideways momentum. **B** or pulling back levels the suit and brakes to a hover. Press **Y** again for Momentum.
 
@@ -57,7 +57,7 @@ Press **J** to watch the last eight seconds from an orbiting camera. Live flight
 
 ![Dhor flying over the rooftops in instant replay](docs/replay.jpg)
 
-In photo mode or replay, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. J, G or Esc exits the camera.
+In photo mode or replay, drag to orbit, pinch or use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. J, G or Esc exits the camera.
 
 On a hard stop, the back panels flare first, followed by the panels on the calves. In a turn, look for the panels on the inside of the bank. The impact warning checks your current path through the city. It suggests braking if you are about to hit a wall or bridge, and restarting if your power is off. You stay in control.
 

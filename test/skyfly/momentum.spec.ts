@@ -32,6 +32,35 @@ test('Momentum is the default and the automatic rooftop launch ends in a stable 
 })
 
 for (const pilot of ['atlas', 'dhor'] as const) {
+  test(pilot + ' can stay on the roof, launch low or brake during the automatic rise', () => {
+    for (const kind of ['momentum', 'acro'] as const) {
+      f.setHandling(kind)
+      for (const action of [{ sink: true }, { brake: true }, { forward: -1 }]) {
+        f.spawn(0, pilot)
+        f.prepareLaunch()
+        tick({}, 0.1)
+        tick(action)
+        tick({}, 0.6)
+        assert.equal(f.phase, 'walk')
+        assert.ok(f.height < 0.01 && !f.preparing)
+      }
+      f.spawn(0, pilot)
+      f.prepareLaunch()
+      tick({ forward: 1 }, 0.35)
+      assert.ok(f.powered && f.v.z < -22 && Math.abs(f.v.y) < 1)
+      assert.ok(f.height > 0.45 && f.height < 1)
+      f.spawn(0, pilot)
+      f.prepareLaunch()
+      tick({}, 0.315)
+      assert.ok(f.v.y > 9)
+      tick({ brake: true }, 0.08)
+      assert.ok(f.v.y < 5)
+      tick({}, 1.6)
+      assert.ok(f.powered && f.speed < 0.1 && f.height < 3)
+    }
+    f.setHandling('momentum')
+  })
+
   test(pilot + ' can skim all the way down, skip off the river, then thrust out of the water', () => {
     f.spawn(2, pilot)
     f.yaw = 0

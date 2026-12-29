@@ -7,6 +7,8 @@ import { clamp, smooth } from './math'
 const identity = { x: 0, y: 0, z: 0, w: 1 }
 export const HALF = 0.96
 const skin = 0.012
+const cameraPadding = 0.185
+const axes = ['x', 'y', 'z'] as const
 export const stand = HALF + skin
 export type Threat = 'dive' | 'obstacle'
 
@@ -15,7 +17,8 @@ export class Collision {
   private world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
   private suit = new RAPIER.Cuboid(0.435, HALF, 0.435)
   private mallet = new RAPIER.Cuboid(hammerHalf.x, hammerHalf.y, hammerHalf.z)
-  private camera = new RAPIER.Ball(0.185)
+  private viewCenter = new Vector3()
+  private viewHalf = new Vector3()
   private down = { x: 0, y: -1, z: 0 }
   private heading = new Vector3()
   private normal = new Vector3()
@@ -147,8 +150,38 @@ export class Collision {
   cameraFraction(anchor: Vector3, target: Vector3) {
     if (Math.min(anchor.y, target.y) > this.highest + 0.2) return 1
     const delta = this.heading.subVectors(target, anchor)
-    const h = this.world.castShape(anchor, identity, delta, this.camera, 1, true)
-    return h ? Math.max(0, h.toi - 0.025) : 1
+    // Every solid is an axis-aligned box. Clip the arm against the padded
+    // slabs directly. A swept sphere sometimes reported a hit in open air
+    // when skimming the very wide street colliders at a shallow angle.
+    const center = this.viewCenter.lerpVectors(anchor, target, 0.5)
+    const half = this.viewHalf
+      .set(Math.abs(delta.x), Math.abs(delta.y), Math.abs(delta.z))
+      .multiplyScalar(0.5)
+      .addScalar(cameraPadding)
+    let fraction = 1
+    this.world.collidersWithAabbIntersectingAabb(center, half, (box) => {
+      const midpoint = box.translation()
+      const size = box.halfExtents()
+      let entry = 0,
+        exit = fraction
+      for (const key of axes) {
+        const distance = midpoint[key] - anchor[key]
+        const extent = size[key] + cameraPadding
+        const step = delta[key]
+        if (Math.abs(step) < 1e-8) {
+          if (Math.abs(distance) > extent) return true
+          continue
+        }
+        const middle = distance / step
+        const radius = extent / Math.abs(step)
+        entry = Math.max(entry, middle - radius)
+        exit = Math.min(exit, middle + radius)
+        if (entry > exit) return true
+      }
+      fraction = Math.max(0, entry - 0.025)
+      return fraction > 0
+    })
+    return fraction
   }
   move(p: Vector3, v: Vector3, dt: number, walking: boolean) {
     let grounded = false,

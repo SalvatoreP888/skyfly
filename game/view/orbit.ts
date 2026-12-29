@@ -1,4 +1,4 @@
-import { type PerspectiveCamera, Vector3 } from 'three'
+import { type PerspectiveCamera, Vector2, Vector3 } from 'three'
 import { clamp, smooth } from '../sim/math'
 import type { Take } from '../sim/take'
 import type { Flight } from '../sim/flight'
@@ -13,27 +13,33 @@ export class Orbit {
   private yaw = 0
   private pitch = 0
   private range = 4
-  private finger = -1
-  private x = 0
-  private y = 0
+  private fingers = new Map<number, Vector2>()
   private moved = 0
   private dirty = true
   constructor(canvas: HTMLCanvasElement) {
     canvas.addEventListener('pointerdown', (e) => {
-      if (!this.active || this.finger !== -1) return
+      if (!this.active || this.fingers.size >= 2 || e.button !== 0) return
       e.preventDefault()
-      this.finger = e.pointerId
+      this.fingers.set(e.pointerId, new Vector2(e.clientX, e.clientY))
       canvas.setPointerCapture(e.pointerId)
-      this.x = e.clientX
-      this.y = e.clientY
-      this.moved = 0
+      // Lifting either finger after a pinch must never hide the controls.
+      this.moved = this.fingers.size > 1 ? 4 : 0
     })
     canvas.addEventListener('pointermove', (e) => {
-      if (!this.active || this.finger !== e.pointerId) return
-      const x = e.clientX - this.x,
-        y = e.clientY - this.y
-      this.x = e.clientX
-      this.y = e.clientY
+      const point = this.fingers.get(e.pointerId)
+      if (!this.active || !point) return
+      if (this.fingers.size === 2) {
+        for (const other of this.fingers.values()) {
+          if (other === point) continue
+          const before = Math.max(16, point.distanceTo(other))
+          point.set(e.clientX, e.clientY)
+          this.setRange((this.range * before) / Math.max(16, point.distanceTo(other)))
+        }
+        return
+      }
+      const x = e.clientX - point.x,
+        y = e.clientY - point.y
+      point.set(e.clientX, e.clientY)
       this.moved += Math.hypot(x, y)
       if (this.moved >= 4) this.directed = false
       this.yaw -= 0.009 * x
@@ -41,10 +47,9 @@ export class Orbit {
       this.dirty = true
     })
     const end = (e: PointerEvent) => {
-      if (this.finger !== e.pointerId) return
+      if (!this.fingers.delete(e.pointerId)) return
       if (e.type === 'pointerup' && this.moved < 4)
         document.getElementById('photo')?.classList.toggle('clean')
-      this.finger = -1
     }
     canvas.addEventListener('pointerup', end)
     canvas.addEventListener('pointercancel', end)
@@ -92,8 +97,11 @@ export class Orbit {
     return this.active && this.dirty
   }
   zoom(delta: number) {
+    this.setRange(this.range * Math.exp(delta * 0.2))
+  }
+  private setRange(metres: number) {
     this.directed = false
-    this.range = clamp(this.range * Math.exp(delta * 0.2), 1.68, 24)
+    this.range = clamp(metres, 1.68, 24)
     this.dirty = true
   }
   open(f: Flight, cam: PerspectiveCamera, visor: boolean) {
@@ -109,7 +117,7 @@ export class Orbit {
     this.pitch = visor ? 0.22 : Math.asin(clamp(this.eye.y / Math.max(0.01, d), -0.98, 0.98))
   }
   close() {
-    this.finger = -1
+    this.fingers.clear()
     this.active = false
   }
   place(f: Flight, cam: PerspectiveCamera, take?: Take) {
@@ -130,12 +138,34 @@ export class Orbit {
         this.range = (3.42 + 0.72 * Math.sin(t * Math.PI) + 0.32 * Number(frame.dhor)) * portrait
       }
     }
-    const length = this.range * Math.cos(this.pitch)
+    const ground = take?.active ? take.image.ground : f.ground
+    // Slide around the subject at the selected range instead of pushing
+    // the lens into the legs when the orbit arm reaches the ground.
+    const minimum = Math.max(SEA, ground) + 0.235 - this.focus.y
+    let height = this.range * Math.sin(this.pitch)
     const target = this.eye
-      .set(length * Math.sin(this.yaw), this.range * Math.sin(this.pitch), length * Math.cos(this.yaw))
-      .add(this.focus)
-    const reach = f.collision.cameraFraction(this.focus, target)
-    cam.position.lerpVectors(this.focus, target, Math.max(0.055, reach))
+    const horizontal = this.range * Math.cos(this.pitch)
+    target.set(horizontal * Math.sin(this.yaw), height, horizontal * Math.cos(this.yaw)).add(this.focus)
+    let reach = f.collision.cameraFraction(this.focus, target)
+    if (height < minimum && (reach < 1 || target.y < SEA + 0.235)) {
+      // Keep the full arc available off a ledge, where the sight line clears the roof.
+      height = reach < 1 ? minimum : SEA + 0.235 - this.focus.y
+      const length = Math.sqrt(Math.max(0, this.range ** 2 - height ** 2))
+      target.set(length * Math.sin(this.yaw), height, length * Math.cos(this.yaw)).add(this.focus)
+      reach = f.collision.cameraFraction(this.focus, target)
+      if (!take?.active) this.pitch = Math.asin(height / this.range)
+    }
+    cam.position.lerpVectors(this.focus, target, reach)
+    // If a wall blocks even a close shot, raise the lens along its face.
+    // Check the new sight line too, as the pilot may be under a bridge.
+    const clearance = Math.min(2.4, this.range)
+    if (reach * this.range < clearance) {
+      const side = Math.hypot(cam.position.x - this.focus.x, cam.position.z - this.focus.z)
+      target.copy(cam.position)
+      target.y = this.focus.y + Math.sqrt(Math.max(0, clearance ** 2 - side ** 2))
+      const lift = f.collision.cameraFraction(this.focus, target)
+      if (lift * clearance > reach * this.range) cam.position.lerpVectors(this.focus, target, lift)
+    }
     cam.position.y = Math.max(SEA + 0.15, cam.position.y)
     cam.lookAt(this.focus)
     cam.near = 0.055

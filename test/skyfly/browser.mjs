@@ -284,6 +284,21 @@ async function desktop() {
     'HUD projection in pixels ' + errors,
   )
   await shot('drift')
+  await down('ArrowRight')
+  await advance(0.52)
+  const vector = p.locator('#vector')
+  assert.equal(await vector.getAttribute('data-edge'), 'side')
+  const side = await vector.boundingBox()
+  assert.ok(side.x < 300)
+  await advance(0.53)
+  await up('ArrowRight')
+  await advance(0.24)
+  assert.equal(await vector.getAttribute('data-edge'), 'rear')
+  assert.ok((await vector.boundingBox()).x < 300, 'drift cue stays on the same side past 90 degrees')
+  await shot('rear-course')
+  await press('l')
+  await advance(0.12)
+  assert.ok(!(await vector.isVisible()))
   await press('h')
   const paused = await read()
   assert.equal(paused.screen, 'controls')
@@ -300,6 +315,21 @@ async function desktop() {
   await click('locations')
   await click('site-1')
   assert.equal((await advance(0.1)).phase, 'walk')
+  await press('g')
+  await advance()
+  for (let i = 0; i < 18; i++) await press('ArrowDown')
+  assert.equal((await advance()).screen, 'photo')
+  const low = await p.evaluate(() => {
+    const { flight, view } = skyfly
+    const eye = view.chase.camera.position
+    return [eye.y - flight.ground, eye.distanceTo(flight.p)]
+  })
+  assert.ok(low[0] >= 0.2 && low[0] < 0.3 && low[1] > 3, 'ground orbit ' + low)
+  await shot('ground-orbit')
+  await press('ArrowUp')
+  await advance()
+  assert.ok((await camera())[1] > low[0] + 0.15, 'a drag away from the floor lifts the camera immediately')
+  await press('g')
   await press('Space')
   assert.equal((await advance(0.38)).phase, 'jump')
   await advance(1.5, false)
@@ -377,6 +407,20 @@ async function desktop() {
   await press('p')
   await click('locations')
   await click('site-3')
+  // Each press is down and up between renders. None may be dropped or
+  // leak into the following input packet.
+  const tap = async (key) => {
+    await press(key)
+    return advance(1 / 120, false)
+  }
+  assert.ok((await tap('w')).v[2] < -0.5)
+  assert.ok((await tap('d')).v[0] > 0.38)
+  const angle = (await read()).heading
+  assert.ok((await tap('ArrowLeft')).heading < angle - 0.01)
+  assert.ok((await tap('c')).v[1] < -0.5)
+  assert.ok((await tap('Shift')).v[2] < -2)
+  assert.ok((await advance(1 / 120, false)).coasting)
+  await press('r')
   await press('y')
   assert.equal((await read()).handling, 'acro')
   await down('w')
@@ -407,6 +451,16 @@ async function desktop() {
   await click('back')
   await click('home')
   assert.equal((await read()).screen, 'home')
+  await click('settings')
+  await click('reduced-up')
+  await click('back')
+  await click('start')
+  await down('w')
+  const lowLaunch = await advance(0.35)
+  assert.ok(lowLaunch.height < 1 && lowLaunch.speed > 22)
+  assert.equal(await p.locator('#aim').isVisible(), true, 'input takes over the launch camera')
+  await shot('roof-exit')
+  await up('w')
   await done('desktop flight and menus')
 }
 
@@ -492,6 +546,34 @@ async function touch() {
   assert.equal((await read()).screen, 'pause')
   await click('photo')
   assert.equal((await advance()).screen, 'photo')
+  const orbit = () =>
+    p.evaluate(() => {
+      const { flight, view } = skyfly
+      const offset = view.chase.camera.position.clone().sub(flight.body.pose.hip.p)
+      return { length: offset.length(), azimuth: Math.atan2(offset.x, offset.z) }
+    })
+  const wide = await orbit()
+  const a = { id: 8, x: 320, y: 165 },
+    b = { id: 9, x: 480, y: 165 }
+  await touch('Start', a)
+  await touch('Start', a, b)
+  a.x -= 65
+  b.x += 65
+  await touch('Move', a, b)
+  await advance()
+  const close = await orbit()
+  assert.ok(close.length < wide.length * 0.65, 'pinch to zoom')
+  assert.ok(Math.abs(close.azimuth - wide.azimuth) < 1e-5, 'zoom preserves the angle')
+  await touch('End', a)
+  b.x += 44
+  await touch('Move', b)
+  await touch('End')
+  await advance()
+  assert.ok(
+    Math.abs((await orbit()).azimuth - close.azimuth + 0.396) < 0.012,
+    'seamless return to one-finger orbit',
+  )
+  assert.equal(await p.locator('#photo.clean').count(), 0)
   await click('back')
   assert.equal((await read()).screen, 'pause')
   await click('save')
@@ -681,6 +763,19 @@ async function dhor() {
   await touch('Cancel', [])
   const leveled = await advance(0.6)
   assert.ok(leveled.up[1] > 0.99, 'sliding left rolls the opposite way and cancellation releases it')
+  await touch('Start', [stick])
+  await touch('Move', [{ ...stick, y: 641 }])
+  await touch('Cancel', [])
+  assert.ok((await advance(1 / 120, false)).speed < 0.01, 'cancelled stick does not create thrust')
+  await touch('Start', [stick])
+  await touch('Move', [{ ...stick, y: 641 }])
+  await touch('End', [])
+  assert.ok((await advance(1 / 120, false)).speed > 0.2, 'quick flick reaches the sim')
+  assert.ok((await advance(1 / 120, false)).coasting)
+  await touch('Start', [rollTouch])
+  await touch('End', [])
+  const flick = await advance(0.42, false)
+  assert.ok(flick.up[0] > 0.02 && flick.up[0] < 0.55, 'brief roll press reaches the sim')
   await click('pause')
   await click('home')
   await click('atlas')

@@ -2,6 +2,7 @@ import { clamp } from '../sim/math'
 import { neutral, type Controls, type Flight, DT } from '../sim/flight'
 import { byId, type Overlay } from './overlay'
 import type { Glance } from '../view/glance'
+import { TapBuffer } from './taps'
 
 const held = [
   'KeyA',
@@ -58,7 +59,10 @@ export class Input {
   access(key: Hold) {
     this.accessible[key] = key === 'rise' ? 0.46 : key === 'boost' ? 0.75 : 0.63
   }
-  private jumpPulse = false
+  private taps = new TapBuffer()
+  private tapX = 0
+  private tapY = 0
+  private tapRoll = 0
   private brakePulse = false
   private yaw = 0
   private pitch = 0
@@ -75,6 +79,7 @@ export class Input {
     window.addEventListener('keydown', this.key)
     window.addEventListener('keyup', (event) => {
       this.pressed.delete(event.code)
+      this.taps.end(event.code, event.timeStamp)
       if (event.code === 'KeyZ' && !this.has('glance')) this.glance.release()
     })
     window.addEventListener('pointerdown', this.down, { passive: false })
@@ -97,7 +102,11 @@ export class Input {
     })
     document.addEventListener('pointerlockerror', this.mouseUnavailable)
     for (const type of ['pointercancel', 'pointerup', 'lostpointercapture'] as const) {
-      window.addEventListener(type, (e) => this.end(e.pointerId), true)
+      window.addEventListener(
+        type,
+        (e) => this.end(e.pointerId, type === 'pointerup' ? e.timeStamp : undefined),
+        true,
+      )
     }
     window.addEventListener('contextmenu', (e) => {
       if (this.ui.playing) e.preventDefault()
@@ -195,8 +204,12 @@ export class Input {
     if (e.repeat || this.pressed.has(key)) return
     this.activate()
     if (!this.ui.mobile || !navigator.maxTouchPoints) this.ui.setTouch(false)
-    if (key === 'Space') this.jumpPulse = true
-    if (key === 'KeyB' || (key === 'KeyS' && this.f.powered && this.f.speed > 14)) this.brakePulse = true
+    if (
+      key !== 'KeyZ' &&
+      (held.includes(key) || key === 'KeyQ' || key === 'KeyE') &&
+      !(this.pressed.has('KeyZ') && key.startsWith('Arrow'))
+    )
+      this.taps.begin(key, e.timeStamp)
     this.pressed.add(key)
     if (taps[key]) this.ui.onAction(taps[key])
   }
@@ -252,7 +265,7 @@ export class Input {
       stickEl.style.top = clamp(y - radius, 0, innerHeight - radius * 2) + 'px'
       stickEl.classList.add('engaged')
     }
-    if (type === 'rise') this.jumpPulse = true
+    if (type !== 'look' && type !== 'glance' && type !== 'stick') this.taps.begin(type, e.timeStamp)
   }
   private move = (e: PointerEvent) => {
     const p = this.pointers.get(e.pointerId)
@@ -276,6 +289,7 @@ export class Input {
       const d = Math.max(0.01, Math.hypot(dx, dy)),
         radius = 48
       const power = clamp((d - 6) / (radius - 6))
+      if (power > 0 && !this.stickX && !this.stickY) this.taps.begin('stick', e.timeStamp)
       this.stickX = Math.abs(dx / d) < 0.09 ? 0 : (dx / d) * power
       this.stickY = Math.abs(dy / d) < 0.09 ? 0 : (-dy / d) * power
       if (this.stickY < -0.2 && this.f.powered && this.f.speed > 14) this.brakePulse = true
@@ -284,14 +298,23 @@ export class Input {
       stick.style.setProperty('--y', (dy / d) * power * radius * 0.74 + 'px')
     }
   }
-  private end(pointerId: number) {
+  private end(pointerId: number, releasedAt?: number) {
     const p = this.pointers.get(pointerId)
     if (!p) return
     this.pointers.delete(pointerId)
+    const tap = this.taps.end(p.type, releasedAt)
     if (p.type === 'glance') this.glance.release()
-    if (p.type === 'bank') this.touchRoll = 0
+    if (p.type === 'bank') {
+      if (tap) this.tapRoll = this.touchRoll
+      this.touchRoll = 0
+    }
     p.element.classList.remove('pressed')
     if (p.type === 'stick') {
+      if (tap) {
+        this.tapX = this.stickX
+        this.tapY = this.stickY
+      }
+      if (releasedAt === undefined) this.brakePulse = false
       this.stickX = this.stickY = 0
       byId('stick').classList.remove('engaged')
       byId('stick').removeAttribute('style')
@@ -301,7 +324,7 @@ export class Input {
   /** Only call when a tick will consume the packet. Distribute swipe deltas across catch-up ticks. */
   read(remaining: number): Controls {
     const c = this.current
-    const key = (code: string) => Number(this.pressed.has(code))
+    const key = (code: string) => Number(this.pressed.has(code) || this.taps.has(code))
     c.yaw = this.yaw / remaining
     c.pitch = this.pitch / remaining
     this.yaw -= c.yaw
@@ -315,26 +338,36 @@ export class Input {
       c.yaw += DT * leftRight * 1.74
       c.pitch += DT * upDown * 1.28 * invert
     }
-    c.rise = this.jumpPulse || !!key('Space') || this.has('rise') || this.accessible.rise > 0
-    c.sink = !!key('KeyC') || !!key('ControlLeft') || this.has('sink') || this.accessible.sink > 0
+    c.rise = !!key('Space') || this.has('rise') || this.taps.has('rise') || this.accessible.rise > 0
+    c.sink =
+      !!key('KeyC') ||
+      !!key('ControlLeft') ||
+      this.has('sink') ||
+      this.taps.has('sink') ||
+      this.accessible.sink > 0
     this.accessible.rise -= DT
     this.accessible.sink -= DT
-    c.forward = clamp(key('KeyW') - key('KeyS') + this.stickY, -1, 1)
-    c.side = clamp(key('KeyD') - key('KeyA') + this.stickX, -1, 1)
+    const tapped = this.taps.has('stick')
+    const x = tapped ? this.tapX : this.stickX
+    const y = tapped ? this.tapY : this.stickY
+    c.forward = clamp(key('KeyW') - key('KeyS') + y, -1, 1)
+    c.side = clamp(key('KeyD') - key('KeyA') + x, -1, 1)
     c.boost = !!(
       key('ShiftLeft') ||
       key('ShiftRight') ||
       this.has('boost') ||
+      this.taps.has('boost') ||
       this.accessible.boost > 0 ||
-      (this.f.phase === 'walk' && Math.hypot(this.stickX, this.stickY) > 0.86)
+      (this.f.phase === 'walk' && Math.hypot(x, y) > 0.86)
     )
     this.accessible.boost -= DT
     c.brake = this.brakePulse || !!key('KeyB') || (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
     this.brakePulse = false
-    c.roll = this.rolls || (this.f.acro ? this.touchRoll : 0) || (this.f.free ? key('KeyE') - key('KeyQ') : 0)
+    const roll = this.taps.has('bank') ? this.tapRoll : this.touchRoll
+    c.roll = this.rolls || (this.f.acro ? roll : 0) || (this.f.free ? key('KeyE') - key('KeyQ') : 0)
     c.cut = this.cut > 0
     c.mode = this.next
-    this.jumpPulse = false
+    this.taps.sampled(remaining)
     this.rolls = 0
     this.next = -1
     this.cut = Math.max(0, this.cut - 1)
@@ -352,6 +385,6 @@ export class Input {
     this.yaw = this.pitch = this.cut = this.rolls = 0
     this.brakePulse = false
     this.next = -1
-    this.jumpPulse = false
+    this.taps.clear()
   }
 }

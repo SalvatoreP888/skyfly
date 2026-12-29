@@ -611,6 +611,22 @@ test('Dhor can boost under the bridge, roll and cut while the scarf keeps its le
   }
 })
 
+test('a low camera arm clears the avenue through a full orbit but stops at walls and floors', () => {
+  const eye = new Vector3(0, 1.0708508540788622, 974)
+  const end = new Vector3(0.3920387263457453, 0.2349997842051087, 977.920478344575)
+  assert.equal(f.collision.cameraFraction(eye, end), 1)
+  for (let i = 0; i < 720; i++) {
+    const angle = (i * Math.PI) / 360
+    end.set(4 * Math.sin(angle), 0.235, 974 + 4 * Math.cos(angle))
+    assert.equal(f.collision.cameraFraction(eye, end), 1)
+  }
+  end.copy(eye).setY(-2)
+  near(f.collision.cameraFraction(eye, end), (eye.y - 0.185) / (eye.y + 2) - 0.025, 0.0001)
+  eye.set(0, 115, 948)
+  end.copy(eye).setX(-22)
+  near(f.collision.cameraFraction(eye, end), 0.5575, 0.0001)
+})
+
 test('wall sweep retains tangential speed and recovery clears centered geometry', () => {
   const p = new Vector3(0, 115, 948),
     v = new Vector3(-2680, 0, -30)
