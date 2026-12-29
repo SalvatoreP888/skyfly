@@ -1,5 +1,5 @@
 {
-  "size": 7584530,
+  "size": 7592126,
   "results": [
     {
       "name": "desktop flight and menus",
@@ -38,13 +38,25 @@
       }
     },
     {
+      "name": "variable keyboard thrust, wheel, standard gamepad, analog triggers and disconnect",
+      "stats": {
+        "frames": 20,
+        "triangles": 47306,
+        "draws": 21,
+        "width": 347,
+        "height": 216,
+        "software": true,
+        "samples": "single"
+      }
+    },
+    {
       "name": "touch controls and readouts in 72 layouts",
       "stats": {
         "frames": 29,
-        "triangles": 76702,
+        "triangles": 70126,
         "draws": 43,
-        "width": 496,
-        "height": 310,
+        "width": 294,
+        "height": 522,
         "software": true,
         "samples": "single"
       }
@@ -52,17 +64,18 @@
     {
       "name": "real animation loop, graphics context restored",
       "stats": {
-        "frames": 37,
-        "triangles": 53424,
+        "frames": 40,
+        "triangles": 53436,
         "draws": 24,
-        "width": 472,
-        "height": 263,
+        "width": 525,
+        "height": 293,
         "software": true,
         "samples": "single"
       }
     }
   ],
   "requests": [
+    "/?qa&manual",
     "/?qa&manual",
     "/?qa&manual",
     "/?qa&manual",
@@ -76,8 +89,8 @@
     "width": 367,
     "height": 205,
     "samples": 16,
-    "medianMs": 142,
-    "maxMs": 283
+    "medianMs": 100,
+    "maxMs": 150
   },
   "download": {
     "source": "memory",

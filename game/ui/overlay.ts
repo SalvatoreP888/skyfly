@@ -94,24 +94,30 @@ export function save(prefs: Options) {
   }
 }
 export const help = [
-  ['Thrust / move', 'W A S D', 'Left stick'],
-  ['Aim', 'Drag or arrows', 'Drag the sky'],
-  ['Free look', 'Right drag or Z + arrows', 'Drag camera button'],
-  ['Lock / release mouse', 'M', ''],
-  ['Jump / launch', 'Tap / hold Space', 'Tap / hold up'],
-  ['Climb / descend', 'Space / C', 'Up / down'],
-  ['Sprint / boost', 'Hold Shift', 'Run / hold »'],
-  ['Brake to hover', 'S or B', 'Pull back'],
-  ['Assisted / Acro', 'T / Y', 'Settings → Handling'],
-  ['Speed mode', 'F or 1 2 3', 'Tap speed mode'],
-  ['Roll', 'Q / E', 'Roll button'],
-  ['Cut / restart power', 'X', 'Power button'],
-  ['Camera', 'V', 'Camera button'],
-  ['Return to start', 'R', 'Pause → Restart'],
-  ['Save / retry approach', 'K / L', 'Pause menu'],
-  ['Instant replay', 'J', 'Pause menu'],
-  ['Photo mode', 'G', 'Pause menu'],
-  ['Pause', 'Esc / P', 'Pause button'],
+  ['Thrust / move', 'W A S D', 'Left stick', 'Left stick'],
+  ['Set keyboard thrust', 'Wheel or − / =', '', ''],
+  ['Full thrust', '0', '', ''],
+  ['Aim', 'Drag or arrows', 'Drag the sky', 'Right stick'],
+  ['Free look', 'Right drag or Z + arrows', 'Drag camera button', 'Hold R3 and aim'],
+  ['Lock / release mouse', 'M', '', ''],
+  ['Jump / launch', 'Tap / hold Space', 'Tap / hold up', 'Tap / hold RT'],
+  ['Climb / descend', 'Space / C', 'Up / down', 'RT / LT'],
+  ['Sprint / boost', 'Hold Shift', 'Run / hold »', 'Hold L3'],
+  ['Brake to hover', 'S or B', 'Pull back', 'A'],
+  ['Assisted / Acro', 'T / Y', 'Settings → Handling', ''],
+  ['Acro on / off', '', '', 'D-pad ↓'],
+  ['Speed mode', 'F or 1 2 3', 'Tap speed mode', 'D-pad ↑'],
+  ['Roll', 'Q / E', 'Roll button', 'LB / RB'],
+  ['Cut / restart power', 'X', 'Power button', 'X'],
+  ['Camera', 'V', 'Camera button', 'Y'],
+  ['Return to start', 'R', 'Pause → Restart', 'Pause → Restart'],
+  ['Save / retry approach', 'K / L', 'Pause menu', 'D-pad ← / →'],
+  ['Instant replay', 'J', 'Pause menu', 'Select / View'],
+  ['Photo mode', 'G', 'Pause menu', 'Pause menu'],
+  ['Pause', 'Esc / P', 'Pause button', 'Start / Menu'],
+  ['Menu select / back', '', '', 'A / B'],
+  ['Pilot / start point', '', '', 'D-pad ↕ / ↔'],
+  ['Handling / paint', '', '', 'Home · Y / X'],
 ]
 const styleInfo: Record<Handling, { name: string; icon: Icon; detail: string }> = {
   momentum: {
@@ -221,7 +227,9 @@ export class Overlay {
   private opener = ''
   private warnUntil = 0
   private lastThreat: Threat = 'dive'
-  private controlTouch = touch
+  throttle = 10
+  gamepad = false
+  private controlTab = touch ? 2 : 1
   onAction: (key: string) => void = () => {}
   constructor(public options: Options) {
     this.ui.innerHTML = `
@@ -254,7 +262,7 @@ export class Overlay {
           ${button('capture', 'save', 'Save picture')}
           ${button('back', 'close', 'Exit photo mode')}
         </div>
-        <div id="photo-hint">Drag to orbit · ${this.mobile ? 'Pinch to zoom · ' : ''}Tap the sky to hide controls</div>
+        <div id="photo-hint"></div>
         <div id="timeline" role="group" aria-label="Replay controls" hidden>
           ${button('playback', 'pause', 'Pause replay')}
           <span id="timecode">0.0</span>
@@ -316,8 +324,8 @@ export class Overlay {
       )
         return
       if (['rise', 'sink', 'boost'].includes(action) && e.detail !== 0) return
-      if (action === 'keyboard' || action === 'touch') {
-        this.controlTouch = action === 'touch'
+      if (action === 'keyboard' || action === 'touch' || action === 'pad') {
+        this.controlTab = action === 'pad' ? 3 : action === 'touch' ? 2 : 1
         this.panel()
       } else this.onAction(action)
       if (e.detail > 0 && this.playing) byId('world').focus({ preventScroll: true })
@@ -364,7 +372,17 @@ export class Overlay {
   }
   setTouch(enabled: boolean) {
     this.ui.classList.toggle('mobile', enabled)
-    this.controlTouch = enabled
+    this.controlTab = enabled ? 2 : 1
+  }
+  enablePad(active: boolean) {
+    this.gamepad = active
+    this.ui.classList.toggle('gamepad', active)
+    this.setTouch(!active && touch)
+    if (active) this.controlTab = 3
+    // A pointer can take over by tapping a tab. Let the target receive
+    // its click before replacing the contents of the controls panel.
+    if (active && this.screen === 'controls') this.panel()
+    if (this.screen === 'photo') this.photoHint()
   }
   refresh() {
     const prefs = this.options
@@ -491,15 +509,32 @@ export class Overlay {
         .join('')
     }
     if (s === 'controls') {
-      content = `<nav class="toggle"><button data-do="keyboard" aria-pressed="${!this.controlTouch}">Keyboard</button>
-      <button data-do="touch" aria-pressed="${this.controlTouch}">Touch</button></nav>
-      <p>${this.options.dhor ? 'Aim the hammer. Dhor follows its pull.' : 'Aim and thrust to fly.'} ${this.options.handling === 'acro' ? 'Gravity stays on. Hold roll to bank and release to keep the angle. ' + (this.controlTouch ? 'Slide left on roll to reverse. Pull back to level.' : 'Press B to level.') : this.options.handling === 'assisted' ? 'Release to hover.' : 'Release to coast. The winged circle tracks your path. Brake to hover.'} Cut power to tumble until you restart.</p>
-      <div class="chart">${help
-        .filter((line) => !this.controlTouch || line[2])
+      const tab = this.controlTab
+      const controls = ['Keyboard', 'Touch', 'Gamepad']
         .map(
-          (line) => `<div><span>${line[0]}</span><strong>${line[this.controlTouch ? 2 : 1]}</strong></div>`,
+          (name, i) =>
+            `<button data-do="${['keyboard', 'touch', 'pad'][i]}" aria-pressed="${tab === i + 1}">${name}</button>`,
         )
+        .join('')
+      const level =
+        tab === 2
+          ? 'Slide left on roll to reverse. Pull back to level.'
+          : tab === 3
+            ? 'Press A to level.'
+            : 'Press B to level.'
+      const extra =
+        tab === 3
+          ? 'Use a standard controller. Press a button to connect. Use the D-pad to navigate menus. In replay, press A to play, Y for speed and left or right to scrub.'
+          : tab === 1
+            ? 'Adjust thrust in 10% steps. Reducing it lets you coast at speed in Momentum and Acro. Shift overrides the setting.'
+            : 'Push the stick partway for a gentler approach.'
+      content = `<nav class="toggle">${controls}</nav>
+      <p>${this.options.dhor ? 'Aim the hammer. Dhor follows its pull.' : 'Aim and thrust to fly.'} ${this.options.handling === 'acro' ? 'Gravity stays on. Hold roll to bank and release to keep the angle. ' + level : this.options.handling === 'assisted' ? 'Release to hover.' : 'Release to coast. The winged circle tracks your path. Brake to hover.'} Cut power to tumble until you restart.</p>
+      <div class="chart">${help
+        .filter((line) => line[tab])
+        .map((line) => `<div><span>${line[0]}</span><strong>${line[tab]}</strong></div>`)
         .join('')}</div>
+      <p>${extra}</p>
       <p>Street for tight turns. Sonic for open water. In Stratos, hold climb to reach the edge of space.</p>`
     }
     panel.className = s
@@ -512,7 +547,16 @@ export class Overlay {
       panel.querySelector<HTMLButtonElement>('[data-do="' + active + '"]')?.focus({ preventScroll: true })
     panel.scrollTop = pos
   }
+  private photoHint() {
+    txt(
+      'photo-hint',
+      this.gamepad
+        ? 'Right stick to orbit · Left to zoom · X to hide · B to exit'
+        : 'Drag to orbit · ' + (this.mobile ? 'Pinch to zoom · ' : '') + 'Tap the sky to hide controls',
+    )
+  }
   openShot(take: Take) {
+    this.photoHint()
     this.show('photo')
     const active = take.active
     const panel = byId('photo')
@@ -557,8 +601,13 @@ export class Overlay {
     this.hintTime = showHint ? f.time + 8 : 0
     this.standing = f.phase === 'walk' && !f.preparing
     this.showCoastHint = showHint && this.mobile
-    byId('hint').innerHTML =
-      f.acro && !this.standing
+    byId('hint').innerHTML = this.gamepad
+      ? this.standing
+        ? `Left stick to move   ${badge('RT')} Hold to launch`
+        : f.acro
+          ? `Acro   ${badge('LB')} / ${badge('RB')} Roll   ${badge('A')} Level and brake`
+          : `Left stick to fly   Right stick to aim   ${badge('A')} Brake`
+      : f.acro && !this.standing
         ? this.mobile
           ? 'Acro · Hold roll or drag it left · Pull back to level'
           : `Acro   ${badge('Q')} / ${badge('E')} Roll   ${badge('B')} Level and brake`
@@ -619,7 +668,8 @@ export class Overlay {
       f.free && f.powered && !starting && f.speed > 8 && (looking || f.v.dot(f.aim) < 0.998 * f.speed),
       !looking,
     )
-    txt('geartext', off ? 'Offline' : f.burn > 0.5 && f.tier === 0 ? 'Boost' : modes[f.tier])
+    const trim = !this.mobile && !this.gamepad && this.throttle < 10 ? ' · ' + this.throttle * 10 + '%' : ''
+    txt('geartext', off ? 'Offline' : f.burn > 0.5 && f.tier === 0 ? 'Boost' : modes[f.tier] + trim)
     txt('cutlabel', off ? 'Restart' : 'Cut power')
     const power = document.querySelector<HTMLButtonElement>('[data-do=power]')!
     power.title = off ? 'Restart power (X)' : 'Cut power (X)'
@@ -669,7 +719,7 @@ export class Overlay {
               : 'Approaching flight limit'
             : ''
     byId('reminder').classList.toggle('urgent', danger)
-    txt('reminder', alert)
+    txt('reminder', this.gamepad && !off && danger ? 'Obstacle · A to brake' : alert)
     byId('reminder').hidden = !alert
     if (alert) {
       byId('hint').hidden = true

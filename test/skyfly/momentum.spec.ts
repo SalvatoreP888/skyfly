@@ -32,6 +32,66 @@ test('Momentum is the default and the automatic rooftop launch ends in a stable 
 })
 
 for (const pilot of ['atlas', 'dhor'] as const) {
+  test(pilot + ' can feather a turn without full steering correction or reverse thrust', () => {
+    let previous = 48,
+      previousSide = -1,
+      previousStart = -1
+    for (const forward of [0, 0.02, 0.1, 0.25, 0.5, 0.75, 1]) {
+      start(pilot)
+      tick({ forward }, 0.2)
+      assert.ok(f.speed > previousStart)
+      previousStart = f.speed
+      tick({ forward }, 2.8)
+      assert.ok(Math.abs(f.speed - forward * 47) < 0.02)
+      assert.ok(Math.abs(f.p.y - 810) < 0.001)
+      start(pilot)
+      tick({ forward: 1 }, 3)
+      tick({ forward, yaw: Math.PI / 2 })
+      tick({ forward }, 0.5 - DT)
+      assert.ok(-f.v.z < previous && f.v.x > previousSide, JSON.stringify({ forward, velocity: f.v }))
+      if (forward <= 0.02) assert.ok(-f.v.z > 45 && f.v.x < 1)
+      previous = -f.v.z
+      previousSide = f.v.x
+    }
+    start(pilot)
+    tick({ forward: 1 }, 3)
+    tick({ forward: 0.1 }, 0.5)
+    assert.ok(f.speed > 46 && f.braking === 0)
+  })
+
+  test(pilot + ' trigger pressure varies climb rate and respects a rolled lift axis', () => {
+    start(pilot)
+    tick({ rise: true, lift: 0.25 }, 3)
+    assert.ok(Math.abs(f.v.y - 6.5) < 0.02)
+    start(pilot)
+    f.setHandling('acro')
+    tick({ roll: 1 }, Math.PI / 7.2)
+    tick({}, 0.5)
+    tick({ rise: true, lift: 0.5 }, 1)
+    assert.ok(f.v.x > 11 && f.v.x < 14 && f.v.y < -8)
+  })
+
+  test(pilot + ' stays stretched along the glide under light cross-thrust', () => {
+    for (const yaw of [Math.PI / 2, -Math.PI / 2, Math.PI]) {
+      start(pilot)
+      tick({ forward: 1 }, 3)
+      const longAxis = f.v.clone()
+      for (let i = 0; i < 60; i++) {
+        tick({ forward: 0.1, yaw: i === 0 ? yaw : 0 })
+        longAxis.set(0, 1, 0).applyQuaternion(f.body.pose.hip.q)
+        assert.ok(longAxis.angleTo(f.v) < 0.2)
+      }
+      const { handL, handR } = f.body.pose
+      assert.ok(handL.p.distanceTo(handR.p) > 1.32)
+      assert.ok(f.thrust < 0.22 && f.glide > 0.95 && !f.coasting)
+      const saved = f.saveApproach(3)
+      tick({ forward: 1 }, 0.6)
+      assert.equal(f.glide, 0)
+      f.retry(saved)
+      assert.equal(f.glide, saved.glide)
+    }
+  })
+
   test(pilot + ' can stay on the roof, launch low or brake during the automatic rise', () => {
     for (const kind of ['momentum', 'acro'] as const) {
       f.setHandling(kind)

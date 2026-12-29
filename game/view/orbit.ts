@@ -96,6 +96,12 @@ export class Orbit {
   get changed() {
     return this.active && this.dirty
   }
+  turn(yaw: number, pitch: number) {
+    this.yaw += yaw
+    this.pitch = clamp(this.pitch + pitch, -1.49, 1.49)
+    this.directed = false
+    this.dirty = true
+  }
   zoom(delta: number) {
     this.setRange(this.range * Math.exp(delta * 0.2))
   }

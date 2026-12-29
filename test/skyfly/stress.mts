@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 
 await RAPIER.init()
 const city = new City()
+const analog = process.argv.includes('--analog')
 function stress(seed: number) {
   const rand = random(seed)
   const a = new Vector3()
@@ -68,13 +69,20 @@ function stress(seed: number) {
             if (i % 60 === 0)
               c = {
                 ...neutral(),
-                forward: rand() < 0.73 ? 1 : 0,
-                side: rand() < 0.2 ? Math.sign(0.5 - rand()) : 0,
+                forward: analog ? (rand() < 0.8 ? 0.005 + 0.995 * rand() : 0) : Number(rand() < 0.73),
+                side: analog
+                  ? rand() < 0.31
+                    ? 2 * rand() - 1
+                    : 0
+                  : rand() < 0.2
+                    ? Math.sign(0.5 - rand())
+                    : 0,
                 yaw: (rand() - 0.5) * DT * 3.9,
                 pitch: (rand() - 0.5) * DT * 2.34,
                 roll: rand() < 0.22 ? Math.sign(0.5 - rand()) : 0,
                 rise: (i <= 60 && site === 1) || rand() < 0.1,
                 sink: rand() < 0.08,
+                lift: analog ? rand() : 1,
                 brake: rand() < 0.08,
                 boost: rand() < 0.29,
               }
@@ -145,6 +153,7 @@ function stress(seed: number) {
   assert.ok(report.tumbles > 100 && report.relights > 100)
   return report
 }
-const results = [39538, 7708, 23152, 7528].map(stress)
+const results = (analog ? [283133, 1699] : [39538, 7708, 23152, 7528]).map(stress)
 mkdirSync('verification', { recursive: true })
-writeFileSync('verification/skyfly-stress.json', JSON.stringify(results, null, 2) + '\n')
+const output = analog ? 'skyfly-stress-analog' : 'skyfly-stress'
+writeFileSync('verification/' + output + '.json', JSON.stringify(results, null, 2) + '\n')

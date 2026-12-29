@@ -334,3 +334,54 @@ writeFileSync(
     2,
   ) + '\n',
 )
+
+// Approach a right turn at Street speed and vary pressure without changing
+// the heading. Measure the original travel and the new sideways component.
+const throttle = (['atlas', 'dhor'] as const).map((pilot) => {
+  const f = new Flight(city, 'momentum')
+  function setup() {
+    f.spawn(3, pilot)
+    f.p.y = 810
+    f.yaw = f.pitch = f.bodyYaw = 0
+    tick(f)
+  }
+  const rows = [0, 0.02, 0.1, 0.25, 0.5, 0.75, 1].map((forward) => {
+    setup()
+    tick(f, { forward }, seconds(0.2))
+    const startMps = digits(-f.v.z)
+    tick(f, { forward }, seconds(2.8))
+    const steadyMps = digits(-f.v.z)
+    setup()
+    tick(f, { forward: 1 }, seconds(3))
+    tick(f, { forward, yaw: Math.PI / 2 })
+    tick(f, { forward }, seconds(0.5) - 1)
+    return {
+      forward,
+      startMps,
+      steadyMps,
+      entryAxisMps: digits(-f.v.z),
+      rightMps: digits(f.v.x),
+      downMps: digits(-f.v.y),
+    }
+  })
+  f.dispose()
+  return { pilot, rows }
+})
+writeFileSync(
+  'verification/skyfly-throttle.json',
+  JSON.stringify(
+    {
+      tickHz: 1 / DT,
+      handling: 'momentum',
+      initialWorldHeightM: 810,
+      accelerationSampleSeconds: 0.2,
+      steadySampleSeconds: 3,
+      secondsBeforeTurn: 3,
+      yawDegrees: 90,
+      secondsAfterTurn: 0.5,
+      throttle,
+    },
+    null,
+    2,
+  ) + '\n',
+)

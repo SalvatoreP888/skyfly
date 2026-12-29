@@ -22,6 +22,8 @@ export type Controls = {
   pitch: number
   rise: boolean
   sink: boolean
+  /** Optional trigger travel. Keys and touch buttons request full lift. */
+  lift?: number
   boost: boolean
   brake: boolean
   cut: boolean
@@ -44,6 +46,7 @@ export const neutral = (): Controls => ({
 export type Approach = {
   attitude?: ReturnType<Attitude['save']>
   coasting: boolean
+  glide: number
   carry: boolean
   pilot: Pilot
   hammer: ReturnType<Hammer['save']>
@@ -141,6 +144,8 @@ export class Flight {
   private lastBrake = false
   private carry = false
   coasting = false
+  /** Weight of the gliding pose and idle exhaust during partial thrust. */
+  glide = 0
   tumbleOnImpact = true
   crashed = false
   private brakeLock = false
@@ -201,6 +206,7 @@ export class Flight {
       this.rollTime = this.roll = 0
     }
     this.returning = this.coasting = false
+    this.glide = 0
     this.carry = this.free && this.speed > 2
     this.steerRate = 0
   }
@@ -222,6 +228,7 @@ export class Flight {
     return {
       attitude: this.acro ? this.attitude.save() : undefined,
       coasting: this.coasting,
+      glide: this.glide,
       carry: this.carry,
       pilot: this.pilot,
       hammer: this.hammer.save(),
@@ -262,12 +269,14 @@ export class Flight {
     this.hammer.restore(mark.hammer)
     if (this.acro) this.attitude.reset(this, mark.attitude)
     this.coasting = this.free && mark.coasting
+    this.glide = this.free ? mark.glide : 0
     this.carry = this.free && mark.carry
     this.body.reset(this)
     this.sash.advance(this, DT, true)
   }
   spawn(index: number, pilot: Pilot = this.pilot) {
     this.crashed = false
+    this.glide = 0
     this.coasting = this.carry = false
     this.pilot = pilot
     this.hammer.reset()
@@ -397,7 +406,7 @@ export class Flight {
   }
   private fly(dt: number, c: Controls) {
     const v = this.v
-    const vertical = Number(c.rise) - Number(c.sink)
+    const vertical = (Number(c.rise) - Number(c.sink)) * (c.lift ?? 1)
     // Back is initially a positive braking command. Holding it will not launch the player backwards.
     if (c.forward < -0.2 && (this.acro || this.speed > 14 || (this.free && this.coasting && this.speed > 1)))
       this.brakeLock = true
@@ -487,15 +496,25 @@ export class Flight {
       target.clampLength(0, maxSpeed)
     }
     this.coasting = this.free && this.carry && !driving && this.launching <= 0
+    this.glide = 0
     if (this.free && this.launching <= 0 && !braking && (this.coasting || driving)) {
+      const effort = clamp(Math.hypot(forward, c.side, vertical))
+      this.glide = this.coasting ? 1 : 1 - smooth(0, 1, effort)
       if (this.coasting) coast(this, dt)
-      else accelerate(this, target, forward > 0, dt)
+      else accelerate(this, target, forward, effort, dt)
       // While coasting, the pilot and the view can face different ways.
       // A loop through vertical must not also turn the hips 180 degrees.
       if (!this.coasting && !this.acro) {
         const slip = this.horizontal > 7 ? Math.sin(Math.atan2(v.x, -v.z) - this.heading) : 0
         const shoulder = this.yaw + slip * (this.dhor ? 0.73 : 0.59)
-        this.bodyYaw += wrap(shoulder - this.bodyYaw) * (1 - Math.exp(-(this.dhor ? 7 : 10) * dt))
+        let twist = wrap(shoulder - this.bodyYaw)
+        if (this.glide > 0 && this.horizontal > 3) {
+          // Let a fast, lightly powered pilot keep the long axis of the
+          // body downwind while the shoulders reach toward the new aim.
+          const course = Math.atan2(v.x, -v.z) + this.yaw - this.heading
+          twist = mix(twist, wrap(course - this.bodyYaw), this.glide * smooth(3, 12, this.horizontal))
+        }
+        this.bodyYaw += twist * (1 - Math.exp(-(this.dhor ? 7 : 10) * dt))
       }
       return
     }
@@ -612,6 +631,7 @@ export class Flight {
       if (this.acro && !this.powered) this.attitude.reset(this)
       this.phase = 'off'
       this.crashed = crash && !c.cut
+      this.glide = 0
       this.carry = this.coasting = false
       this.hammer.reset()
       this.ragdoll = new Ragdoll(
@@ -779,7 +799,10 @@ export class Flight {
     )
       this.returning = false
     this.speed = this.v.length()
-    if (!this.powered) this.carry = this.coasting = false
+    if (!this.powered) {
+      this.carry = this.coasting = false
+      this.glide = 0
+    }
     this.horizontal = Math.hypot(this.v.x, this.v.z)
     this.air()
     this.mach = this.speed / this.soundSpeed
@@ -798,7 +821,7 @@ export class Flight {
     const side = this.acro
       ? this.accel.dot(this.attitude.right)
       : Math.cos(this.yaw) * this.accel.x + Math.sin(this.yaw) * this.accel.z
-    const turn = this.coasting ? 0 : clamp((this.acro ? c.yaw : wrap(this.yaw - oldYaw)) / dt, -2.3, 2.3)
+    const turn = (1 - this.glide) * clamp((this.acro ? c.yaw : wrap(this.yaw - oldYaw)) / dt, -2.3, 2.3)
     this.bank = damp(
       this.bank,
       this.powered ? clamp(side * 0.009 + turn * 0.29 + c.side * 0.14, -1.1, 1.1) : 0,

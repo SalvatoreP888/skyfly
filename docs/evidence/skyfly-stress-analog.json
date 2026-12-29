@@ -1,0 +1,74 @@
+[
+  {
+    "seed": 283133,
+    "flights": 60,
+    "ticks": 108000,
+    "jointSamples": 1512000,
+    "cue": {
+      "charge": 12,
+      "launch": 29,
+      "roll": 319,
+      "brake": 120,
+      "cut": 152,
+      "reignite": 148,
+      "slam": 55,
+      "land": 11,
+      "step": 81,
+      "jump": 17,
+      "skim": 8,
+      "splash": 49,
+      "boom": 53,
+      "scrape": 17
+    },
+    "tumbles": 152,
+    "relights": 148,
+    "maxGap": 0.009736935881951186,
+    "worst": {
+      "b": "armL",
+      "hero": "atlas",
+      "mode": "acro",
+      "site": 3,
+      "trial": 1,
+      "i": 579,
+      "phase": "off"
+    },
+    "maxCamNormError": 6.661338147750939e-16,
+    "minCameraDistance": 1.5039471411317782
+  },
+  {
+    "seed": 1699,
+    "flights": 60,
+    "ticks": 108000,
+    "jointSamples": 1512000,
+    "cue": {
+      "charge": 12,
+      "launch": 32,
+      "roll": 319,
+      "land": 17,
+      "cut": 149,
+      "reignite": 146,
+      "boom": 48,
+      "brake": 89,
+      "slam": 59,
+      "step": 115,
+      "jump": 23,
+      "scrape": 30,
+      "skim": 12,
+      "splash": 21
+    },
+    "tumbles": 149,
+    "relights": 146,
+    "maxGap": 0.003804637286516506,
+    "worst": {
+      "b": "armL",
+      "hero": "atlas",
+      "mode": "acro",
+      "site": 3,
+      "trial": 1,
+      "i": 1629,
+      "phase": "off"
+    },
+    "maxCamNormError": 5.551115123125783e-16,
+    "minCameraDistance": 0.9702405899240152
+  }
+]

@@ -14,11 +14,11 @@ npm run playtest
 
 Use `CHROME_BIN` to select a system Chromium installation. To reproduce the software path on Linux, run `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
 
-The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,584,530 bytes. The local SHA-256 digest was `d2604fcfb200844d53ca9d2796a6263c09c00b936e085e931354f7c6d4774c23`.
+The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,592,126 bytes. The local SHA-256 digest was `0f92e2f8c718a31849c1f75141bbf4a7cfe9e62b3f9e8ca218f52923d29b3997`.
 
 ## Simulation and animation
 
-All 81 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts), [Momentum suite](../test/skyfly/momentum.spec.ts), [Acro suite](../test/skyfly/acro.spec.ts), [instant replay suite](../test/skyfly/take.spec.ts) and [input suite](../test/skyfly/taps.spec.ts). The original Sunward flight and suit suites and the TypeScript check also passed.
+All 90 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts), [Momentum suite](../test/skyfly/momentum.spec.ts), [Acro suite](../test/skyfly/acro.spec.ts), [instant replay suite](../test/skyfly/take.spec.ts), [input suite](../test/skyfly/taps.spec.ts) and [controller suite](../test/skyfly/pad.spec.ts). The original Sunward flight and suit suites and the TypeScript check also passed.
 
 - In Acro, each pilot holds a quarter roll, thrusts along the rotated up axis, saves and restores an inverted run, carries velocity through a right turn and yaws while pointing vertically. The tests check the body and camera on the way out of the maneuver and the brake command that restores level hover.
 - Both pilots can cancel a launch from the ground, push forward along the roof or brake before reaching hover. The camera switches to chase in about 0.28 seconds of the first flight command. A full orbit sampled every half degree cleared the street. The same test checks the lens against a building and the ground.
@@ -42,6 +42,24 @@ All 81 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts)
 
 The [paired capture](turn.jpg) shows Atlas making a continuous turn with the same keyboard inputs in Momentum and Acro. From the Midtown roof, hold W, add Right Arrow at 1.75 seconds and release Right Arrow at 2.67 seconds. Keep W held until 5.17 seconds and then brake. The screenshot is tick 590, about 4.92 seconds into each flight. The recorded heading is 91.8° in both runs, and the ground tracks are 136.87 m apart. The maps are part of the recording. Reproduce the clip with `npm run record -- turn`.
 
+### Partial thrust
+
+Start in Momentum at 810 m world height, fly straight at full Street thrust for three seconds, then turn the aim 90° right in a single tick. Set the forward input to the percentage below for half a second. The table gives the velocity along the initial course. Higher values mean the pilot carried more of the original motion through the turn.
+
+| Thrust during turn | Atlas before | Atlas now | Dhor before | Dhor now |
+| --- | ---: | ---: | ---: | ---: |
+| 0% | 46.36 m/s | 46.36 m/s | 46.36 m/s | 46.36 m/s |
+| 2% | 11.66 m/s | 45.36 m/s | 19.84 m/s | 45.81 m/s |
+| 10% | 11.66 m/s | 41.43 m/s | 19.20 m/s | 43.53 m/s |
+| 25% | 11.66 m/s | 33.88 m/s | 18.29 m/s | 36.97 m/s |
+| 50% | 11.65 m/s | 23.80 m/s | 18.43 m/s | 29.40 m/s |
+| 75% | 11.64 m/s | 16.67 m/s | 18.84 m/s | 23.73 m/s |
+| 100% | 11.64 m/s | 11.64 m/s | 19.72 m/s | 19.72 m/s |
+
+The [before measurements](evidence/skyfly-throttle-5270ef8.json) use the current measurement script against [build 5270ef8](https://github.com/SalvatoreP888/skyfly/commit/5270ef8). The [updated results](evidence/skyfly-throttle.json) include the sideways component and a separate acceleration test from hover. The steering correction and acceleration now scale with input. At 10% thrust, the tests also check that the long axis of the hips stays within 0.2 radians of the flight path during a sudden change of aim. The transition to a gliding pose carries through to the hands, jets, hammer and recorded replay.
+
+The [paired flight at 20% and 100% thrust](throttle.jpg) uses the gradual rooftop turn above. Both runs use W. On the right, reducing thrust to 20% as the turn begins leaves the body pointing along the original flight path for longer. At 3.42 seconds, the two runs have the same aim and differ by 44.68 m horizontally. At 4.92 seconds they are 105.36 m apart. Reproduce the clip with `npm run record -- throttle`.
+
 ### Momentum
 
 The [new measurements](evidence/skyfly-momentum.json) use four seconds of forward thrust. The test releases the throttle, turns the view by 120°, coasts for one second and then applies the brake for 125 ms. The stopping distance starts at the brake input and ends below 1 m/s. Street and Sonic start at a world height of 810 m and Stratos at 35 km.
@@ -58,11 +76,13 @@ Neither pilot picked up lateral motion from turning the camera. In a five-second
 
 The [assisted measurement file](evidence/skyfly-flight.json) includes 20 scripted shutdowns across four locations. The largest sampled joint gap in these runs was 1.66 mm. Wrists peaked at 84.56° while releasing the powered pose and stayed within 65.9° after 65 ms. Separate ten-second falls recorded a maximum gap of 2.13 mm. See [the research notes](SKYFLY_RESEARCH.md) for the test conditions and earlier failures.
 
-### An hour of mixed flight
+### Mixed flight and analog input
 
 Run `npm run test:stress` to reproduce the [four seeded runs](evidence/skyfly-stress.json). Each seed covers two pilots, three handling modes, five starts and two viewports. Across 240 flights of 15 seconds each, the [stress test](../test/skyfly/stress.mts) recorded 614 tumbles and 583 restarts. It also switched handling mid-flight, retried approaches and sampled the replay.
 
 The largest distance between connected joint anchors was 9.13 mm in 6,048,000 checks across 432,000 physics ticks. Seed 39538 exposed the earlier failure when Dhor lost power again while recovering against a wall. The simulation checks the pilot and camera for invalid coordinates, the joints for separation and the engines for thrust while powered off. It runs without drawing frames.
+
+Run `npm run test:stress -- --analog` to vary forward thrust, strafe and trigger pressure every half second across a second set of random maneuvers. The [120 additional flights](evidence/skyfly-stress-analog.json) covered another 30 minutes of simulated flight, including 301 tumbles, 294 restarts and 3,024,000 joint checks. The maximum gap in these runs was 9.74 mm.
 
 ## Browser results
 
@@ -70,16 +90,18 @@ The [browser suite](../test/skyfly/browser.mjs) passed on the production build. 
 
 - Keyboard, drag, continuous mouse steering, tap, simultaneous stick and aim, held touch boost, interrupted touches, orientation changes, focus restoration and pause on blur. The assisted touch test crosses Mach 1 with the stick held forward, releases boost to return to Street, then cuts power during another boost.
 - Switching handling modes before launch and from pause, including keyboard focus on return. Acro on desktop and touch, including a half roll, retry while inverted, braking to level, dragging the touch roll button to reverse direction and releasing through cancellation.
+- A separate check in landscape flies forward, reduces the stick to 15 pixels of travel and drags the other finger 200 pixels to turn 90°. It waits until both moves reach the browser, then processes the swipe in one tick so the timing matches the simulation test. Atlas carries between 32 and 39 m/s down the original path after half a second and coasts on release.
+- In the analog input test, Chromium exposes an emulated standard gamepad at index 1. The test skips an unknown mapping, selects Dhor, launches with A held, uses both sticks and a half trigger, rolls inverted, cuts power and restarts. It also checks camera movement, replay scrubbing, automatic pause on disconnect, keyboard thrust steps, a shifted plus sign and the mouse wheel.
 - Free look during thrust with the right mouse button, locked mouse, Z and arrows, and a drag starting on the camera button while holding the stick forward. A drag that ends on the camera button leaves the pilot in chase view. A separate check projects the aim and flight path through the current chase camera and compares their screen coordinates to the HUD. It also checks the side and rear indicators while turning through 90 degrees during a coast.
 - Selecting a location, switching cameras, cutting and restoring power, switching an obstacle alert from braking to manual restart, a direct collision with the East River bridge followed by a restart, saving and retrying a maneuver, freezing a tumble, framing a shot near street level, pinching to zoom, returning to single-finger orbit and exporting a PNG.
 - Both pilot selections, normal flight, power loss, photo mode and instant replay at 12 sizes from 320 × 568 through 1280 × 800. The 72 layout checks cover clipping and overlap for the selected controls and readouts. The launch screen also checks helmet clearance from the handling selector after rotation. Touch was emulated.
 - Replay on desktop and touch. Scrubbing from flight through a shutdown changes the visible effects while the original character position stays fixed. Tests also cover automatic camera control, manual orbit, speed selection and pause.
 - Dhor's touch coast, manual brake, boost, hammer charge, power cut, retry, reduced motion and switch back to Atlas. No boot or palm jets render on Dhor.
 - Each served page made one HTTP request. The suite disabled networking after load and observed no console or page errors. A separate run loaded the standalone HTML in memory with networking disabled before parsing, launched, flew, cut power, restarted and paused. Direct file URLs were blocked by the test browser's administrative policy. Run `npm run test:browser -- file` where local HTML is allowed.
-- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 142 ms median and 283 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 367 × 205 drawing resolution. This CPU-only path is slow. In a separate comparison on [build 0511467](https://github.com/SalvatoreP888/skyfly/commit/0511467), the median rose from [125 ms in isolation](evidence/skyfly-live.json) to [342 ms with a capture running](evidence/skyfly-concurrent.json). The frame-by-frame videos run at 24 fps independently of live rendering performance.
+- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 100 ms median and 150 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 367 × 205 drawing resolution. This CPU-only path is slow. In a separate comparison on [build 0511467](https://github.com/SalvatoreP888/skyfly/commit/0511467), the median rose from [125 ms in isolation](evidence/skyfly-live.json) to [342 ms with a capture running](evidence/skyfly-concurrent.json). The frame-by-frame videos run at 24 fps independently of live rendering performance.
 
 ## What remains unverified
 
-Physical phones, browser engines other than Chromium and hardware-accelerated frame rates still need device tests. No human playtest has established comfort or enjoyment. For a first session, try a Street turn, a Sonic bridge pass, an interrupted power cut and a saved approach retry.
+Physical controllers and phones, browser engines other than Chromium and hardware-accelerated frame rates still need device tests. No human playtest has established comfort or enjoyment. For a first session, try a Street turn, a Sonic bridge pass, an interrupted power cut and a saved approach retry.
 
 Momentum applies thrust and drag with a limited steering correction during forward thrust. Assisted seeks a target velocity. Both modes use game-specific acceleration limits. High flight uses a curved visual horizon, local gravity and a flat city coordinate system. Orbital motion and global terrain are outside the model. Dhor's hammer guides the velocity request, and his body follows with a limited turn rate. Both pilots use a body-sized collision shape while powered. On shutdown the right hand carries the extra mass and collision shapes of the hammer. At first contact the armor absorbs excess speed before the articulated solver resolves the impact. Water supports a powerless pilot at the surface. Buildings, roofs, bridge decks and towers have collision geometry. Traffic, trees, cables and distant terrain are scenery.

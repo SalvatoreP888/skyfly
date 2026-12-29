@@ -22,6 +22,8 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 
 **Momentum** is the default. The small dot shows your aim. The blue winged circle shows where you’re moving when the two directions diverge. A blue arrow points toward a flight path outside the frame. Two arrows mean you’re moving behind the camera. Right drag or drag from the camera button to look around under full thrust. Release to look forward again. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
 
+**To take a wider turn**, ease off as you turn in. On keyboard, use the mouse wheel or **−** and **=** to set flight thrust for W, A and D in 10% steps. The speed selector shows the setting. **0** restores full thrust. On touch or a controller, push the left stick partway. The lighter the input, the farther you carry your old heading. Reducing thrust alone won’t brake you in Momentum or Acro.
+
 **Acro** gives you direct control of pitch, yaw and roll. Press **Y** or choose **Acro** from the handling menu on the launch or pause screen. Hold **Q** or **E** and release at any angle. On touch, hold the roll button to turn right or drag it left to reverse. The camera turns with you. Thrust acts along the suit’s axes, so the up control pushes sideways during a quarter roll. Gravity stays on during thrust, and steering preserves sideways momentum. **B** or pulling back levels the suit and brakes to a hover. Press **Y** again for Momentum.
 
 ![Two captures of the same right turn. The orange Momentum track curves east and the blue Acro track continues diagonally.](docs/turn.jpg)
@@ -35,6 +37,7 @@ Both flights start on the same roof with **W** held. At 1.75 seconds, both turn 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
 | Move on foot or fly | W A S D | Floating stick in the lower left |
+| Vary thrust | Wheel or − / =. Reset with 0 | Move the stick partway |
 | Aim | Drag or arrow keys. M locks or releases the mouse | Drag the sky |
 | Look around while holding thrust | Right drag, or hold Z and use the arrows | Drag from the camera button |
 | Jump or launch from the ground | Tap or hold Space | Tap or hold the up arrow |
@@ -53,7 +56,28 @@ Both flights start on the same roof with **W** held. At 1.75 seconds, both turn 
 | Controls | H | Pause → Controls |
 | Pause | Esc or P | Pause button |
 
-A held brake brings you to a hover. Release it and press back again to reverse. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restore power. Save an approach during powered flight to store the pilot, position, velocity, heading, pitch, bank, hammer pull, coasting state and speed mode for this session. A retry starts a fresh maneuver from that state.
+A held brake brings you to a hover. In Momentum and Assisted, release it and press back again to reverse. In Acro, pressing back levels you. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restore power. Save an approach during powered flight to store the pilot, position, velocity, heading, pitch, bank, hammer pull, coasting state and speed mode for this session. A retry starts a fresh maneuver from that state.
+
+### Standard gamepad
+
+Press a button to connect. On the launch screen, press the D-pad up or down to switch pilots and left or right to change the start point. Press **Y** for handling, **X** for paint, **B** for settings, **Select** for controls and **A** to start. Navigate menus with the D-pad, select with **A** and go back with **B**. The labels follow the standard Xbox layout.
+
+| Action | Control |
+| --- | --- |
+| Thrust and strafe | Left stick |
+| Aim or look around | Right stick. Hold R3 for free look |
+| Jump, climb or descend | Tap RT to jump. Squeeze RT or LT to climb or descend |
+| Roll | LB or RB |
+| Sprint or boost | Hold L3 |
+| Brake or level in Acro | A |
+| Cut power or restart | X |
+| Camera | Y |
+| Acro or speed mode | D-pad down for Acro, up for speed mode |
+| Save or retry | D-pad left to save, right to retry |
+| Pause | Start / Menu |
+| Replay | Select / View |
+
+In replay, use the right stick to orbit, the left stick to zoom and R3 to restore the automatic camera. Press **A** to play or pause, **Y** for speed and D-pad left or right to scrub. Press **X** to hide the controls and **B** to exit. If the active controller disconnects in flight, the game pauses. Browser audio may need a click or tap to start.
 
 ## Replay a flight
 
@@ -100,11 +124,11 @@ This runs the simulation tests, type-checks the project and builds the release. 
 
 ## Inspect the work
 
-- [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Assisted measurements](docs/evidence/skyfly-flight.json), [Momentum measurements](docs/evidence/skyfly-momentum.json) and [heading changes under thrust](docs/evidence/skyfly-handling.json) are reproducible with `npm run measure`.
+- [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Assisted measurements](docs/evidence/skyfly-flight.json), [Momentum measurements](docs/evidence/skyfly-momentum.json), [heading changes under thrust](docs/evidence/skyfly-handling.json) and [partial throttle tests](docs/evidence/skyfly-throttle.json) are reproducible with `npm run measure`.
 - [Verification notes](docs/SKYFLY_VERIFICATION.md) cover the standalone build, gameplay, mobile input and known limits.
-- `npm run test:stress` simulates an hour of flying, tumbling, restarting and retrying. [The recorded runs](docs/evidence/skyfly-stress.json) include the seeds and maximum joint separation.
+- `npm run test:stress` simulates an hour of flying, tumbling, restarting and retrying. [The recorded runs](docs/evidence/skyfly-stress.json) include the seeds and maximum joint separation. Add `-- --analog` to run the [partial thrust trials](docs/evidence/skyfly-stress-analog.json) instead.
 - `npm run playtest` exercises the last production build in Chromium. Install a Playwright browser with `npx playwright install chromium` or set `CHROME_BIN` to an existing executable. On CPU-only Linux with system Chromium, use `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
-- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Run `npm run record -- turn` to capture the side-by-side turn above as a still and a video. Use `npm run record -- handling` for a captioned demonstration of free look, Acro and river skimming. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
+- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Run `npm run record -- turn` to capture the side-by-side turn above as a still and a video. Use `npm run record -- throttle` to compare full and partial thrust in Momentum. Use `npm run record -- handling` for a captioned demonstration of free look, Acro and river skimming. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
 
 | Path | Contents |
 | --- | --- |

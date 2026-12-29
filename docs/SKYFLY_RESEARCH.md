@@ -8,7 +8,7 @@
 
 Three automatic responses made it hard to choose a path. Releasing the throttle commanded a stop. Moving the view redirected travel. Reaching the outer edge initiated a turn back toward the city.
 
-**Momentum** is now the default for both pilots. A forward command adds thrust and corrects sideslip. A sideways burst preserves forward motion. Release the throttle and the pilot glides with drag, residual lift and gravity. The winged circle shows the actual path when it diverges from the aim. Press **B** or pull back on the stick to hover. **T** restores the earlier Assisted controller.
+**Momentum** is now the default for both pilots. Forward thrust corrects sideslip in proportion to the input. Ease off with the mouse wheel or the left stick to carry more speed through a turn. A sideways burst preserves forward motion. Release the throttle and the pilot glides with drag, residual lift and gravity. The winged circle shows the actual path when it diverges from the aim. Press **B** or pull back on the stick to hover. **T** restores the earlier Assisted controller.
 
 ### Looking back during a glide
 
@@ -22,7 +22,7 @@ After four seconds of level thrust, release and turn the view 120°. These are A
 
 A 125 ms brake tap then stopped Atlas within 10.79 m in Street. A five-second loop ended 5.62 m from the start for Atlas and 8.85 m for Dhor. His hammer leads his body through a wider arc. Hard direct impacts can interrupt either pilot’s flight. Press **J** to inspect the last eight seconds, including every articulated joint during a shutdown.
 
-[Reproduce the trials](https://github.com/SalvatoreP888/skyfly/blob/main/test/skyfly/measure.mts) · [Recorded results](https://github.com/SalvatoreP888/skyfly/blob/main/docs/evidence/skyfly-momentum.json). These checks establish what the controls do. The next question for human pilots is whether the extra freedom makes a missed turn more satisfying to recover from.
+[Reproduce the trials](https://github.com/SalvatoreP888/skyfly/blob/main/test/skyfly/measure.mts) · [Recorded results](https://github.com/SalvatoreP888/skyfly/blob/main/docs/evidence/skyfly-momentum.json). These trials measure motion. Comfort and enjoyment still need human playtesting.
 
 ## Turning under thrust
 
@@ -39,7 +39,7 @@ Start in Street mode at 810 m, pointing horizontally. Hold full thrust for two s
 | Dhor | Momentum | 47.00 | 19.72 | 38.72 | 0.00 |
 | Dhor | Acro | 47.00 | 49.93 | 35.79 | 23.84 |
 
-**Momentum** damps sideways motion during forward thrust. **Acro** leaves it to the pilot to counter that motion. Dhor’s hammer takes time to swing through the turn, so it adds a little more speed along the original heading. Gravity acts throughout the Acro run, including the two seconds before the turn.
+**Momentum** corrects sideslip. In [a second trial](https://github.com/SalvatoreP888/skyfly/blob/main/docs/SKYFLY_VERIFICATION.md#partial-thrust) Atlas entered at 47 m/s. Half a second after turning, he retained 45.36 m/s along the original course at 2% thrust and 11.64 m/s at full thrust. **Acro** leaves the correction to the pilot. Gravity acts throughout the Acro run. Dhor’s hammer continues pulling while it swings.
 
 ### Trying it over the city
 

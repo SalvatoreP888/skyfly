@@ -1,6 +1,6 @@
 import { Euler, Quaternion, Vector3 } from 'three'
 import joints from '../assets/pivots.json'
-import { clamp, damp, PI, smooth, wrap } from './math'
+import { clamp, damp, mix, PI, smooth, wrap } from './math'
 import type { Flight } from './flight'
 import { Foot } from './footwork'
 
@@ -130,7 +130,7 @@ export class Performer {
     const lift = f.powered
     const falling = f.phase === 'fall' ? 1 : 0
     const acro = f.acro && lift
-    const aligned = f.free && (f.coasting || acro) ? f.speed : f.v.dot(f.aim)
+    const aligned = f.coasting || acro ? f.speed : mix(f.v.dot(f.aim), f.speed, f.glide)
     const flight = lift ? smooth(6, 37, aligned) * (1 - 0.78 * f.braking) : 0
     this.stretch = damp(this.stretch, flight, flight > this.stretch ? 7.8 : 10, dt)
     this.hover = damp(this.hover, lift ? 1 : 0, 8, dt)
@@ -151,10 +151,10 @@ export class Performer {
     }
     this.rate = instant ? 1 : 1 - Math.exp(-23 * smooth(0, 0.51, 1 - this.settle) * dt)
     const tuck = this.stretch
-    this.float = damp(this.float, f.coasting ? smooth(5, 25, f.speed) : 0, f.coasting ? 6 : 10, dt)
+    this.float = damp(this.float, f.glide * smooth(5, 25, f.speed), 10 - 4 * f.glide, dt)
     const glide = this.float
     const wind = this.diving
-    const twist = f.coasting || acro ? 0 : wrap(f.yaw - f.bodyYaw)
+    const twist = acro ? 0 : wrap(f.yaw - f.bodyYaw) * (1 - f.glide)
     const lean = clamp(
       (acro ? f.accel.dot(f.aim) : f.accel.x * Math.sin(f.yaw) - f.accel.z * Math.cos(f.yaw)) * 0.005,
       -0.18,
@@ -163,6 +163,7 @@ export class Performer {
     const along = f.v.x * Math.sin(f.bodyYaw) - f.v.z * Math.cos(f.bodyYaw)
     const slope = acro ? 0 : Math.atan2(f.v.y, f.free ? along : f.horizontal)
     const pitch = acro ? 0 : f.pitch
+    const look = f.coasting ? slope : pitch + wrap(slope - pitch) * f.glide
     const targetPitch =
       tuck * (f.free ? wrap(slope - 1.49) : slope - 1.49) -
       wind * 1.18 +
@@ -222,9 +223,7 @@ export class Performer {
     this.update(
       'head',
       clamp(
-        (f.free
-          ? wrap((f.coasting ? slope : pitch) - this.forward) + 0.12 * Math.sin(this.forward)
-          : pitch - this.forward * 0.88) +
+        (f.free ? wrap(look - this.forward) + 0.12 * Math.sin(this.forward) : pitch - this.forward * 0.88) +
           0.058 +
           land * 0.17 +
           0.4 * f.compression +

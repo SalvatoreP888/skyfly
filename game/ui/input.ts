@@ -2,6 +2,8 @@ import { clamp } from '../sim/math'
 import { neutral, type Controls, type Flight, DT } from '../sim/flight'
 import { byId, type Overlay } from './overlay'
 import type { Glance } from '../view/glance'
+import type { Orbit } from '../view/orbit'
+import { Controller, Pad } from './pad'
 import { TapBuffer } from './taps'
 
 const held = [
@@ -50,6 +52,101 @@ type Drag = {
   dragged?: boolean
 }
 export class Input {
+  private readonly pad = new Controller()
+  private padLooking = false
+  private wheel = 0
+  private wheelTime = -Infinity
+  resetThrottle() {
+    this.ui.throttle = 10
+    this.wheel = 0
+  }
+  private adjust(delta: number) {
+    this.ui.throttle = clamp(this.ui.throttle + delta, 1, 10)
+    this.ui.toast(this.f, 'Keyboard thrust · ' + this.ui.throttle * 10 + '%', 1.05)
+  }
+  private selectPadButton(direction: number) {
+    const panel = byId('panel')
+    const choices = Array.from(panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+    if (!choices.length) return
+    const i = choices.indexOf(document.activeElement as HTMLButtonElement)
+    if (direction === 0) {
+      choices[Math.max(0, i)].click()
+      return
+    }
+    const next = choices[(Math.max(0, i) + direction + choices.length) % choices.length]
+    next.focus({ preventScroll: true })
+    next.scrollIntoView({ block: 'nearest' })
+  }
+  /** Read the hardware once per browser frame. Button edges are consumed
+   * here. Continuous controls are integrated in read() at the physics rate. */
+  poll(ticks: number) {
+    const pad = this.pad,
+      ui = this.ui
+    const previous = pad.index
+    pad.poll()
+    const looking = pad.held(Pad.look) && ui.playing
+    if (!looking && this.padLooking && !this.pressed.has('KeyZ') && !this.has('glance')) this.glance.release()
+    this.padLooking = looking
+    if (previous >= 0 && pad.index < 0 && ui.gamepad) {
+      ui.enablePad(false)
+      if (ui.playing) ui.onAction('pause')
+      return
+    }
+    if (!pad.active) return
+    if (!document.hasFocus() && !ui.playing) {
+      pad.block()
+      return
+    }
+    if (!ui.gamepad) {
+      ui.enablePad(true)
+      if (ui.playing) ui.guide(this.f)
+    }
+    const hit = (n: number) => pad.pressed(n)
+    const run = (action: string) => ui.onAction(action)
+    const dx = Number(hit(Pad.next)) - Number(hit(Pad.prev))
+    const dy = Number(hit(Pad.down)) - Number(hit(Pad.up))
+    if (ui.screen === 'home') {
+      if (hit(Pad.A) || hit(Pad.start)) run('start')
+      else if (dx) run(dx > 0 ? 'next' : 'prev')
+      else if (dy) run(this.f.dhor ? 'atlas' : 'dhor')
+      else if (hit(Pad.Y)) run('styles')
+      else if (hit(Pad.X)) run('paint-' + ((ui.options.paint + 1) % 4))
+      else if (hit(Pad.select)) run('controls')
+      else if (hit(Pad.B)) run('settings')
+      return
+    }
+    if (ui.screen === 'photo') {
+      const dt = ticks * DT
+      if (hit(Pad.B) || hit(Pad.start)) return run('back')
+      if (hit(Pad.X)) run('hide')
+      if (hit(Pad.A)) run('playback')
+      if (hit(Pad.Y)) run('rate')
+      if (hit(Pad.look)) run('director')
+      if (dt && (pad.aim.x || pad.aim.y)) this.orbit.turn(-pad.aim.x * dt * 2.6, -pad.aim.y * dt * 1.7)
+      if (dt && pad.move.y) this.orbit.zoom(-pad.move.y * dt * 7)
+      const scrub = byId('scrub') as HTMLInputElement
+      if (dx && !byId('timeline').hidden) {
+        scrub.valueAsNumber += dx * 0.25
+        scrub.dispatchEvent(new Event('input'))
+      }
+      return
+    }
+    if (!ui.playing) {
+      if (hit(Pad.B) || hit(Pad.start)) return run('back')
+      if (ui.screen === 'controls' && dy) byId('panel').scrollBy(0, dy * 140)
+      else if (dx || dy || hit(Pad.A)) this.selectPadButton(dx || dy)
+      return
+    }
+    if (hit(Pad.start)) return run('pause')
+    if (hit(Pad.select)) return run('replay')
+    if (dx) return run(dx < 0 ? 'save' : 'retry')
+    if (hit(Pad.down)) run('acro')
+    if (hit(Pad.up)) run('tier')
+    if (hit(Pad.X)) run('power')
+    if (hit(Pad.Y)) run('view')
+    if (hit(Pad.left)) run('leftRoll')
+    if (hit(Pad.right)) run('roll')
+  }
   private pressed = new Set<string>()
   private pointers = new Map<number, Drag>()
   private stickX = 0
@@ -75,8 +172,29 @@ export class Input {
     private f: Flight,
     private activate: () => void,
     private glance: Glance,
+    private orbit: Orbit,
   ) {
     window.addEventListener('keydown', this.key)
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.ui.playing || e.ctrlKey || e.metaKey || e.altKey || !e.deltaY) return
+        e.preventDefault()
+        if (e.timeStamp - this.wheelTime > 250 || this.wheel * e.deltaY > 0) this.wheel = 0
+        this.wheelTime = e.timeStamp
+        const scale = e.deltaMode === 0 ? 0.01 : e.deltaMode === 1 ? 1 / 3 : 1
+        this.wheel -= e.deltaY * scale
+        // Trackpad deltas accumulate. Large wheel events may cross several
+        // steps. A single physical wheel notch is about 100 CSS pixels.
+        const steps = Math.sign(this.wheel) * Math.floor(Math.abs(this.wheel) + 0.15)
+        if (steps) {
+          this.wheel -= steps
+          if (this.ui.gamepad) this.ui.enablePad(false)
+          this.adjust(steps)
+        }
+      },
+      { passive: false },
+    )
     window.addEventListener('keyup', (event) => {
       this.pressed.delete(event.code)
       this.taps.end(event.code, event.timeStamp)
@@ -171,6 +289,10 @@ export class Input {
   private key = (e: KeyboardEvent) => {
     if (e.metaKey || e.altKey || (e.ctrlKey && e.code !== 'ControlLeft')) return
     const key = e.code
+    if (this.ui.gamepad) {
+      this.ui.enablePad(false)
+      if (this.ui.playing) this.ui.guide(this.f, false)
+    }
     if (key === 'Escape') {
       e.preventDefault()
       if (!e.repeat && this.ui.screen !== 'home') this.ui.onAction(this.ui.playing ? 'pause' : 'back')
@@ -199,6 +321,19 @@ export class Input {
       return
     }
     if ((key === 'Space' || key === 'Enter') && document.activeElement instanceof HTMLButtonElement) return
+    if (['Minus', 'Equal', 'NumpadSubtract', 'NumpadAdd', 'Digit0'].includes(key)) {
+      e.preventDefault()
+      // On a US keyboard typing "+" involves Shift. Treat it as a
+      // throttle adjustment without queuing a burst of boost as well.
+      if (e.shiftKey && key === 'Equal') {
+        for (const shift of ['ShiftLeft', 'ShiftRight']) {
+          this.pressed.delete(shift)
+          this.taps.end(shift)
+        }
+      }
+      this.adjust(key === 'Digit0' ? 10 : key === 'Minus' || key === 'NumpadSubtract' ? -1 : 1)
+      return
+    }
     if (!held.includes(key) && !taps[key]) return
     e.preventDefault()
     if (e.repeat || this.pressed.has(key)) return
@@ -218,6 +353,10 @@ export class Input {
     return false
   }
   private down = (e: PointerEvent) => {
+    if (this.ui.gamepad) {
+      this.ui.enablePad(false)
+      if (this.ui.playing) this.ui.guide(this.f, false)
+    }
     if (e.pointerType === 'touch' && !this.ui.mobile) this.ui.setTouch(true)
     if (!this.ui.playing || (e.pointerType === 'mouse' && document.pointerLockElement)) return
     const target = e.target as HTMLElement
@@ -324,6 +463,7 @@ export class Input {
   /** Only call when a tick will consume the packet. Distribute swipe deltas across catch-up ticks. */
   read(remaining: number): Controls {
     const c = this.current
+    const pad = this.pad
     const key = (code: string) => Number(this.pressed.has(code) || this.taps.has(code))
     c.yaw = this.yaw / remaining
     c.pitch = this.pitch / remaining
@@ -338,6 +478,12 @@ export class Input {
       c.yaw += DT * leftRight * 1.74
       c.pitch += DT * upDown * 1.28 * invert
     }
+    const sensitivity = [0.47, 0.73, 1, 1.36, 1.82][this.ui.options.sensitivity]
+    if (this.padLooking) this.glance.turn(DT * pad.aim.x * 3.4, DT * pad.aim.y * 2.15 * invert)
+    else {
+      c.yaw += DT * pad.aim.x * sensitivity * 2.22
+      c.pitch += DT * pad.aim.y * sensitivity * 1.72 * invert
+    }
     c.rise = !!key('Space') || this.has('rise') || this.taps.has('rise') || this.accessible.rise > 0
     c.sink =
       !!key('KeyC') ||
@@ -345,26 +491,40 @@ export class Input {
       this.has('sink') ||
       this.taps.has('sink') ||
       this.accessible.sink > 0
+    c.lift = 1
+    if (!c.rise && !c.sink && pad.lift) {
+      c.rise = pad.lift > 0
+      c.sink = pad.lift < 0
+      c.lift = Math.abs(pad.lift)
+    }
     this.accessible.rise -= DT
     this.accessible.sink -= DT
     const tapped = this.taps.has('stick')
     const x = tapped ? this.tapX : this.stickX
     const y = tapped ? this.tapY : this.stickY
-    c.forward = clamp(key('KeyW') - key('KeyS') + y, -1, 1)
-    c.side = clamp(key('KeyD') - key('KeyA') + x, -1, 1)
+    const power = this.f.powered || this.f.preparing ? this.ui.throttle / 10 : 1
+    c.forward = clamp(key('KeyW') * power - key('KeyS') + y + pad.move.y, -1, 1)
+    c.side = clamp((key('KeyD') - key('KeyA')) * power + x + pad.move.x, -1, 1)
     c.boost = !!(
       key('ShiftLeft') ||
       key('ShiftRight') ||
+      pad.held(Pad.boost) ||
       this.has('boost') ||
       this.taps.has('boost') ||
       this.accessible.boost > 0 ||
       (this.f.phase === 'walk' && Math.hypot(x, y) > 0.86)
     )
     this.accessible.boost -= DT
-    c.brake = this.brakePulse || !!key('KeyB') || (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
+    c.brake =
+      pad.held(Pad.A) ||
+      this.brakePulse ||
+      !!key('KeyB') ||
+      (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
     this.brakePulse = false
     const roll = this.taps.has('bank') ? this.tapRoll : this.touchRoll
-    c.roll = this.rolls || (this.f.acro ? roll : 0) || (this.f.free ? key('KeyE') - key('KeyQ') : 0)
+    const shoulders = Number(pad.held(Pad.right)) - Number(pad.held(Pad.left))
+    c.roll =
+      this.rolls || (this.f.acro ? roll : 0) || (this.f.free ? shoulders || key('KeyE') - key('KeyQ') : 0)
     c.cut = this.cut > 0
     c.mode = this.next
     this.taps.sampled(remaining)
@@ -375,6 +535,8 @@ export class Input {
   }
   clear(keepHeld = false) {
     if (!keepHeld) {
+      this.pad.block()
+      this.padLooking = false
       if (document.pointerLockElement === byId('world')) document.exitPointerLock()
       for (const id of this.pointers.keys()) this.end(id)
       this.pressed.clear()

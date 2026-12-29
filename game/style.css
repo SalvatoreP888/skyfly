@@ -87,7 +87,8 @@ button {
     transform 0.2s;
   touch-action: none;
 }
-button:focus-visible {
+button:focus-visible,
+.gamepad #panel button:focus {
   outline: 2px solid var(--aqua);
   outline-offset: 3px;
 }
@@ -589,6 +590,7 @@ footer {
 .chart strong {
   font-weight: 550;
   color: white;
+  text-align: right;
 }
 .destination {
   width: 100%;
@@ -907,8 +909,20 @@ kbd {
   background: var(--accent);
   border-color: #ffa782;
 }
+.gamepad #start-label::before {
+  content: 'A';
+  display: inline-grid;
+  place-items: center;
+  border: 1.5px solid currentColor;
+  font: 600 14px Outfit;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  margin-right: 10px;
+}
 #helmet,
 #touch,
+.gamepad #keys,
 .mobile #keys {
   display: none;
 }

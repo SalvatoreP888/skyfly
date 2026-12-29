@@ -1,0 +1,134 @@
+{
+  "tickHz": 120,
+  "handling": "momentum",
+  "initialWorldHeightM": 810,
+  "accelerationSampleSeconds": 0.2,
+  "steadySampleSeconds": 3,
+  "secondsBeforeTurn": 3,
+  "yawDegrees": 90,
+  "secondsAfterTurn": 0.5,
+  "throttle": [
+    {
+      "pilot": "atlas",
+      "rows": [
+        {
+          "forward": 0,
+          "startMps": 0,
+          "steadyMps": 0,
+          "entryAxisMps": 46.36,
+          "rightMps": 0,
+          "downMps": 2.53
+        },
+        {
+          "forward": 0.02,
+          "startMps": 0.65,
+          "steadyMps": 0.94,
+          "entryAxisMps": 11.66,
+          "rightMps": 0.89,
+          "downMps": 0
+        },
+        {
+          "forward": 0.1,
+          "startMps": 3.27,
+          "steadyMps": 4.7,
+          "entryAxisMps": 11.66,
+          "rightMps": 4.46,
+          "downMps": 0
+        },
+        {
+          "forward": 0.25,
+          "startMps": 8.17,
+          "steadyMps": 11.75,
+          "entryAxisMps": 11.66,
+          "rightMps": 11.15,
+          "downMps": 0
+        },
+        {
+          "forward": 0.5,
+          "startMps": 13.5,
+          "steadyMps": 23.5,
+          "entryAxisMps": 11.65,
+          "rightMps": 21.82,
+          "downMps": 0
+        },
+        {
+          "forward": 0.75,
+          "startMps": 13.59,
+          "steadyMps": 35.25,
+          "entryAxisMps": 11.64,
+          "rightMps": 30.54,
+          "downMps": 0
+        },
+        {
+          "forward": 1,
+          "startMps": 13.59,
+          "steadyMps": 47,
+          "entryAxisMps": 11.64,
+          "rightMps": 33.88,
+          "downMps": 0
+        }
+      ]
+    },
+    {
+      "pilot": "dhor",
+      "rows": [
+        {
+          "forward": 0,
+          "startMps": 0,
+          "steadyMps": 0,
+          "entryAxisMps": 46.36,
+          "rightMps": 0,
+          "downMps": 2.53
+        },
+        {
+          "forward": 0.02,
+          "startMps": 0.65,
+          "steadyMps": 0.94,
+          "entryAxisMps": 19.84,
+          "rightMps": 3.95,
+          "downMps": 0
+        },
+        {
+          "forward": 0.1,
+          "startMps": 3.27,
+          "steadyMps": 4.7,
+          "entryAxisMps": 19.2,
+          "rightMps": 4.62,
+          "downMps": 0
+        },
+        {
+          "forward": 0.25,
+          "startMps": 7.85,
+          "steadyMps": 11.75,
+          "entryAxisMps": 18.29,
+          "rightMps": 10.93,
+          "downMps": 0
+        },
+        {
+          "forward": 0.5,
+          "startMps": 13.31,
+          "steadyMps": 23.5,
+          "entryAxisMps": 18.43,
+          "rightMps": 21.51,
+          "downMps": 0
+        },
+        {
+          "forward": 0.75,
+          "startMps": 13.74,
+          "steadyMps": 35.25,
+          "entryAxisMps": 18.84,
+          "rightMps": 31.2,
+          "downMps": 0
+        },
+        {
+          "forward": 1,
+          "startMps": 13.74,
+          "steadyMps": 47,
+          "entryAxisMps": 19.72,
+          "rightMps": 38.72,
+          "downMps": 0
+        }
+      ]
+    }
+  ]
+}

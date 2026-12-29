@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { clamp, random, smooth, TAU } from '../sim/math'
+import { clamp, mix, random, smooth, TAU } from '../sim/math'
 import type { FlightImage } from '../sim/take'
 import type { Cue } from '../sim/flight'
 import type { Joint } from '../sim/pose'
@@ -101,9 +101,9 @@ function jets(u: Rig, suit: Suit) {
   function update(f: FlightImage, visible: boolean, reduced: boolean) {
     flame.visible = glow.visible = visible && (f.powered || f.preparing) && !f.dhor
     if (!flame.visible) return
-    const cruise = smooth(12, 38, f.coasting ? f.speed : f.v.dot(f.aim))
+    const cruise = smooth(12, 38, mix(f.v.dot(f.aim), f.speed, f.glide))
     const charge = f.thrust
-    const jet = f.preparing ? f.charge * 0.12 : f.coasting ? 0.15 + 0.85 * smooth(0.12, 0.54, charge) : 1
+    const jet = f.preparing ? f.charge * 0.12 : mix(1, 0.15 + 0.85 * smooth(0.12, 0.54, charge), f.glide)
     for (let i = 0; i < emitters.length; i++) {
       const [name, x, y, z, w] = emitters[i]
       const joint = f.body.pose[name]

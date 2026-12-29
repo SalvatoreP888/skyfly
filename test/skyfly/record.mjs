@@ -9,8 +9,8 @@ import { launch, monitor } from '../launch.mjs'
 import { captureTurn, recordComparison, turnModes } from './turn.mjs'
 
 const movie = !process.argv.includes('sample')
-if (process.argv[2] === 'turn') {
-  recordComparison(process.argv[1], movie)
+if (process.argv[2] === 'turn' || process.argv[2] === 'throttle') {
+  recordComparison(process.argv[1], movie, process.argv[2])
   process.exit(0)
 }
 const turn = turnModes.find((mode) => process.argv[2] === 'turn-' + mode)

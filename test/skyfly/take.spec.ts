@@ -31,6 +31,7 @@ function state(image: FlightImage) {
     charge: image.charge,
     burn: image.burn,
     coasting: image.coasting,
+    glide: image.glide,
     pose: bones.map((b) => [...image.body.pose[b].q.toArray(), ...image.body.pose[b].p.toArray()]),
     airbrakes: { ...image.body.brakes },
     scarf: image.dhor
@@ -41,6 +42,19 @@ function state(image: FlightImage) {
     hammer: image.hammer.tension,
   }
 }
+test('instant replay preserves the gliding pose and exhaust between coasting and full thrust', () => {
+  f.spawn(3, 'atlas')
+  take.clear()
+  fly(155, { forward: 1 })
+  fly(35, { forward: 0.24, yaw: 0.017 })
+  const bank = state(f)
+  assert.ok(bank.glide > 0 && bank.glide < 1)
+  fly(80)
+  assert.ok(take.open())
+  take.seek(take.duration - 80 * DT)
+  assert.deepEqual(state(take.image), bank)
+  take.close()
+})
 test('eight-second replay wraps in time order and never seeks outside the recorded flight', () => {
   f.spawn(3, 'atlas')
   take.clear()

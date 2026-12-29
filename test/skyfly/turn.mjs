@@ -1,18 +1,22 @@
-// A paired capture of one physical input sequence. Both sides start in
+// Paired captures use the same steering timeline. Both sides start in
 // their own tab at the same age. Neither reaches into the controller.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 
-export const turnModes = ['momentum', 'acro']
+const handling = ['momentum', 'acro']
+const pressure = ['full', 'partial']
+export const turnModes = [...handling, ...pressure]
 
-export function recordComparison(script, movie) {
+export function recordComparison(script, movie, clip) {
+  const modes = clip === 'throttle' ? pressure : handling
+  const destination = 'verification/Skyfly-' + clip
   const run = (command, ...args) => {
     const output = spawnSync(command, args, { stdio: 'inherit' })
     assert.equal(output.status, 0, output.error?.message ?? command + ' failed')
   }
-  for (const mode of turnModes) run(process.execPath, script, 'turn-' + mode, ...(movie ? [] : ['sample']))
-  const [a, b] = turnModes.map((mode) => 'verification/track-' + mode + (movie ? '' : '-sample'))
+  for (const mode of modes) run(process.execPath, script, 'turn-' + mode, ...(movie ? [] : ['sample']))
+  const [a, b] = modes.map((mode) => 'verification/track-' + mode + (movie ? '' : '-sample'))
   const [left, right] = [a, b].map((dir) => JSON.parse(readFileSync(dir + '/positions.json', 'utf8')))
   assert.equal(left.length, right.length)
   assert.equal(left.length, 162)
@@ -23,24 +27,27 @@ export function recordComparison(script, movie) {
   const p = left[117].p,
     q = right[117].p
   const separation = Math.hypot(p[0] - q[0], p[2] - q[2])
-  assert.ok(separation > 135 && separation < 139)
+  assert.ok(Math.abs(separation - (clip === 'throttle' ? 105.36 : 136.87)) < 0.1)
   console.log('Horizontal separation after 590 ticks', separation, 'm')
+  // For the throttle comparison, show the bank while both pilots are
+  // still at the same altitude. The Acro comparison shows the later fall.
+  const still = clip === 'throttle' ? '/00081.jpg' : '/00117.jpg'
   run(
     'ffmpeg',
     '-v',
     'error',
     '-y',
     '-i',
-    a + '/00117.jpg',
+    a + still,
     '-i',
-    b + '/00117.jpg',
+    b + still,
     '-filter_complex',
     'hstack=inputs=2',
     '-q:v',
     '2',
     '-frames:v',
     '1',
-    'verification/Skyfly-turn.jpg',
+    destination + '.jpg',
   )
   if (!movie) return
   run(
@@ -70,13 +77,15 @@ export function recordComparison(script, movie) {
     '192k',
     '-movflags',
     '+faststart',
-    'verification/Skyfly-turn.mp4',
+    destination + '.mp4',
   )
 }
 
 export async function captureTurn({ mode, page, button, down, up, fly, track }) {
   const acro = mode === 'acro'
-  const color = acro ? '#83f2ff' : '#ff9a59'
+  const partial = mode === 'partial'
+  const comparePower = pressure.includes(mode)
+  const color = acro || partial ? '#83f2ff' : '#ff9a59'
   if (acro) {
     await button('styles')
     await button('choose-acro')
@@ -103,10 +112,10 @@ border-right: 1px solid #071621; color:#f5fbff; --ink:${color};font:500 21px Out
 `,
   })
   await page.evaluate(
-    ({ mode, color }) => {
+    ({ mode, color, comparePower, partial }) => {
       document.body.insertAdjacentHTML(
         'beforeend',
-        `<div id="compare"><header><h3>${mode}</h3><aside></aside></header><section><div><b id="actualSpeed"></b><small>KM/H</small></div><em></em><div><b id="height"></b><small>M ALT</small></div></section><div class="track"><svg viewBox="0 0 164 174"><defs><pattern id="sq" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#cde9fe29" stroke-width=".95"/></pattern></defs><rect width="164" height="174" fill="url(#sq)"/><circle cx="31" cy="154" r="4" fill="white"/><path id="path" stroke="${color}" stroke-width="3.25" fill="none" stroke-linecap="round"/><g id="route"><circle r="6" fill="#071622" stroke="${color}" stroke-width="2"/><path d="M0 -9L-5 -15L0 -13L5 -15Z" fill="white" transform="rotate(180 0 -12)"/></g></svg><span>TOP VIEW</span></div></div>`,
+        `<div id="compare"><header><h3>${comparePower ? 'Momentum' : mode}</h3><aside></aside></header><section><div><b id="actualSpeed"></b><small>KM/H</small></div><em></em><div><b id="height"></b><small>M ALT</small></div></section><div class="track"><svg viewBox="0 0 164 174"><defs><pattern id="sq" width="25" height="25" patternUnits="userSpaceOnUse"><path d="M25 0H0V25" fill="none" stroke="#cde9fe29" stroke-width=".95"/></pattern></defs><rect width="164" height="174" fill="url(#sq)"/><circle cx="31" cy="154" r="4" fill="white"/><path id="path" stroke="${color}" stroke-width="3.25" fill="none" stroke-linecap="round"/><g id="route"><circle r="6" fill="#071622" stroke="${color}" stroke-width="2"/><path d="M0 -9L-5 -15L0 -13L5 -15Z" fill="white" transform="rotate(180 0 -12)"/></g></svg><span>TOP VIEW</span></div></div>`,
       )
       let line = 'M31 154'
       window.updateTrack = (r, frame) => {
@@ -124,21 +133,30 @@ border-right: 1px solid #071621; color:#f5fbff; --ink:${color};font:500 21px Out
         document.querySelector('#compare #height').textContent = Math.round(r.altitude)
         const tag = document.querySelector('#compare aside')
         if (frame === 0) tag.innerHTML = '<kbd>W</kbd> Low launch'
-        if (frame === 42) tag.innerHTML = '<kbd>W</kbd><kbd>→</kbd> Turn right'
+        if (frame === 42) {
+          tag.innerHTML = '<kbd>W</kbd><kbd>→</kbd> Turn right'
+          if (comparePower)
+            document.querySelector('#compare h3').textContent = partial ? '20% thrust' : '100% thrust'
+        }
         if (frame === 64) tag.innerHTML = '<kbd>W</kbd> Hold thrust'
-        if (frame === 124) tag.innerHTML = '<kbd>B</kbd> Brake'
+        if (frame === 124) {
+          tag.innerHTML = '<kbd>B</kbd> Brake'
+          if (comparePower) document.querySelector('#compare h3').textContent = 'Momentum'
+        }
       }
     },
-    { mode, color },
+    { mode, color, comparePower, partial },
   )
   await down('w')
   await fly(42)
+  if (partial) for (let i = 0; i < 8; i++) await page.keyboard.press('-')
   await down('ArrowRight')
   await fly(22)
   await up('ArrowRight')
   await fly(60)
-  assert.ok(track.every((r) => r.phase === 'fly' && r.handling === mode))
-  assert.ok(acro ? track.at(-1).v[2] < -50 : Math.abs(track.at(-1).v[2]) < 2)
+  assert.ok(track.every((r) => r.phase === 'fly' && r.handling === (acro ? 'acro' : 'momentum')))
+  const along = -track.at(-1).v[2]
+  assert.ok(acro ? along > 50 : partial ? along > 8 && along < 9 : Math.abs(along) < 2)
   await up('w')
   await down('b')
   await fly(38)

@@ -50,7 +50,7 @@ async function boot() {
   const canvas = view.canvas
   const take = view.take
   await view.init()
-  const input = new Input(ui, flight, () => sound.unlock(), view.chase.glance)
+  const input = new Input(ui, flight, () => sound.unlock(), view.chase.glance, view.orbit)
   let dirty = true,
     sceneTime = 0,
     last = performance.now(),
@@ -257,6 +257,7 @@ async function boot() {
         break
       case 'start':
       case 'restart': {
+        input.resetThrottle()
         const fromTitle = key === 'start' && intro
         intro = false
         ui.show('play')
@@ -369,6 +370,7 @@ async function boot() {
     }
   }
   function simulate(ticks: number) {
+    input.poll(ticks)
     if (take.active) {
       if (take.running && ticks > 0) {
         view.advanceReplay(ticks * DT, (event, power) => sound.cue(event, power))

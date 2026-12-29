@@ -99,6 +99,131 @@ async function boot(width, height, touch = false, live = false) {
   return { page, click, read, advance, shot, press, down, up, done }
 }
 
+async function analog() {
+  const { page: p, advance, press, down, up, click, read, shot, done } = await boot(1010, 630)
+  // Exercise the standard mapping independently of the host's hardware.
+  await p.evaluate(() => {
+    const device = {
+      index: 1,
+      mapping: '',
+      connected: true,
+      buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+      axes: [0, 0, 0, 0],
+    }
+    window.controller = device
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [null, device] })
+  })
+  const sample = (buttons = {}, axes = [], seconds = 1 / 60, render = false) =>
+    p.evaluate(
+      ([buttons, axes, seconds, render]) => {
+        const device = window.controller
+        device.axes = Array.from({ length: 4 }, (_, i) => axes[i] || 0)
+        device.buttons.forEach((b, i) => {
+          b.value = buttons[i] || 0
+          b.pressed = b.value > 0.5
+        })
+        return skyfly.advance(seconds, render)
+      },
+      [buttons, axes, seconds, render],
+    )
+  const tap = async (idx) => {
+    const state = await sample({ [idx]: 1 }, [], 1 / 60, idx === 3)
+    await sample()
+    return state
+  }
+  assert.equal((await tap(0)).screen, 'home', 'Ignore unknown layouts')
+  await p.evaluate(() => (window.controller.mapping = 'standard'))
+  assert.equal((await tap(13)).pilot, 'dhor')
+  assert.equal((await tap(14)).location, 4)
+  assert.equal((await tap(14)).location, 3)
+  assert.equal((await tap(8)).screen, 'controls')
+  assert.equal(await button(p, 'pad').getAttribute('aria-pressed'), 'true')
+  assert.ok(await p.locator('.chart').getByText('Hold R3 and aim').isVisible())
+  await shot('pad-controls')
+  assert.equal((await tap(1)).screen, 'home')
+  assert.equal((await tap(3)).screen, 'styles')
+  await tap(13)
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.do), 'choose-momentum')
+  assert.equal((await tap(0)).screen, 'home')
+  // Keep A down after picking a start point. The press is consumed by launch.
+  const half = await sample({ 0: 1 }, [0, -0.7], 1.5, true)
+  assert.ok(
+    half.screen === 'play' && half.speed > 18 && half.speed < 25 && half.pilot === 'dhor',
+    JSON.stringify(half),
+  )
+  const full = await sample({}, [0, -1], 1.2, true)
+  assert.ok(full.speed > 46 && full.speed < 48)
+  const glance = await sample({ 11: 1 }, [0, -1, 0.8, 0.12], 0.48, true)
+  assert.ok(glance.looking && Math.abs(glance.heading - full.heading) < 1e-6)
+  for (let i = 0; i < 4; i++) await sample({}, [0, 0, 0.5], 0.12, true)
+  const drift = await sample({}, [0, 0, 0.5], 0.12, true)
+  assert.ok(drift.coasting && !drift.looking && drift.heading > full.heading + 0.2, JSON.stringify(drift))
+  const stop = await sample({ 0: 1 }, [], 1)
+  assert.ok(stop.speed < 1 && !stop.coasting)
+  const climb = await sample({ 7: 0.54 }, [], 2)
+  assert.ok(Math.abs(climb.v[1] - 13) < 0.1 && climb.altitude > stop.altitude + 20)
+  const save = await tap(14)
+  const boost = await sample({ 10: 1 }, [0, -1], 1)
+  assert.ok(boost.speed > 170)
+  assert.ok(Math.abs((await tap(15)).altitude - save.altitude) < 1)
+  assert.equal((await tap(3)).view, 'visor')
+  assert.equal((await tap(3)).view, 'chase')
+  assert.equal((await tap(13)).handling, 'acro')
+  await sample({ 5: 1 }, [], 0.875)
+  const flip = await sample({}, [], 0.4, true)
+  assert.ok(flip.up[1] < -0.99)
+  const powerOff = await sample({ 2: 1 }, [], 0.25)
+  assert.equal(powerOff.phase, 'off')
+  assert.equal((await sample({ 2: 1 }, [], 0.25, true)).phase, 'off')
+  await sample()
+  assert.equal((await tap(2)).phase, 'fly')
+  const level = await sample({ 0: 1 }, [], 1)
+  assert.ok(level.up[1] > 0.999 && level.speed < 0.1)
+  assert.equal((await tap(8)).screen, 'photo')
+  await sample({}, [0, -0.5, 0.6], 0.3, true)
+  assert.ok(!(await read()).replay.auto)
+  assert.ok(!(await tap(0)).replay.playing)
+  const pos = (await read()).replay.position
+  assert.ok((await tap(15)).replay.position > pos + 0.22)
+  assert.equal((await tap(1)).screen, 'play')
+  assert.equal((await tap(9)).screen, 'pause')
+  assert.equal((await tap(9)).screen, 'play')
+  await sample({}, [0, -1], 0.2)
+  await p.evaluate(() => (window.controller.connected = false))
+  assert.equal((await advance(0.12, false)).screen, 'pause')
+  await click('resume')
+  await press('y')
+  await press('r')
+  // A 50% key stroke is sustained until changed. A lower setting cannot
+  // command reverse thrust. The wheel belongs to the orbit camera in photo mode.
+  for (let i = 0; i < 5; i++) await press('-')
+  await down('w')
+  const partial = await advance(2)
+  assert.ok(Math.abs(partial.speed - 23.5) < 0.1)
+  assert.match(await p.locator('#geartext').textContent(), /50%/)
+  await shot('throttle')
+  await p.mouse.wheel(0, 200)
+  await p.waitForFunction(() => document.querySelector('#toast').textContent.endsWith('30%'))
+  assert.ok((await advance(0.3)).speed > 23)
+  await down('Shift')
+  await press('=')
+  await up('Shift')
+  assert.ok((await advance(0.2)).speed < 24)
+  assert.match(await p.locator('#geartext').textContent(), /40%/)
+  await press('0')
+  assert.ok((await advance(1)).speed > 46)
+  await down('Shift')
+  assert.ok((await advance(0.6, false)).speed > 130)
+  await up('Shift')
+  await up('w')
+  await press('g')
+  await press('-')
+  await press('Escape')
+  await advance(0.02)
+  assert.doesNotMatch(await p.locator('#geartext').textContent(), /%/)
+  await done('variable keyboard thrust, wheel, standard gamepad, analog triggers and disconnect')
+}
+
 async function desktop() {
   const { page: p, click, read, advance, shot, press, down, up, done } = await boot(1140, 680)
   assert.equal((await read()).screen, 'home')
@@ -630,6 +755,50 @@ async function touch() {
   assert.equal(powerless.phase, 'off')
   assert.equal(powerless.thrust, 0)
   await touch('End')
+  await click('pause')
+  await click('styles')
+  await click('choose-momentum')
+  await click('locations')
+  await click('site-3')
+  // Hold forward while dragging the aim 90 degrees on the other side
+  // of the screen. 15 px of travel requests (15 - 6) / 42 thrust.
+  const feather = { id: 8, x: 72, y: 303 }
+  const aim = { id: 9, x: 390, y: 168 }
+  await touch('Start', feather)
+  feather.y -= 60
+  await touch('Move', feather)
+  await p.waitForFunction(
+    () => parseFloat(document.querySelector('#stick').style.getPropertyValue('--y')) < -30,
+  )
+  const entry = await advance(3, false)
+  await touch('Start', feather, aim)
+  // Chromium can coalesce the next pair of pointer moves until its
+  // next animation frame. Wait for delivery before advancing physics.
+  await p.evaluate(() => {
+    const moves = (window.turnPointers = new Set())
+    function track(e) {
+      if (e.pointerType !== 'touch') return
+      moves.add(e.pointerId)
+      if (moves.size === 2) window.removeEventListener('pointermove', track)
+    }
+    window.addEventListener('pointermove', track)
+  })
+  feather.y += 45
+  aim.x += 200
+  await touch('Move', feather, aim)
+  await p.waitForFunction(() => window.turnPointers.size === 2)
+  // Match the measurement suite's one-tick change of aim. A single
+  // 0.5 s advance would distribute the swipe over all 60 ticks.
+  await advance(1 / 120, false)
+  const exit = await advance(59 / 120)
+  const original = (entry.v[0] * exit.v[0] + entry.v[2] * exit.v[2]) / Math.hypot(entry.v[0], entry.v[2])
+  assert.ok(
+    exit.heading - entry.heading > 1.54 && exit.heading - entry.heading < 1.59,
+    JSON.stringify({ entry, exit, original }),
+  )
+  assert.ok(original > 32 && original < 39 && !exit.coasting, JSON.stringify({ original, exit }))
+  await touch('End')
+  assert.ok((await advance(0.04, false)).coasting)
   await done('portrait and landscape, simultaneous touch, cancellation and click-only controls')
 }
 
@@ -1067,6 +1236,7 @@ try {
   if (!mode || mode === 'desktop') await desktop()
   if (!mode || mode === 'touch') await touch()
   if (!mode || mode === 'dhor') await dhor()
+  if (!mode || mode === 'analog') await analog()
   if (!mode || mode === 'layouts') await layouts()
   if (!mode || mode === 'live') await live()
   if (!mode || mode === 'offline' || mode === 'file') await offlineFile()
