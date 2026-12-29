@@ -1,5 +1,5 @@
 {
-  "size": 7577630,
+  "size": 7580263,
   "results": [
     {
       "name": "desktop flight and menus",
@@ -40,7 +40,7 @@
     {
       "name": "touch controls and readouts in 72 layouts",
       "stats": {
-        "frames": 5,
+        "frames": 29,
         "triangles": 70126,
         "draws": 43,
         "width": 294,
@@ -52,8 +52,8 @@
     {
       "name": "real animation loop, graphics context restored",
       "stats": {
-        "frames": 38,
-        "triangles": 53520,
+        "frames": 40,
+        "triangles": 53436,
         "draws": 24,
         "width": 472,
         "height": 263,
@@ -73,11 +73,11 @@
   "browser": "156.0.8078.79",
   "render": {
     "software": true,
-    "width": 367,
-    "height": 205,
+    "width": 420,
+    "height": 234,
     "samples": 16,
-    "medianMs": 117,
-    "maxMs": 200
+    "medianMs": 108,
+    "maxMs": 183
   },
   "download": {
     "source": "memory",

@@ -14,7 +14,7 @@ npm run playtest
 
 Use `CHROME_BIN` to select a system Chromium installation. To reproduce the software path on Linux, run `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
 
-The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,577,630 bytes. The local SHA-256 digest was `9d7076437664a5e201a13ced2c37f41a5021ca341aad509f7e0d2b09796f8d40`.
+The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,580,263 bytes. The local SHA-256 digest was `1579d65fcb6733c107373e2aff4a0c123d775be4c3c78ea3a15264325889c6d1`.
 
 ## Simulation and animation
 
@@ -58,14 +58,14 @@ The [assisted measurement file](evidence/skyfly-flight.json) includes 20 scripte
 The [browser suite](../test/skyfly/browser.mjs) passed on the production build. Its [recorded results](evidence/skyfly-browser.json) omit the temporary local origin.
 
 - Keyboard, drag, continuous mouse steering, tap, simultaneous stick and aim, held touch boost, interrupted touches, orientation changes, focus restoration and pause on blur. The assisted touch test crosses Mach 1 with the stick held forward, releases boost to return to Street, then cuts power during another boost.
-- Acro on desktop and touch, including a half roll, retry while inverted, braking to level, dragging the touch roll button to reverse direction and releasing through cancellation.
+- Switching handling modes before launch and from pause, including keyboard focus on return. Acro on desktop and touch, including a half roll, retry while inverted, braking to level, dragging the touch roll button to reverse direction and releasing through cancellation.
 - Free look during thrust with the right mouse button, locked mouse, Z and arrows, and a drag starting on the camera button while holding the stick forward. A drag that ends on the camera button leaves the pilot in chase view. A separate check projects the aim and flight path through the current chase camera and compares their screen coordinates to the HUD.
 - Selecting a location, switching cameras, cutting and restoring power, switching an obstacle alert from braking to manual restart, a direct collision with the East River bridge followed by a restart, saving and retrying a maneuver, freezing a tumble, orbiting and exporting a PNG.
-- Both pilot selections, normal flight, power loss, photo mode and instant replay at 12 sizes from 320 × 568 through 1280 × 800. The 72 layout checks cover clipping and overlap for the selected controls and readouts. Touch was emulated.
+- Both pilot selections, normal flight, power loss, photo mode and instant replay at 12 sizes from 320 × 568 through 1280 × 800. The 72 layout checks cover clipping and overlap for the selected controls and readouts. The launch screen also checks helmet clearance from the handling selector after rotation. Touch was emulated.
 - Replay on desktop and touch. Scrubbing from flight through a shutdown changes the visible effects while the original character position stays fixed. Tests also cover automatic camera control, manual orbit, speed selection and pause.
 - Dhor's touch coast, manual brake, boost, hammer charge, power cut, retry, reduced motion and switch back to Atlas. No boot or palm jets render on Dhor.
 - Each served page made one HTTP request. The suite disabled networking after load and observed no console or page errors. A separate run loaded the standalone HTML in memory with networking disabled before parsing, launched, flew, cut power, restarted and paused. Direct file URLs were blocked by the test browser's administrative policy. Run `npm run test:browser -- file` where local HTML is allowed.
-- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 117 ms median and 200 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 367 × 205 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
+- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 108 ms median and 183 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 420 × 234 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
 
 ## What remains unverified
 

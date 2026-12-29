@@ -338,6 +338,92 @@ header {
   height: 17px;
   width: 17px;
 }
+#corner #handling-picker {
+  width: auto;
+  border-radius: 24px;
+  padding: 0 15px;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 540;
+}
+#handling-picker svg:last-child {
+  transform: rotate(90deg);
+  width: 16px;
+}
+@media (max-aspect-ratio: 1/1) {
+  #corner #handling-picker {
+    position: fixed;
+    top: var(--top);
+    left: var(--left);
+    font-size: 14px;
+    gap: 5px;
+    padding: 0 12px;
+  }
+}
+@media (max-width: 445px) {
+  #handling-picker svg:first-child {
+    display: none;
+  }
+}
+#panel.styles {
+  width: min(100%, 466px);
+}
+.handling-choice {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px 1fr 22px;
+  width: 100%;
+  text-align: left;
+  padding: 19px 6px;
+  gap: 14px;
+  align-items: start;
+  border-bottom: 1px solid var(--line);
+}
+.handling-choice b {
+  display: block;
+  font-size: 18px;
+  font-weight: 600;
+}
+.handling-choice small {
+  display: block;
+  margin-top: 6px;
+  font-size: 15px;
+  color: #c3d2df;
+  line-height: 1.4;
+}
+.handling-choice svg {
+  width: 23px;
+  height: 23px;
+}
+.handling-choice[aria-pressed='true'] {
+  color: var(--light);
+}
+.handling-choice:last-child {
+  border-bottom: 0;
+}
+@media (hover: hover) {
+  .handling-choice:hover {
+    background: #ffffff0b;
+  }
+}
+@media (max-width: 420px), (max-height: 525px) {
+  .handling-choice {
+    padding: 13px 2px;
+    gap: 9px;
+  }
+  .handling-choice small {
+    font-size: 14px;
+  }
+  .handling-choice b {
+    font-size: 17px;
+  }
+  #panel.styles header {
+    margin-bottom: 4px;
+  }
+  #panel.styles h2 {
+    font-size: 30px;
+  }
+}
 footer {
   position: absolute;
   bottom: var(--bottom);

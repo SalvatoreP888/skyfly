@@ -1,4 +1,7 @@
 const drawings = {
+  drift: '<path d="M3 18h3c7 0 7-12 15-12m-5-3 5 3-3 5"/><path d="M3 12h2m-2-5h6"/>',
+  horizon: '<path d="m2 11 7 1 3 3 3-3 7-1M5 18h14M12 5v4"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
   replay: '<path d="M4 10a8.5 8.5 0 1 1 1 7M4 5v5h5"/><path d="m10 8 6 4-6 4z"/>',
   atlas: '<path d="M4 8 7 3h10l3 5v8l-4 5H8l-4-5Z"/><path d="m4 8 3.5 5h9L20 8M6 9h12M9 18h6"/>',
   hammer:

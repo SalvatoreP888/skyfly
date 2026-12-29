@@ -103,6 +103,14 @@ async function desktop() {
   const { page: p, click, read, advance, shot, press, down, up, done } = await boot(1140, 680)
   assert.equal((await read()).screen, 'home')
   await shot('title')
+  await click('styles')
+  assert.equal(await button(p, 'choose-momentum').getAttribute('aria-pressed'), 'true')
+  await click('choose-acro')
+  assert.equal((await read()).handling, 'acro')
+  assert.equal(await p.evaluate(() => document.activeElement.id), 'handling-picker')
+  assert.equal(await button(p, 'styles').innerText(), 'Acro')
+  await press('Enter')
+  await click('choose-momentum')
   await click('settings')
   await click('paint-up')
   await press('Escape')
@@ -387,6 +395,12 @@ async function desktop() {
   await press('y')
   assert.equal((await read()).handling, 'momentum')
   await press('p')
+  await click('styles')
+  await click('choose-assisted')
+  assert.equal((await read()).screen, 'pause')
+  assert.equal((await read()).handling, 'assisted')
+  await click('styles')
+  await click('choose-momentum')
   await click('settings')
   await click('absorb-up')
   assert.equal(await p.evaluate(() => skyfly.flight.tumbleOnImpact), false)
@@ -400,6 +414,13 @@ async function touch() {
   const { page: p, click, advance, read, shot, done } = await boot(390, 844, true)
   assert.ok((await read()).mobile)
   await shot('portrait')
+  await click('styles')
+  await p.waitForTimeout(240)
+  await shot('style-portrait')
+  await click('choose-acro')
+  assert.equal((await read()).handling, 'acro')
+  await click('styles')
+  await click('choose-momentum')
   await click('settings')
   await click('handling-up')
   assert.equal((await read()).handling, 'assisted')
@@ -781,9 +802,14 @@ async function layouts() {
     [1280, 800],
   ]
   const scan = async (screen) => {
+    const title = (await p.evaluate(() => skyfly.read().screen)) === 'home'
     for (const [width, height] of sizes) {
       await p.setViewportSize({ width, height })
-      const issues = await p.evaluate(() => {
+      if (title) {
+        await p.waitForFunction(() => skyfly.view.chase.camera.aspect === innerWidth / innerHeight)
+        await advance(0)
+      }
+      const issues = await p.evaluate((title) => {
         const selectors =
           'button,.place,#heading,.metrics,#hint,#reminder,#toast,#stick,.eyebrow,h1,#scrub,#timecode,#duration'
         const visible = Array.from(document.querySelectorAll(selectors))
@@ -793,6 +819,17 @@ async function layouts() {
           }))
           .filter(({ r }) => r.width && r.height)
         const issues = []
+        if (title) {
+          const { view, flight } = skyfly
+          const crest = flight.body.pose.head.p.clone()
+          crest.y += 0.325
+          crest.project(view.chase.camera)
+          const x = ((1 + crest.x) * innerWidth) / 2
+          const y = ((1 - crest.y) * innerHeight) / 2
+          const picker = document.getElementById('handling-picker').getBoundingClientRect()
+          if (y < 0 || (x > picker.left - 20 && x < picker.right + 20 && y < picker.bottom + 3))
+            issues.push('helmet against handling selector at ' + x + ', ' + y)
+        }
         visible.forEach(({ name, r }, i) => {
           if (r.left < -0.5 || r.right > innerWidth + 0.5 || r.top < -0.5 || r.bottom > innerHeight + 0.5) {
             issues.push(name + ' clipped')
@@ -805,7 +842,7 @@ async function layouts() {
           }
         })
         return issues
-      })
+      }, title)
       assert.deepEqual(issues, [], screen + ' at ' + width + ' x ' + height)
     }
   }
@@ -832,6 +869,10 @@ async function layouts() {
 async function capture() {
   const { page, click, advance, shot, press, down, up, done } = await boot(1500, 884)
   await shot('menu')
+  await click('styles')
+  await page.waitForTimeout(250)
+  await shot('style-menu')
+  await click('back')
   await click('dhor')
   await advance(0.3)
   await shot('dhor')

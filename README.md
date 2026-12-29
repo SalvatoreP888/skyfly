@@ -22,7 +22,7 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 
 **Momentum** is the default. The small dot shows your aim. The winged circle shows where you’re moving when the two diverge. Right drag or drag from the camera button to look around under full thrust. Release to look forward again. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
 
-**Acro** gives you direct control of pitch, yaw and roll. Press **Y** or select **Settings → Handling → Acro**. Hold **Q** or **E** and release at any angle. On touch, hold the roll button to turn right or drag it left to reverse. The camera turns with you. Thrust acts along the suit’s axes, so the up control pushes sideways during a quarter roll. Gravity stays on during thrust, and steering preserves sideways momentum. **B** or pulling back levels the suit and brakes to a hover. Press **Y** again for Momentum.
+**Acro** gives you direct control of pitch, yaw and roll. Press **Y** or choose **Acro** from the handling menu on the launch or pause screen. Hold **Q** or **E** and release at any angle. On touch, hold the roll button to turn right or drag it left to reverse. The camera turns with you. Thrust acts along the suit’s axes, so the up control pushes sideways during a quarter roll. Gravity stays on during thrust, and steering preserves sideways momentum. **B** or pulling back levels the suit and brakes to a hover. Press **Y** again for Momentum.
 
 **Hard impacts** in Momentum and Acro knock the power out and send you tumbling. You can glance off a wall or land with **C** without losing control. Hit a wall, roof or the water head-on above 42 m/s and you'll need to relight with **X** or the power button. Choose **Settings → Hard impacts → Absorb** to stay powered on contact.
 
@@ -38,7 +38,7 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 | Sprint or boost | Hold Shift | Full stick on foot, hold » in flight |
 | Brake | B or S at speed | Pull the stick back |
 | Roll | Q or E | Roll button |
-| Toggle Assisted or Acro | T or Y | Settings → Handling |
+| Toggle Assisted or Acro | T or Y | Pause → Handling |
 | Change speed mode | 1, 2, 3 or F | Tap the speed mode |
 | Cut power or restart | X | Power button |
 | Visor or chase view | V | Camera button |

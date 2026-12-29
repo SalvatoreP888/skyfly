@@ -162,6 +162,15 @@ async function boot() {
       ui.refresh()
       return
     }
+    if (ui.screen === 'styles' && key.startsWith('choose-')) {
+      const next = handlingModes.find((mode) => key === 'choose-' + mode)
+      if (next) {
+        changeHandling(next)
+        ui.guide(flight, false)
+        ui.refresh()
+        key = 'back'
+      }
+    }
     if (ui.screen === 'settings' && key.includes('-')) {
       const [k, step] = key.split('-') as [keyof typeof options, string]
       const d = step === 'up' ? 1 : -1
@@ -276,6 +285,7 @@ async function boot() {
         break
       case 'settings':
       case 'controls':
+      case 'styles':
       case 'locations':
         ui.show(key)
         break

@@ -202,14 +202,17 @@ export class Chase {
         this.introFov = fov
         this.introQ.setFromEuler(e.set(pitch, -yaw, 0, 'YXZ'))
         const right = clamp(0.23 * aspect, 0.15, 0.51) * (1 - 0.86 * stacked) - (f.dhor ? 0.095 : 0)
+        // Leave space for the handling button above the helmet in a
+        // short landscape viewport, and for the wordmark below in portrait.
         const distance =
           3.12 +
           0.075 * stacked +
-          compact * 0.57 +
+          compact * 1.47 +
+          short * 0.57 +
           (f.dhor ? 0.15 + stacked * 0.21 + clamp((0.51 - aspect) * 3, 0, 0.48) : 0)
         const w = 2 * Math.tan((fov * Math.PI) / 360) * distance
         this.introP
-          .set(-right * w + drift, 0.06 - 0.75 * stacked - 0.36 * compact - 0.115 * short, distance)
+          .set(-right * w + drift, 0.06 - 0.75 * stacked - 0.35 * compact - 0.052 * short, distance)
           .applyQuaternion(this.introQ)
       }
       // Blend the camera arms around the moving pilot. A fixed world-space

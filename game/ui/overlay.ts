@@ -93,7 +93,24 @@ export const help = [
   ['Photo mode', 'G', 'Pause menu'],
   ['Pause', 'Esc / P', 'Pause button'],
 ]
-type Screen = 'home' | 'play' | 'pause' | 'settings' | 'controls' | 'locations' | 'photo'
+const styleInfo: Record<Handling, { name: string; icon: Icon; detail: string }> = {
+  momentum: {
+    name: 'Momentum',
+    icon: 'drift',
+    detail: 'Release thrust to glide. Steer under power to carve a turn. Brake to hover.',
+  },
+  assisted: {
+    name: 'Assisted',
+    icon: 'horizon',
+    detail: 'Point and fly. Release thrust to stop and hover. The suit helps you turn.',
+  },
+  acro: {
+    name: 'Acro',
+    icon: 'roll',
+    detail: 'Hold any bank, even upside down. Gravity pulls you down as you fly. Brake to level out.',
+  },
+}
+type Screen = 'home' | 'play' | 'pause' | 'settings' | 'controls' | 'locations' | 'photo' | 'styles'
 const button = (action: string, i: Icon, title: string, css = 'circle') =>
   `<button data-do="${action}" aria-label="${title}" title="${title}" class="${css}">${icon(i)}</button>`
 const row = (action: string, i: Icon, title: string) =>
@@ -200,6 +217,7 @@ export class Overlay {
         ${footer}
       </section>
       <div id="corner">
+        <button id="handling-picker" class="circle" data-do="styles" aria-haspopup="dialog"></button>
         ${button('audio', 'sound', 'Sound')}
         ${document.fullscreenEnabled ? button('full', 'full', 'Fullscreen') : ''}
       </div>
@@ -341,6 +359,11 @@ export class Overlay {
       b.style.setProperty('--stripe', '#' + paint.accent.toString(16).padStart(6, '0'))
     })
     txt('livery-name', palette[prefs.paint].name)
+    const current = styleInfo[prefs.handling]
+    const picker = byId('handling-picker')
+    picker.innerHTML = icon(current.icon) + '<span>' + current.name + '</span>' + icon('right')
+    picker.title = 'Change handling'
+    picker.setAttribute('aria-label', 'Change handling. Current setting is ' + current.name)
     const a = this.ui.querySelector<HTMLButtonElement>('[data-do=audio]')!
     a.innerHTML = icon(prefs.audio ? 'sound' : 'mute')
     a.setAttribute('aria-pressed', String(prefs.audio))
@@ -351,7 +374,7 @@ export class Overlay {
     save(prefs)
   }
   show(s: Screen) {
-    if (s === 'settings' || s === 'controls' || s === 'locations') {
+    if (s === 'settings' || s === 'controls' || s === 'locations' || s === 'styles') {
       this.opener = (document.activeElement as HTMLElement)?.dataset.do ?? s
     }
     if (!this.inMenu || s === 'pause' || this.screen === 'pause')
@@ -376,7 +399,7 @@ export class Overlay {
     const to = this.screen === 'pause' ? 'play' : this.parent
     this.show(to)
     if (to === 'home' || to === 'pause') {
-      const panel = byId(to === 'home' ? 'start' : 'panel')
+      const panel = byId(to === 'home' ? (this.opener === 'styles' ? 'corner' : 'start') : 'panel')
       const button = panel.querySelector<HTMLButtonElement>('[data-do="' + this.opener + '"]')
       button?.focus({ preventScroll: true })
       button?.scrollIntoView({ block: 'nearest' })
@@ -389,12 +412,25 @@ export class Overlay {
       active = (document.activeElement as HTMLElement)?.dataset.do
     let content = ''
     if (s === 'pause') {
+      const current = styleInfo[this.options.handling]
       content = `<button class="primary" data-do="resume">Resume ${icon('play')}</button>
       ${this.canRetry ? row('retry', 'reset', 'Retry approach') : ''}
       ${this.canSave ? row('save', 'mark', this.canRetry ? 'Update approach' : 'Save approach') : ''}
       ${this.canReplay ? row('replay', 'replay', 'Instant replay') : ''}
       ${row('photo', 'camera', 'Photo mode')}
+      ${row('styles', current.icon, 'Handling · ' + current.name)}
       ${row('restart', 'reset', 'Restart at ' + starts[this.location].name)}${row('locations', 'map', 'Change start point')}${row('controls', 'game', 'Controls')}${row('settings', 'settings', 'Settings')}${row('home', 'back', 'Main menu')}`
+    }
+    if (s === 'styles') {
+      content = handlingModes
+        .map((key) => {
+          const { name, detail, icon: picture } = styleInfo[key]
+          const selected = this.options.handling === key
+          return `<button data-do="choose-${key}" aria-pressed="${selected}" class="handling-choice">
+        ${icon(picture)}<span><b>${name}</b><small>${detail}</small></span>${selected ? icon('check') : ''}
+        </button>`
+        })
+        .join('')
     }
     if (s === 'settings') {
       const o = this.options
@@ -402,7 +438,7 @@ export class Overlay {
       const items = [
         ['light', 'Time of day', lighting[o.light].name],
         ['paint', 'Armor finish', (o.dhor ? stormFinishes : finishes)[o.paint].name],
-        ['handling', 'Handling', { assisted: 'Assisted', momentum: 'Momentum', acro: 'Acro' }[o.handling]],
+        ['handling', 'Handling', styleInfo[o.handling].name],
         ...(o.handling !== 'assisted' ? [['absorb', 'Hard impacts', o.absorb ? 'Absorb' : 'Tumble']] : []),
         ['quality', 'Graphics', ['Auto', 'Performance', 'Cinematic'][o.quality]],
         [
@@ -444,7 +480,8 @@ export class Overlay {
       <p>Street for tight turns. Sonic for open water. In Stratos, hold climb to reach the edge of space.</p>`
     }
     panel.className = s
-    const title = s === 'pause' ? 'Paused' : s === 'locations' ? 'Start point' : s
+    const title =
+      s === 'pause' ? 'Paused' : s === 'locations' ? 'Start point' : s === 'styles' ? 'Flight handling' : s
     panel.setAttribute('aria-label', title)
     panel.innerHTML =
       `<header><h2>${title}</h2>${button('back', 'close', 'Close', 'thin')}</header>` + content
