@@ -309,7 +309,7 @@ export class Flight {
     const v = this.v
     const vertical = Number(c.rise) - Number(c.sink)
     // Back is initially a positive braking command. Holding it will not launch the player backwards.
-    if (c.forward < -0.2 && this.speed > 16 && v.dot(this.aim) > -3) this.brakeLock = true
+    if (c.forward < -0.2 && this.speed > 14) this.brakeLock = true
     else if (c.forward >= -0.1) this.brakeLock = false
     const braking = c.brake || this.brakeLock
     if (braking && !this.lastBrake && this.speed > 12) this.cue('brake', clamp(this.speed / 110))
@@ -465,6 +465,7 @@ export class Flight {
           0
       this.boostLocked = c.boost
       this.riseLocked = c.rise
+      this.lastBrake = this.brakeLock = false
       this.cue('cut', 1)
     }
     if (this.ragdoll) {
@@ -472,6 +473,7 @@ export class Flight {
       this.ground = this.p.y > 600 ? SEA : this.collision.floor(this.p)
       this.overWater = this.p.y <= 600 && this.ground < SEA + 0.03
       this.body.captureRagdoll()
+      this.body.brakes.update(this, dt)
       const hit = this.ragdoll.step(dt, this.p, this.v, this.body.pose, this.density)
       if (hit > 0) {
         this.impact = clamp(hit / 34, 0.25, 1)

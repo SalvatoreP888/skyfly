@@ -34,6 +34,8 @@ A held brake brings you to a hover. Release it and press back again to reverse. 
 
 In photo mode, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. G or Esc exits the camera.
 
+On a hard stop, the back panels flare first, followed by the panels on the calves. In a turn, look for the panels on the inside of the bank. The impact warning checks your current path through the city. It suggests braking if you are about to hit a wall or bridge, and restarting if your power is off. You stay in control.
+
 ![The same suit tumbling above Midtown with propulsion off](docs/power-off.jpg)
 
 ## Choose a starting point

@@ -14,12 +14,19 @@ OUT=Path(__file__).resolve().parent.parent/'game'/'assets'
 # graphite underlayer, machined parts, titanium, ceramic, signal orange, warning paint, LEDs, visor
 FLEX,DARK,METAL,WHITE,RED,GOLD,LED,GLASS,BLACK,INK,REDLED=range(11)
 rig={}
+vanes={}
 parts=defaultdict(list)
 def bone(name,parent,x,y,z):
     global joint,origin
     joint=name
     origin=Vector((x,y,z))
     rig[name]=[parent, x,y,z]
+
+# These rigid control surfaces have pivots but no separate ragdoll mass.
+def vane(name,parent,x,y,z):
+    global joint
+    joint=name
+    vanes[name]=[parent,x,y,z]
 
 def solid(v,f,mat,b=0,smooth=False):
     bm=bmesh.new()
@@ -154,7 +161,7 @@ for s in [-1,1]:
         pin(m,s*.112,y,.177,r,h,'Y',14)
     for i in range(4):
         bar(METAL,s*(.109-.011*i),1.223,.229,.006,.042,.006,.001)
-    # Folding control surfaces.
+    # Outer rails keep the folded airbrakes clear of the shoulder bearings.
     panel(WHITE,[(s*.183,1.543),(s*.22,1.609),(s*.245,1.63),(s*.222,1.426),(s*.184,1.32)],.126,.175,b=.004)
     for i in range(2):
         bar(DARK,s*(.212+i*.01),1.529+i*.021,.173,.033,.006,.009,.0008,(0,0,27*s))
@@ -278,6 +285,34 @@ for s,label in [(-1,'L'),(1,'R')]:
     for i in range(3):bar(DARK,x,-.004,-.112-.029*i,.097,.006,.013,.001)
 
 
+for s,label in [(-1,'L'),(1,'R')]:
+    joint='chest'
+    pin(METAL,s*.19,1.584,.237,.017,.096,'X',10)
+    pin(BLACK,s*.232,1.584,.237,.012,.018,'X',10)
+    vane('brakeBack'+label,'chest',s*.19,1.584,.237)
+    def contour(points):
+        return [(s*x,y) for x,y in points]
+    # Leading edge pivots over the engine rail. Both faces are visible in flight.
+    panel(DARK,contour([(.16,1.58),(.214,1.592),(.253,1.526),(.228,1.296),(.18,1.314),(.174,1.435)]),.222,.244,b=.004)
+    panel(WHITE,contour([(.163,1.57),(.217,1.579),(.256,1.527),(.237,1.365),(.196,1.323),(.192,1.44)]),.242,.258,b=.004)
+    panel(RED,contour([(.195,1.412),(.243,1.448),(.228,1.303),(.18,1.319)]),.249,.261,b=.002)
+    panel(METAL,contour([(.18,1.56),(.21,1.558),(.232,1.521),(.217,1.38),(.198,1.394)]),.216,.224,b=.002)
+    for j in range(3):
+        bar(BLACK,s*(.221-.002*j),1.515-.023*j,.259,.044,.012,.005,.001,(0,0,12*s))
+        bar(BLACK,s*.205,1.514-.032*j,.216,.034,.013,.005,.001,(0,0,12*s))
+    bar(LED,s*.217,1.356,.261,.008,.054,.005,.001,(0,0,-5*s))
+    bar(RED,s*.202,1.36,.219,.042,.035,.01,.002,(0,0,12*s))
+    joint='shin'+label
+    pin(METAL,s*.186,.409,.136,.012,.063,'X')
+    vane('brakeLeg'+label,joint,s*.186,.409,.136)
+    panel(DARK,contour([(.158,.413),(.207,.414),(.22,.352),(.202,.226),(.172,.242)]),.128,.151,b=.003)
+    panel(WHITE,contour([(.164,.4),(.206,.402),(.221,.343),(.201,.241),(.172,.256)]),.148,.159,b=.002)
+    panel(RED,contour([(.17,.292),(.214,.313),(.204,.246),(.176,.252)]),.156,.162,b=.001)
+    bar(METAL,s*.189,.338,.13,.033,.093,.008,.002)
+    for i in range(2):
+        bar(BLACK,s*.191,.368-.023*i,.159,.037,.009,.003,.001,(0,0,s*15))
+
+
 def optimize():
     vv=[];ff=[]
     for items in parts.values():
@@ -315,7 +350,7 @@ def optimize():
         return len(doc['accessors'])-1
     verts=tris=0
     for name,items in parts.items():
-        anchor=Vector(rig[name][1:])
+        anchor=Vector((vanes[name] if name in vanes else rig[name])[1:])
         positions=[];normals=[];data=[];ind=[]
         for mat,v,_,mesh in items:
             lookup={}
@@ -331,6 +366,8 @@ def optimize():
         attributes=dict(POSITION=stream(positions,'fff','VEC3',5126,True),NORMAL=stream(normals,'fff','VEC3',5126),TEXCOORD_0=stream(data,'HH','VEC2',5123))
         doc['scenes'][0]['nodes'].append(len(doc['nodes']))
         doc['nodes'].append(dict(name=name,mesh=len(doc['meshes']),translation=list(anchor)))
+        if name in vanes:
+            doc['nodes'][-1]['extras']=dict(hinge=vanes[name][0])
         doc['meshes'].append(dict(name=name,primitives=[dict(attributes=attributes,indices=stream(ind,'H','SCALAR',5123))]))
     doc['buffers']=[dict(byteLength=len(buf))]
     info=json.dumps(doc,separators=(',',':')).encode()

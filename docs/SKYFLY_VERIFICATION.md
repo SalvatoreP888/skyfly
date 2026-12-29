@@ -14,13 +14,15 @@ npm run playtest
 
 Use `CHROME_BIN` to select a system Chromium installation. To reproduce the software path on Linux, run `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
 
-The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 6,106,620 bytes. The local SHA-256 digest was `2704e3e04a5f893f8ec04d99aced5f9975a33da21969c9c259d741545ab90416`.
+The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 6,272,648 bytes. The local SHA-256 digest was `1c57d1609aef82fa522094002afe172445f1df2900c44151764f87757f34ccb0`.
 
 ## Simulation and animation
 
-All 30 [Skyfly tests](../test/skyfly/flight.spec.ts) passed. The original Sunward flight and suit suites and the TypeScript check also passed.
+All 35 [Skyfly tests](../test/skyfly/flight.spec.ts) passed. The original Sunward flight and suit suites and the TypeScript check also passed.
 
 - Walking, sprinting, jumping, launch framing, both boot meshes, aiming the palms, banking through a reversal, braking and returning to hover.
+- Airbrakes on the back and calves, asymmetric deployment in both turns, spring return during shutdown and braking after a sudden change in heading.
+- Projecting the current velocity through obstacles, distinguishing close passes from hard impacts and braking after a bridge warning. The warning uses a straight sweep and approximates a tumbling suit with the powered collision shape.
 - Cutting power at speed, staying off through an impact, interrupting a restart, releasing a held climb, hitting a roof and falling over its edge, and slowing more when broadside to the air.
 - Passing above and below a bridge, skimming water, maintaining spray rate at different refresh rates and keeping separate wakes apart.
 - Sweeping through a thin spire at high speed, leaving a wall, recovering inside geometry, climbing toward the powered ceiling, coasting beyond it and descending through thicker air.
@@ -33,10 +35,10 @@ The [measurement file](evidence/skyfly-flight.json) includes 20 scripted shutdow
 The [browser suite](../test/skyfly/browser.mjs) passed on the production build. Its [recorded results](evidence/skyfly-browser.json) omit the temporary local origin.
 
 - Keyboard, drag, continuous mouse steering, tap, simultaneous stick and aim, held touch boost, interrupted touches, orientation changes, focus restoration and pause on blur. The touch test crosses Mach 1 with the stick held forward, releases boost to return to Street, then cuts power during another boost.
-- Selecting a location, switching cameras, cutting and restoring power, saving and retrying a maneuver, freezing a tumble, orbiting and exporting a PNG.
+- Selecting a location, switching cameras, cutting and restoring power, switching an obstacle alert from braking to manual restart, saving and retrying a maneuver, freezing a tumble, orbiting and exporting a PNG.
 - Four screen states at 12 sizes from 320 × 568 through 1280 × 800. The checks cover clipping and overlap for the selected controls and readouts. Touch was emulated.
 - Each served page made one HTTP request. The suite disabled networking after load and observed no console or page errors. A separate run loaded the standalone HTML in memory with networking disabled before parsing, launched, flew, cut power, restarted and paused. Direct file URLs were blocked by the test browser's administrative policy. Run `npm run test:browser -- file` where local HTML is allowed.
-- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 100 ms median and 133 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 472 × 263 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
+- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 100 ms median and 167 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 367 × 205 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
 
 ## What remains unverified
 

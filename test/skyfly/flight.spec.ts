@@ -258,6 +258,51 @@ test('all three speed modes bank through reversals without stopping', () => {
     }
 })
 
+test('back and calf panels deploy in sequence and fold without power', async () => {
+  const bytes = readFileSync(new URL('../../game/assets/shell.glb', import.meta.url))
+  const { scene } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, '')
+  for (const side of ['L', 'R']) {
+    for (const [name, anchor] of [
+      ['brakeBack', 'chest'],
+      ['brakeLeg', 'shin' + side],
+    ]) {
+      const panel = scene.getObjectByName(name + side)
+      assert.ok(panel instanceof Mesh)
+      assert.equal(panel.userData.hinge, anchor)
+      assert.ok(panel.position.z > 0.1)
+    }
+  }
+  for (const mode of [0, 1]) {
+    level(mode)
+    const b = f.body.brakes
+    assert.ok(Object.values(b).every((v) => v < 0.01))
+    command({ brake: true }, 0.13)
+    assert.ok(b.backL > 0.85 && b.backR > 0.85)
+    assert.ok(b.legL > 0.5 && b.legL < b.backL)
+    near(b.backL, b.backR, 0.001)
+    near(b.legL, b.legR, 0.001)
+    const previous = b.backL
+    command({ cut: true })
+    assert.equal(f.thrust, 0)
+    assert.ok(b.backL > 0.65 && b.backL < previous)
+    command({}, 0.42)
+    assert.ok(Object.values(b).every((v) => v < 0.02))
+    assert.equal(f.phase, 'off')
+  }
+})
+
+test('a bank opens only the inside panels and a restart stows them', () => {
+  for (const side of [-1, 1]) {
+    level(0)
+    command({ forward: 1, side }, 0.5)
+    const b = f.body.brakes
+    assert.ok((b.backR - b.backL) * side > 0.55)
+    assert.ok((b.legR - b.legL) * side > 0.49)
+    start()
+    assert.ok(Object.values(b).every((v) => v === 0))
+  }
+})
+
 test('deliberate braking takes less distance than coasting to hover', () => {
   for (const tier of [0, 1, 2]) {
     const stops = [false, true].map((brake) => {
@@ -289,6 +334,46 @@ test('boost grants Sonic temporarily and sonic crossing rearms after braking', (
   command({ brake: true }, 1.7)
   command({ mode: 1, forward: 1 }, 3)
   assert.equal(events.filter((e) => e === 'boom').length, 2)
+})
+
+test('pulling back after a sudden about-face stops drift without reversing', () => {
+  level(0)
+  command({ yaw: Math.PI, forward: -1 })
+  assert.ok(f.v.dot(f.aim) < -40)
+  command({ forward: -1 }, 1.4)
+  assert.ok(f.speed < 0.1)
+  command()
+  command({ forward: -1 }, 1)
+  assert.ok(f.v.dot(f.aim) < -10)
+})
+
+test('look ahead distinguishes hard impacts from close passes and gentle landings', () => {
+  const ahead = (p: number[], v: number[], off = false) =>
+    f.collision.threat(new Vector3().fromArray(p), new Vector3().fromArray(v), off)
+  assert.equal(ahead([0, 115, 948], [-47, 0, 0]), 'obstacle')
+  assert.equal(ahead([0, 115, 948], [-11, 0, -120]), undefined)
+  assert.equal(ahead([0, 115, 948], [0, 0, -450]), undefined)
+  assert.equal(ahead([1500, 41, 1830], [0, 0, -450]), 'obstacle')
+  for (const y of [18, 38, 50]) assert.equal(ahead([1500, y, 1830], [0, 0, -450]), undefined)
+  assert.equal(ahead([1500, 18, 1584], [0, 47, 0]), 'obstacle')
+  assert.equal(ahead([1500, 91, 1584], [0, -47, 0]), 'dive')
+  assert.equal(ahead([1500, 18, 1584], [0, -47, 0]), 'dive')
+  assert.equal(ahead([1500, 40, 1700], [0, -24, 0]), undefined)
+  assert.equal(ahead([1500, 40, 1700], [0, -24, 0], true), 'dive')
+})
+
+test('the bridge warning leaves time to brake and never intervenes for the pilot', () => {
+  for (const brake of [true, false]) {
+    start(2)
+    command({ rise: true }, 0.84)
+    command({}, 1.5)
+    command({ boost: true }, 1.64)
+    assert.equal(f.collision.threat(f.p, f.v, false), 'obstacle')
+    command({ boost: true }, 0.33)
+    command({ boost: !brake, brake }, 1.9)
+    assert.equal(events.includes('scrape'), !brake)
+    if (brake) assert.ok(f.speed < 1 && f.p.z > 1600)
+  }
 })
 
 test('East River permits underpass, climb over and water skim', () => {

@@ -1,12 +1,13 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
 import { City, SEA } from './city'
-import { clamp } from './math'
+import { clamp, smooth } from './math'
 
 const identity = { x: 0, y: 0, z: 0, w: 1 }
 export const HALF = 0.96
 const skin = 0.012
 export const stand = HALF + skin
+export type Threat = 'dive' | 'obstacle'
 
 /** Static scene. Sweep the entire displacement (up to 25m per step in the stratosphere). */
 export class Collision {
@@ -43,6 +44,23 @@ export class Collision {
   wallDistance(p: Vector3, outward: Vector3) {
     const direction = this.heading.copy(outward).negate()
     return this.world.castShape(p, identity, direction, this.suit, 6, false)?.toi ?? Infinity
+  }
+  /** Predict a hard hit if velocity is maintained. Reuse the movement sweep
+   * so that a clear path under a bridge or beside a spire stays clear. */
+  threat(p: Vector3, v: Vector3, off: boolean): Threat | undefined {
+    const speed = v.length()
+    if (speed <= (off ? 17 : 23)) return
+    const dive = -v.y > (off ? 17 : 41)
+    const ahead = off ? 1.1 : 0.54 + 0.38 * smooth(47, 320, speed)
+    const horizon = dive ? 1.86 : ahead
+    const low = p.y + Math.min(0, v.y * horizon) - stand
+    if (low > this.highest) return
+    const hit = this.world.castShape(p, identity, v, this.suit, horizon, false)
+    if (!hit) return dive && low <= SEA ? 'dive' : undefined
+    if (hit.normal1.y > 0.7) return dive ? 'dive' : undefined
+    // When skirting a building only the velocity into its face matters.
+    const closing = -v.dot(hit.normal1)
+    if (hit.toi <= ahead && closing > (off ? 17 : 23)) return 'obstacle'
   }
   // Get a small collision neighborhood for articulated motion, in coordinates relative to p.
   nearby(p: Vector3, radius: number) {

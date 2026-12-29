@@ -21,9 +21,38 @@ export const offsets = poseMap((name) => {
 export const makePose = () => poseMap(() => ({ p: new Vector3(), q: new Quaternion() }))
 export type Pose = ReturnType<typeof makePose>
 
+/** Airbrake positions share the 120 Hz pose clock, including during power loss. */
+export class Airbrakes {
+  backL = 0
+  backR = 0
+  legL = 0
+  legR = 0
+  reset() {
+    this.backL = this.backR = this.legL = this.legR = 0
+  }
+  update(f: Flight, dt: number) {
+    // A roll or bank opens the inside surface. Speed loss on a downshift
+    // also opens both sides, even when the pilot keeps holding forward.
+    const load = f.powered ? smooth(4, 22, f.speed * Math.sqrt(f.density)) : 0
+    const decel = -f.v.dot(f.accel) / Math.max(1, f.speed)
+    const brake = Math.max(f.braking * 1.36, 0.78 * smooth(70, 220, decel))
+    const turn = 0.66 * f.bank + 0.48 * Math.sin(f.roll)
+    const left = load * clamp(brake - Math.min(0, turn))
+    const right = load * clamp(brake + Math.max(0, turn))
+    // The larger surfaces lead. Torsion springs return them to the stowed
+    // position after the actuators lose power.
+    const close = f.powered ? 9 : 15
+    this.backL = damp(this.backL, left, left > this.backL ? 27 : close, dt)
+    this.backR = damp(this.backR, right, right > this.backR ? 27 : close, dt)
+    this.legL = damp(this.legL, this.backL, 17, dt)
+    this.legR = damp(this.legR, this.backR, 17, dt)
+  }
+}
+
 /** A running kinematic pose and the physics rig share identical joint pivots. */
 export class Performer {
   pose = makePose()
+  readonly brakes = new Airbrakes()
   readonly last = makePose()
   private remember() {
     for (const b of bones) {
@@ -54,6 +83,7 @@ export class Performer {
   reset(f: Flight) {
     this.right.clear()
     this.left.clear()
+    this.brakes.reset()
     this.stretch =
       this.forward =
       this.hover =
@@ -89,6 +119,7 @@ export class Performer {
   }
   play(f: Flight, dt: number, instant = false) {
     this.remember()
+    this.brakes.update(f, dt)
     const t = f.time
     const stride = f.stride,
       run = f.running

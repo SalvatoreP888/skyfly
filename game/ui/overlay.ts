@@ -1,5 +1,6 @@
 import { Euler, type PerspectiveCamera } from 'three'
 import { locationName, starts } from '../sim/city'
+import type { Threat } from '../sim/collision'
 import { modes, type Flight } from '../sim/flight'
 import { clamp } from '../sim/math'
 import { lighting } from '../view/atmosphere'
@@ -143,6 +144,7 @@ export class Overlay {
   private standing = false
   private opener = ''
   private warnUntil = 0
+  private lastThreat: Threat = 'dive'
   private controlTouch = touch
   onAction: (key: string) => void = () => {}
   constructor(public options: Options) {
@@ -451,10 +453,12 @@ export class Overlay {
     if ((this.standing && f.powered) || f.speed > 19) this.hintTime = 0
     byId('hint').hidden = off || starting || f.time > this.hintTime
     byId('toast').hidden = off || f.time >= this.messageTime
-    const closing = -f.v.y
-    const imminent = closing > (off ? 17 : 41) && f.height / closing < 1.86
-    if (imminent) this.warnUntil = f.time + 0.23
-    const danger = imminent || (this.warnUntil > f.time && closing > 8)
+    const threat = f.collision.threat(f.p, f.v, off)
+    if (threat) {
+      this.lastThreat = threat
+      this.warnUntil = f.time + 0.18
+    }
+    const danger = this.warnUntil > f.time && f.speed > 12
     const boundary = f.edgeDistance < 2300 || f.returning
     const alert = off
       ? danger
@@ -467,7 +471,9 @@ export class Overlay {
       : danger
         ? this.mobile
           ? 'Pull back to brake'
-          : 'Pull up or brake · B'
+          : this.lastThreat === 'dive'
+            ? 'Pull up or brake · B'
+            : 'Obstacle · B to brake'
         : boundary
           ? f.returning
             ? 'Turning to city'

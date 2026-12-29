@@ -141,6 +141,11 @@ export class Sound {
         event(5400, 575, 0.65, 0.93)
         break
       case 'brake':
+        event(3100, 690, 0.26, 0.18)
+        event(274, 161, 0.12, 0.11, true, 0.085)
+        event(3900, 720, 0.24, 0.13, false, 0.135)
+        event(2120, 95, 0.62, 0.55)
+        break
       case 'roll':
         event(2120, 95, 0.62, 0.55)
         event(699, 219, 0.21, 0.58, false, 0.093)

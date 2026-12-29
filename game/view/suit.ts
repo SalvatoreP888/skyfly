@@ -100,6 +100,13 @@ export class Suit {
     fade: { value: 1 },
   }
   readonly meshes: Record<Joint, T.Mesh>
+  private panels: {
+    parent: T.Mesh
+    mesh: T.Mesh
+    shadow: T.Mesh
+    key: 'backL' | 'backR' | 'legL' | 'legR'
+    sign: number
+  }[] = []
   private shadow = new T.Group()
   private project = new T.Matrix4()
   private constructor(
@@ -135,6 +142,21 @@ export class Suit {
       this.shadow.add(s)
       return m
     })
+    for (const key of ['backL', 'backR', 'legL', 'legR'] as const) {
+      const mesh = object.getObjectByName('brake' + key[0].toUpperCase() + key.slice(1)) as T.Mesh
+      const parent = this.meshes[mesh.userData.hinge as Joint]
+      // Both mesh positions are still in the bind pose here.
+      mesh.position.sub(parent.position)
+      mesh.material = material
+      mesh.renderOrder = -5
+      parent.add(mesh)
+      const shadow = new T.Mesh(mesh.geometry, shade)
+      shadow.frustumCulled = false
+      shadow.matrixAutoUpdate = false
+      shadow.renderOrder = -4
+      this.shadow.add(shadow)
+      this.panels.push({ parent, mesh, shadow, key, sign: key.endsWith('R') ? 1 : -1 })
+    }
     this.root.add(this.shadow)
     this.paint(0)
   }
@@ -175,6 +197,15 @@ export class Suit {
         const sh = this.shadow.children[i]
         sh.matrix.multiplyMatrices(this.project, mesh.matrix)
         sh.matrixWorldNeedsUpdate = true
+      }
+    }
+    for (const { parent, mesh, shadow, key, sign } of this.panels) {
+      const opening = f.body.brakes[key]
+      mesh.rotation.set(-1.21 * opening, sign * 0.86 * opening, sign * 0.16 * opening, 'YXZ')
+      if (this.shadow.visible) {
+        mesh.updateMatrix()
+        shadow.matrix.multiplyMatrices(this.project, parent.matrix).multiply(mesh.matrix)
+        shadow.matrixWorldNeedsUpdate = true
       }
     }
   }
