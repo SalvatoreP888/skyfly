@@ -65,7 +65,7 @@ Open the address printed by Vite. The root route runs Skyfly.
 npm run check
 ```
 
-This runs the simulation tests, type-checks the project and builds the release. The self-contained `dist/index.html` and `releases/Skyfly.html` are identical. They embed the renderer, physics WebAssembly, suit, sky, terrain, fonts and notices. Sound effects use Web Audio. There are no runtime service or account requirements. Desktop browsers that permit local HTML can open the downloaded file. The existing Pages workflow publishes `dist` on a push to main.
+This runs the simulation tests, type-checks the project and builds the release. The self-contained `dist/index.html` and `releases/Skyfly.html` are identical. They embed the renderer, physics WebAssembly, suit, sky, terrain, fonts and notices. Sound effects use Web Audio. There are no runtime service or account requirements. Desktop browsers that permit local HTML can open the downloaded file. On a push to main the Pages workflow publishes just `dist/index.html` and checks its SHA-256 digest against the live page.
 
 ## Inspect the work
 

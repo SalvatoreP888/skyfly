@@ -17,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      site_sha256: ${{ steps.site.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,9 +28,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Stage and fingerprint the standalone game
+        id: site
+        run: |
+          cmp releases/Skyfly.html dist/index.html
+          mkdir -p verification/site
+          cp dist/index.html verification/site/
+          echo "sha256=$(sha256sum dist/index.html | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: verification/site
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -38,3 +47,19 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Check the live game against the build
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED: ${{ needs.build.outputs.site_sha256 }}
+        run: |
+          for attempt in {1..12}; do
+            if curl --fail --silent --show-error --location --compressed --max-time 15 \
+                "${PAGE_URL}?build=${GITHUB_SHA}" -o "$RUNNER_TEMP/skyfly.html" &&
+                echo "$EXPECTED  $RUNNER_TEMP/skyfly.html" | sha256sum --check; then
+              echo "Verified [Skyfly]($PAGE_URL) at \`$GITHUB_SHA\` with SHA-256 \`$EXPECTED\`." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Pages did not serve the expected standalone game."
+          exit 1
