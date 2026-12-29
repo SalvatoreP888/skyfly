@@ -49,6 +49,8 @@ export type Lot = { x: number; z: number; green: boolean; shore: boolean }
 export const crossings = [-2736, -1008, 1584, 2832]
 export const shores = { inner: 2180, outer: 4050, limit: 4950 }
 export function locationName(x: number, y: number, z: number) {
+  if (y > 100000) return 'Space'
+  if (y > 86000) return 'Thermosphere'
   if (y > 50000) return 'Mesosphere'
   if (y > 11500) return 'Stratosphere'
   if (y > 1700) return 'Upper air'

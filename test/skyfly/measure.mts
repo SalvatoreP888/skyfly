@@ -6,6 +6,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { City, starts } from '../../game/sim/city'
 import { Flight, DT, neutral, modes, type Controls } from '../../game/sim/flight'
 import { stand } from '../../game/sim/collision'
+import type { Pilot } from '../../game/sim/hammer'
 import { bones, offsets, parents } from '../../game/sim/pose'
 
 await RAPIER.init()
@@ -20,7 +21,7 @@ const digits = (n: number, d = 2) => {
   return Number(n.toFixed(d))
 }
 function maneuvers(tier: number) {
-  const f = new Flight(city)
+  const f = new Flight(city, 'assisted')
   const start = () => {
     f.spawn(3)
     f.p.y = tier === 2 ? 35000 : 800
@@ -60,7 +61,7 @@ function maneuvers(tier: number) {
   return { mode: modes[tier], turns, stop }
 }
 function restart(index: number) {
-  const f = new Flight(city)
+  const f = new Flight(city, 'assisted')
   f.spawn(index)
   let peak = 0,
     gap = 0
@@ -87,7 +88,7 @@ function restart(index: number) {
   }
 }
 function nearRoad() {
-  const f = new Flight(city)
+  const f = new Flight(city, 'assisted')
   const rows = [1.2, 1.22, 1.24, 2].map((height) => {
     f.spawn(1)
     f.p.y = height
@@ -102,7 +103,7 @@ function nearRoad() {
 }
 
 function coastByPose() {
-  const f = new Flight(city)
+  const f = new Flight(city, 'assisted')
   const rows = [false, true].map((streamlined) => {
     f.spawn(3)
     f.p.set(0, 800, 1000)
@@ -126,7 +127,7 @@ function coastByPose() {
 }
 
 function shutdowns() {
-  const f = new Flight(city)
+  const f = new Flight(city, 'assisted')
   const rows = []
   for (const index of [0, 1, 2, 3]) {
     for (const setup of ['drop', 'lateral', 'dash', 'turn', 'climb']) {
@@ -176,7 +177,7 @@ function shutdowns() {
 }
 
 function bridge(tier: number) {
-  const f = new Flight(city)
+  const f = new Flight(city, 'assisted')
   f.spawn(2)
   const begin = f.time
   while (f.p.z > 1584 && f.time - begin < 25) tick(f, { forward: 1, mode: tier })
@@ -191,7 +192,7 @@ function bridge(tier: number) {
 }
 
 function ascent() {
-  const f = new Flight(city)
+  const f = new Flight(city, 'assisted')
   f.spawn(0)
   f.ignite()
   const start = f.time
@@ -228,3 +229,65 @@ const results = {
 mkdirSync('verification', { recursive: true })
 writeFileSync('verification/skyfly-measures.json', JSON.stringify(results, null, 2) + '\n')
 console.log(results)
+
+// Keep the original assisted benchmarks available for comparison.
+function momentum(pilot: Pilot) {
+  const f = new Flight(city)
+  const coast = [0, 1, 2].map((tier) => {
+    f.spawn(3, pilot)
+    f.p.y = tier === 2 ? 35000 : 810
+    f.yaw = f.pitch = 0
+    tick(f, { mode: tier, forward: 1 }, seconds(4))
+    const p = f.p.clone()
+    const entryMps = digits(f.speed)
+    tick(f, { yaw: (2 * Math.PI) / 3 })
+    tick(f, {}, seconds(1) - 1)
+    assert.ok(f.coasting && Math.abs(f.v.x) < 0.001)
+    const data = {
+      mode: modes[tier],
+      entryMps,
+      afterOneSecondMps: digits(f.speed),
+      forwardM: digits(p.z - f.p.z),
+      lateralM: digits(f.p.x - p.x),
+      dropM: digits(p.y - f.p.y),
+    }
+    p.copy(f.p)
+    let steps = 0
+    while (f.speed > 1 && steps < seconds(6)) {
+      tick(f, { brake: steps < seconds(0.125) })
+      steps++
+    }
+    assert.ok(f.speed <= 1)
+    return { ...data, brakeTapStopM: digits(p.distanceTo(f.p)), brakeTapStopS: digits(steps * DT) }
+  })
+  const loops = [-1, 1].map((direction) => {
+    f.spawn(3, pilot)
+    f.p.y = 1400
+    f.yaw = f.pitch = 0
+    tick(f, { forward: 1 }, seconds(2))
+    const p = f.p.clone()
+    let min = f.speed,
+      max = f.speed
+    for (let i = 0; i < seconds(5); i++) {
+      tick(f, { pitch: (direction * 2 * Math.PI) / seconds(5), forward: 1 })
+      min = Math.min(min, f.speed)
+      max = Math.max(max, f.speed)
+    }
+    return {
+      pitchDegrees: direction * 360,
+      minimumMps: digits(min),
+      maximumMps: digits(max),
+      endpointErrorM: digits(p.distanceTo(f.p)),
+    }
+  })
+  f.dispose()
+  return { pilot, coast, loops }
+}
+const freeResults = {
+  tickHz: 1 / DT,
+  yawAfterReleaseDegrees: 120,
+  brakePulseSeconds: 0.125,
+  loopSeconds: 5,
+  pilots: [momentum('atlas'), momentum('dhor')],
+}
+writeFileSync('verification/skyfly-momentum.json', JSON.stringify(freeResults, null, 2) + '\n')

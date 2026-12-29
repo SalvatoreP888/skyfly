@@ -1,0 +1,106 @@
+{
+  "tickHz": 120,
+  "yawAfterReleaseDegrees": 120,
+  "brakePulseSeconds": 0.125,
+  "loopSeconds": 5,
+  "pilots": [
+    {
+      "pilot": "atlas",
+      "coast": [
+        {
+          "mode": "Street",
+          "entryMps": 47,
+          "afterOneSecondMps": 46.01,
+          "forwardM": 46.36,
+          "lateralM": 0,
+          "dropM": 2.55,
+          "brakeTapStopM": 10.79,
+          "brakeTapStopS": 0.92
+        },
+        {
+          "mode": "Sonic",
+          "entryMps": 455.97,
+          "afterOneSecondMps": 359.43,
+          "forwardM": 403.46,
+          "lateralM": 0,
+          "dropM": 2.38,
+          "brakeTapStopM": 140.93,
+          "brakeTapStopS": 2.07
+        },
+        {
+          "mode": "Stratos",
+          "entryMps": 2679.57,
+          "afterOneSecondMps": 2648.2,
+          "forwardM": 2663.69,
+          "lateralM": 0,
+          "dropM": 2.53,
+          "brakeTapStopM": 1129.86,
+          "brakeTapStopS": 3.25
+        }
+      ],
+      "loops": [
+        {
+          "pitchDegrees": -360,
+          "minimumMps": 46.97,
+          "maximumMps": 47.02,
+          "endpointErrorM": 5.62
+        },
+        {
+          "pitchDegrees": 360,
+          "minimumMps": 46.97,
+          "maximumMps": 47.02,
+          "endpointErrorM": 5.62
+        }
+      ]
+    },
+    {
+      "pilot": "dhor",
+      "coast": [
+        {
+          "mode": "Street",
+          "entryMps": 47,
+          "afterOneSecondMps": 46.01,
+          "forwardM": 46.36,
+          "lateralM": 0,
+          "dropM": 2.55,
+          "brakeTapStopM": 10.79,
+          "brakeTapStopS": 0.92
+        },
+        {
+          "mode": "Sonic",
+          "entryMps": 455.99,
+          "afterOneSecondMps": 359.44,
+          "forwardM": 403.48,
+          "lateralM": 0,
+          "dropM": 2.38,
+          "brakeTapStopM": 140.93,
+          "brakeTapStopS": 2.07
+        },
+        {
+          "mode": "Stratos",
+          "entryMps": 2679.79,
+          "afterOneSecondMps": 2648.42,
+          "forwardM": 2663.91,
+          "lateralM": 0,
+          "dropM": 2.53,
+          "brakeTapStopM": 1129.95,
+          "brakeTapStopS": 3.25
+        }
+      ],
+      "loops": [
+        {
+          "pitchDegrees": -360,
+          "minimumMps": 47,
+          "maximumMps": 48.38,
+          "endpointErrorM": 8.85
+        },
+        {
+          "pitchDegrees": 360,
+          "minimumMps": 47,
+          "maximumMps": 48.38,
+          "endpointErrorM": 8.86
+        }
+      ]
+    }
+  ]
+}

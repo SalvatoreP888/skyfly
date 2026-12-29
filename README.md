@@ -18,9 +18,11 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 
 ## First flight
 
-**Midtown** begins with a rooftop launch. Hold **W** and drag the view toward a gap. Release to hover. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Tap the power symbol to cut or restart.
+**Midtown** begins with a rooftop launch. Hold **W** and drag the view toward a gap. Let go to coast. Look sideways and watch the buildings slide by while your flight path stays the same. Tap **B** to brake to a hover, or thrust again to change course. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Release the stick to coast and pull back to brake. Tap the power symbol to cut or restart.
 
-**East River** is a good place to practice. Fly straight to pass under the first bridge, hold climb for two seconds to pass over it in Street mode, or descend to throw a wake across the water. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
+**Momentum** is the default. The winged circle appears when your path separates from your aim. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
+
+**East River** is a good place to practice. Fly straight to pass under the first bridge, climb above the bridge deck to pass over it, or descend to throw a wake across the water. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
@@ -31,6 +33,7 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 | Sprint or boost | Hold Shift | Full stick on foot, hold » in flight |
 | Brake | B or S at speed | Pull the stick back |
 | Roll | Q or E | Roll button |
+| Change handling | T | Settings → Handling |
 | Change speed mode | 1, 2, 3 or F | Tap the speed mode |
 | Cut power or restart | X | Power button |
 | Visor or chase view | V | Camera button |
@@ -40,7 +43,7 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 | Controls | H | Pause → Controls |
 | Pause | Esc or P | Pause button |
 
-A held brake brings you to a hover. Release it and press back again to reverse. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restore power. Save an approach during powered flight to store the pilot, position, velocity, heading, pitch, bank, hammer pull and speed mode for this session. A retry starts a fresh maneuver from that state.
+A held brake brings you to a hover. Release it and press back again to reverse. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restore power. Save an approach during powered flight to store the pilot, position, velocity, heading, pitch, bank, hammer pull, coasting state and speed mode for this session. A retry starts a fresh maneuver from that state.
 
 In photo mode, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. G or Esc exits the camera.
 
@@ -56,11 +59,11 @@ On a hard stop, the back panels flare first, followed by the panels on the calve
 | Park Avenue | Walk, sprint, jump and hold to launch between buildings. |
 | East River | Fly under the suspension bridge and turn back over the water. |
 | Downtown | Start in a hover above the skyline. Try a dive and a last-second brake. |
-| Stratosphere | Start 35 km up with the view aimed down. Hold forward to dive or climb toward 86 km. |
+| Stratosphere | Start 35 km up with the view aimed down. Hold forward to dive or climb past 100 km in Momentum. |
 
-**Street** is tuned for tight corners. **Sonic** opens up long runs over water. **Stratos** allows higher speeds as the atmosphere thins. Holding Shift in Street temporarily requests Sonic. When powered, the suit assists your turn back toward the city near the outer flight boundary.
+**Street** is tuned for tight corners. **Sonic** opens up long runs over water. **Stratos** allows higher speeds as the atmosphere thins. Holding Shift in Street temporarily requests Sonic. Releasing boost in Momentum leaves you moving at speed. Brake before a tight turn. Beyond 8 km, the HUD gives the distance and bearing back to the city. Assisted retains the turn back toward the city at 20 km and soft altitude limit at 86 km.
 
-Settings control lighting, paint, graphics, look sensitivity, pitch inversion, reduced motion and sound. Preferences use local storage when available. Auto adjusts render resolution. Performance favors simpler surfaces. Cinematic spends more on reflections, detail and resolution. Hardware-accelerated WebGL 2 is recommended. Software WebGL is slow on this scene. On mobile, open the served page in the browser.
+Settings control handling, lighting, paint, graphics, look sensitivity, pitch inversion, reduced motion and sound. Preferences use local storage when available. Auto adjusts render resolution. Performance favors simpler surfaces. Cinematic spends more on reflections, detail and resolution. Hardware-accelerated WebGL 2 is recommended. Software WebGL is slow on this scene. On mobile, open the served page in the browser.
 
 ## Run and build
 

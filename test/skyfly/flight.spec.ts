@@ -17,7 +17,8 @@ import { skylineBounds } from '../../game/view/skyline'
 
 await RAPIER.init()
 const city = new City()
-const f = new Flight(city)
+// This suite preserves assisted flight alongside the momentum controller.
+const f = new Flight(city, 'assisted')
 const events: Cue[] = []
 f.cue = (cue) => events.push(cue)
 after(() => f.dispose())

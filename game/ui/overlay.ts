@@ -1,4 +1,4 @@
-import { Euler, type PerspectiveCamera } from 'three'
+import { Euler, Vector3, type PerspectiveCamera } from 'three'
 import { locationName, starts } from '../sim/city'
 import type { Threat } from '../sim/collision'
 import { modes, type Flight } from '../sim/flight'
@@ -14,7 +14,9 @@ const txt = (id: string, text: string) => {
 }
 export const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
 const storageKey = 'skyfly.controls.v1'
+const travel = new Vector3()
 const defaults = {
+  assisted: false,
   dhor: false,
   audio: true,
   invert: false,
@@ -30,7 +32,7 @@ export function preferences(): Options {
   const prefs = { ...defaults }
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
-    for (const key of ['invert', 'reduced', 'audio', 'dhor'] as const)
+    for (const key of ['invert', 'reduced', 'audio', 'dhor', 'assisted'] as const)
       if (typeof saved[key] === 'boolean') prefs[key] = saved[key]
     for (const key of ['light', 'paint', 'quality', 'sensitivity', 'volume'] as const) {
       const max = { light: 2, paint: 3, quality: 2, sensitivity: 4, volume: 4 }
@@ -49,13 +51,14 @@ export function save(prefs: Options) {
   }
 }
 export const help = [
-  ['Move / steer', 'W A S D', 'Left stick'],
+  ['Thrust / move', 'W A S D', 'Left stick'],
   ['Look around', 'Drag or arrows', 'Drag the sky'],
   ['Lock / release mouse', 'M', ''],
   ['Jump / launch', 'Tap / hold Space', 'Tap / hold up'],
   ['Climb / descend', 'Space / C', 'Up / down'],
-  ['Sprint / boost', 'Hold Shift', 'Full stick / hold »'],
+  ['Sprint / boost', 'Hold Shift', 'Run / hold »'],
   ['Brake to hover', 'S or B', 'Pull back'],
+  ['Switch handling', 'T', 'Settings'],
   ['Speed mode', 'F or 1 2 3', 'Tap speed mode'],
   ['Roll', 'Q / E', 'Roll button'],
   ['Cut / restart power', 'X', 'Power button'],
@@ -89,6 +92,7 @@ function hud() {
         <div id="ladder">${Array.from({ length: 13 }, (_, i) => '<i data-mark="' + (60 - i * 10) + '"></i>').join('')}</div>
       </div>
       <div id="aim"></div>
+      <div id="vector" hidden aria-hidden="true"><svg width="32" height="22" viewBox="0 0 32 22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="16" cy="12" r="5"/><path d="M1 12h10m10 0h10M16 1v6"/></svg></div>
       <section class="flight-info">
         <button data-do="tier" id="gear" title="Switch speed mode (F)">${icon('boost')}<span id="geartext">Street</span>${icon('right')}</button>
         <div class="metrics">
@@ -143,6 +147,7 @@ export class Overlay {
   private messageTime = 0
   private ownLocation = 0
   private standing = false
+  private showCoastHint = false
   private opener = ''
   private warnUntil = 0
   private lastThreat: Threat = 'dive'
@@ -358,6 +363,7 @@ export class Overlay {
       const items = [
         ['light', 'Time of day', lighting[o.light].name],
         ['paint', 'Armor finish', (o.dhor ? stormFinishes : finishes)[o.paint].name],
+        ['assisted', 'Handling', o.assisted ? 'Assisted' : 'Momentum'],
         ['quality', 'Graphics', ['Auto', 'Performance', 'Cinematic'][o.quality]],
         [
           'sensitivity',
@@ -388,7 +394,7 @@ export class Overlay {
     if (s === 'controls') {
       content = `<nav class="toggle"><button data-do="keyboard" aria-pressed="${!this.controlTouch}">Keyboard</button>
       <button data-do="touch" aria-pressed="${this.controlTouch}">Touch</button></nav>
-      <p>${this.options.dhor ? 'Point the hammer where you want to fly. Dhor follows its pull.' : 'Look where you want to fly.'} Release to hover. Cut power to tumble until you restart.</p>
+      <p>${this.options.dhor ? 'Aim the hammer. Dhor follows its pull.' : 'Aim and thrust to fly.'} ${this.options.assisted ? 'Release to hover.' : 'Release to coast. The winged circle tracks your path. Brake to hover.'} Cut power to tumble until you restart.</p>
       <div class="chart">${help
         .filter((line) => !this.controlTouch || line[2])
         .map(
@@ -411,13 +417,16 @@ export class Overlay {
     this.mach = false
     this.hintTime = showHint ? f.time + 8 : 0
     this.standing = f.phase === 'walk'
+    this.showCoastHint = showHint && this.mobile
     byId('hint').innerHTML = this.mobile
       ? this.standing
         ? 'Hold ↑ to launch · Drag to look'
         : 'Left stick to fly · Drag to look'
       : this.standing
         ? `${badge('WASD')} Move   ${badge('Space')} Hold to launch`
-        : `${badge('WASD')} Fly   ${icon('mouse')} Drag to look   ${badge('Space')} Rise   ${badge('C')} Land`
+        : f.free
+          ? `${badge('W')} Thrust · Release to coast   ${icon('mouse')} Drag to aim   ${badge('B')} Brake`
+          : `${badge('WASD')} Fly   ${icon('mouse')} Drag to look   ${badge('Space')} Rise   ${badge('C')} Land`
     byId('toast').textContent = ''
   }
   toast(f: Flight, label: string, duration = 1.7) {
@@ -433,11 +442,16 @@ export class Overlay {
   }
   update(f: Flight, cam: PerspectiveCamera, first: boolean, starting = false) {
     const off = f.phase === 'off'
-    const place = locationName(f.p.x, f.p.y, f.p.z)
+    const distance = Math.hypot(f.p.x, f.p.z)
+    const toCity = (Math.round((Math.atan2(-f.p.x, f.p.z) * 180) / Math.PI) + 360) % 360
+    const place =
+      f.free && distance > 8000
+        ? `City · ${Math.round(distance / 1000)} km · ${String(toCity).padStart(3, '0')}°`
+        : locationName(f.p.x, f.p.y, f.p.z)
     txt('place', place)
     this.ui.classList.toggle('off', off)
     this.ui.classList.toggle('first', first)
-    const hdg = ((Math.round((f.yaw * 180) / Math.PI) % 360) + 360) % 360
+    const hdg = ((Math.round((f.heading * 180) / Math.PI) % 360) + 360) % 360
     txt('bearing', String(hdg).padStart(3, '0') + '°')
     byId('tape').style.transform = 'translateX(' + (-40 - (hdg % 10)) + '%)'
     if (first) {
@@ -452,6 +466,18 @@ export class Overlay {
         el.style.top = 50 + (sy * 50) / 0.52 + '%'
       })
     }
+    const marker = byId('vector')
+    marker.hidden = true
+    if (f.free && f.powered && !starting && f.speed > 8 && f.v.dot(f.aim) < 0.998 * f.speed) {
+      travel.copy(f.v).transformDirection(cam.matrixWorldInverse)
+      const x = (travel.x * cam.projectionMatrix.elements[0]) / -travel.z
+      const y = (travel.y * cam.projectionMatrix.elements[5]) / -travel.z
+      if (travel.z < -0.1 && Math.abs(x) < 0.9 && Math.abs(y) < 0.76) {
+        marker.style.left = 50 * (1 + x) + '%'
+        marker.style.top = 50 * (1 - y) + '%'
+        marker.hidden = false
+      }
+    }
     txt('geartext', off ? 'Offline' : f.burn > 0.5 && f.tier === 0 ? 'Boost' : modes[f.tier])
     txt('cutlabel', off ? 'Restart' : 'Cut power')
     const power = document.querySelector<HTMLButtonElement>('[data-do=power]')!
@@ -465,6 +491,10 @@ export class Overlay {
     txt('aunit', high ? 'KM ALT' : 'M ALT')
     byId('meter').style.setProperty('--value', String(clamp(f.speed / f.limit)))
     if ((this.standing && f.powered) || f.speed > 19) this.hintTime = 0
+    if (this.showCoastHint && f.coasting && f.speed > 15 && f.time >= this.messageTime) {
+      this.showCoastHint = false
+      this.toast(f, 'Coasting · Pull back to brake', 2.5)
+    }
     byId('hint').hidden = off || starting || f.time > this.hintTime
     byId('toast').hidden = off || f.time >= this.messageTime
     const threat = f.collision.threat(f.p, f.v, off)
@@ -473,7 +503,7 @@ export class Overlay {
       this.warnUntil = f.time + 0.18
     }
     const danger = this.warnUntil > f.time && f.speed > 12
-    const boundary = f.edgeDistance < 2300 || f.returning
+    const boundary = !f.free && (f.edgeDistance < 2300 || f.returning)
     const alert = off
       ? danger
         ? this.mobile

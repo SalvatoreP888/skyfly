@@ -127,7 +127,8 @@ export class Performer {
     const jump = f.phase === 'jump' ? 1 : 0
     const lift = f.powered
     const falling = f.phase === 'fall' ? 1 : 0
-    const flight = lift ? smooth(6, 37, f.v.dot(f.aim)) * (1 - 0.78 * f.braking) : 0
+    const aligned = f.free && f.coasting ? f.speed : f.v.dot(f.aim)
+    const flight = lift ? smooth(6, 37, aligned) * (1 - 0.78 * f.braking) : 0
     this.stretch = damp(this.stretch, flight, flight > this.stretch ? 7.8 : 10, dt)
     this.hover = damp(this.hover, lift ? 1 : 0, 8, dt)
     this.diving = damp(this.diving, falling, 5.3, dt)
@@ -143,15 +144,19 @@ export class Performer {
     this.rate = instant ? 1 : 1 - Math.exp(-23 * smooth(0, 0.51, 1 - this.settle) * dt)
     const tuck = this.stretch
     const wind = this.diving
-    const twist = wrap(f.yaw - f.bodyYaw)
+    const twist = f.coasting ? 0 : wrap(f.yaw - f.bodyYaw)
     const lean = clamp((f.accel.x * Math.sin(f.yaw) - f.accel.z * Math.cos(f.yaw)) * 0.005, -0.18, 0.26)
+    const along = f.v.x * Math.sin(f.bodyYaw) - f.v.z * Math.cos(f.bodyYaw)
+    const slope = Math.atan2(f.v.y, f.free ? along : f.horizontal)
     const targetPitch =
-      tuck * (Math.atan2(f.v.y, f.horizontal) - 1.49) -
+      tuck * (f.free ? wrap(slope - 1.49) : slope - 1.49) -
       wind * 1.18 +
       this.hover * (f.braking * 0.46 - lean * 0.64) * (1 - tuck) -
       run * (0.09 + dash * 0.18) -
       this.crouch * 0.26
-    this.forward = damp(this.forward, targetPitch, 10, dt)
+    this.forward = f.free
+      ? wrap(this.forward + wrap(targetPitch - this.forward) * (1 - Math.exp(-10 * dt)))
+      : damp(this.forward, targetPitch, 10, dt)
     const hover = this.hover * (1 - tuck)
     const brake = f.braking
     const pull = f.dhor ? f.hammer.tension * this.hover : 0
@@ -184,7 +189,15 @@ export class Performer {
     )
     this.update(
       'head',
-      clamp(f.pitch - this.forward * 0.88 + 0.058 + land * 0.17, -0.51, 1.23),
+      clamp(
+        (f.free
+          ? wrap((f.coasting ? slope : f.pitch) - this.forward) + 0.12 * Math.sin(this.forward)
+          : f.pitch - this.forward * 0.88) +
+          0.058 +
+          land * 0.17,
+        -0.51,
+        1.23,
+      ),
       clamp(-twist, -0.83, 0.83) - 0.18 * idle + 0.092 * idle * Math.sin(0.84 * t),
       f.bank * 0.3 - 0.034 * idle,
     )
@@ -254,7 +267,11 @@ export class Performer {
         const swing = 0.17 * Math.sin(stride) * run
         const heading = f.hammer.heading
         const desired = Math.atan2(heading.y, Math.hypot(heading.x, heading.z))
-        const lead = clamp(1.44 + desired - this.forward, 1.12, 2.96)
+        const lead = clamp(
+          1.44 + (f.free ? wrap((tuck > 0.6 ? f.pitch : desired) - this.forward) : desired - this.forward),
+          1.12,
+          2.96,
+        )
         const raise = 2.33 * grip + (lead - 2.33) * pull + 0.32 * brake - (1 - grip) * (0.21 + swing)
         this.update(
           'armR',

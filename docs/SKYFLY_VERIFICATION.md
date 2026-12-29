@@ -14,12 +14,13 @@ npm run playtest
 
 Use `CHROME_BIN` to select a system Chromium installation. To reproduce the software path on Linux, run `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
 
-The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,554,154 bytes. The local SHA-256 digest was `cc1a2bd4ae4584bdd666f4b5a1939f7910c6c5903348d7103da0176b86c66f1e`.
+The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,559,014 bytes. The local SHA-256 digest was `690a090335583534508f3436c4fdc61d3f3818b5f5f34b26e131b4f15cd2a04d`.
 
 ## Simulation and animation
 
-All 38 [Skyfly tests](../test/skyfly/flight.spec.ts) passed. The original Sunward flight and suit suites and the TypeScript check also passed.
+All 52 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts) and [Momentum suite](../test/skyfly/momentum.spec.ts). The original Sunward flight and suit suites and the TypeScript check also passed.
 
+- Both pilots can coast while looking back, push sideways, retain speed on a downshift, brake deliberately and restart in motion. Tests also check an inverted handling change, chained rolls, flight beyond the assisted limits and continuous head, torso and camera angles during forward and backward loops.
 - Walking, sprinting, jumping, launch framing, both boot meshes, aiming the palms, banking through a reversal, braking and returning to hover.
 - Airbrakes on the back and calves, asymmetric deployment in both turns, spring return during shutdown and braking after a sudden change in heading.
 - Dhor's hammer leads the body into a turn. The tests also cover the grip, the hammer head striking a roof, the two scarf tails keeping their length during a roll and a shutdown, and restoring hammer pull on a retry.
@@ -29,21 +30,35 @@ All 38 [Skyfly tests](../test/skyfly/flight.spec.ts) passed. The original Sunwar
 - Sweeping through a thin spire at high speed, leaving a wall, recovering inside geometry, climbing toward the powered ceiling, coasting beyond it and descending through thicker air.
 - Displaying a reduced-motion dive at three update rates and keeping supports beneath distant tower tops.
 
-The [measurement file](evidence/skyfly-flight.json) includes 20 scripted shutdowns across four locations. The largest sampled joint gap in these runs was 1.18 mm. Wrists peaked at 84.56° while releasing the powered pose and stayed within 65.9° after 65 ms. Separate ten-second falls recorded a maximum gap of 2.13 mm. See [the research notes](SKYFLY_RESEARCH.md) for the test conditions and earlier failures.
+### Momentum
+
+The [new measurements](evidence/skyfly-momentum.json) use four seconds of forward thrust. The test releases the throttle, turns the view by 120°, coasts for one second and then applies the brake for 125 ms. The stopping distance starts at the brake input and ends below 1 m/s. Street and Sonic start at a world height of 810 m and Stratos at 35 km.
+
+| Atlas mode | Entry speed | After 1 s | Forward travel | Drop | Brake distance |
+|---|---:|---:|---:|---:|---:|
+| Street | 47.00 m/s | 46.01 m/s | 46.36 m | 2.55 m | 10.79 m |
+| Sonic | 455.97 m/s | 359.43 m/s | 403.46 m | 2.38 m | 140.93 m |
+| Stratos | 2679.57 m/s | 2648.20 m/s | 2663.69 m | 2.53 m | 1129.86 m |
+
+Neither pilot picked up lateral motion from turning the camera. In a five-second loop at Street speed, Atlas finished 5.62 m from the starting position. Dhor finished 8.85 m away. Both results held in each pitch direction. These are simulation results. Flight uses tuned thrust, drag, lift and braking.
+
+### Assisted and power cuts
+
+The [assisted measurement file](evidence/skyfly-flight.json) includes 20 scripted shutdowns across four locations. The largest sampled joint gap in these runs was 1.18 mm. Wrists peaked at 84.56° while releasing the powered pose and stayed within 65.9° after 65 ms. Separate ten-second falls recorded a maximum gap of 2.13 mm. See [the research notes](SKYFLY_RESEARCH.md) for the test conditions and earlier failures.
 
 ## Browser results
 
 The [browser suite](../test/skyfly/browser.mjs) passed on the production build. Its [recorded results](evidence/skyfly-browser.json) omit the temporary local origin.
 
-- Keyboard, drag, continuous mouse steering, tap, simultaneous stick and aim, held touch boost, interrupted touches, orientation changes, focus restoration and pause on blur. The touch test crosses Mach 1 with the stick held forward, releases boost to return to Street, then cuts power during another boost.
+- Keyboard, drag, continuous mouse steering, tap, simultaneous stick and aim, held touch boost, interrupted touches, orientation changes, focus restoration and pause on blur. The assisted touch test crosses Mach 1 with the stick held forward, releases boost to return to Street, then cuts power during another boost.
 - Selecting a location, switching cameras, cutting and restoring power, switching an obstacle alert from braking to manual restart, saving and retrying a maneuver, freezing a tumble, orbiting and exporting a PNG.
 - Both pilot selections, normal flight, power loss and photo mode at 12 sizes from 320 × 568 through 1280 × 800. The 60 layout checks cover clipping and overlap for the selected controls and readouts. Touch was emulated.
-- Dhor's touch boost, hammer charge, power cut, retry, reduced motion and switch back to Atlas. No boot or palm jets render on Dhor.
+- Dhor's touch coast, manual brake, boost, hammer charge, power cut, retry, reduced motion and switch back to Atlas. No boot or palm jets render on Dhor.
 - Each served page made one HTTP request. The suite disabled networking after load and observed no console or page errors. A separate run loaded the standalone HTML in memory with networking disabled before parsing, launched, flew, cut power, restarted and paused. Direct file URLs were blocked by the test browser's administrative policy. Run `npm run test:browser -- file` where local HTML is allowed.
-- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 83 ms median and 200 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 367 × 205 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
+- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 92 ms median and 117 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 472 × 263 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
 
 ## What remains unverified
 
 Physical phones, browser engines other than Chromium and hardware-accelerated frame rates still need device tests. No human playtest has established comfort or enjoyment. For a first session, try a Street turn, a Sonic bridge pass, an interrupted power cut and a saved approach retry.
 
-Powered flight uses assistance and game-specific acceleration limits. Dhor's hammer guides the velocity request, and his body follows with a limited turn rate. Both pilots use a body-sized collision shape while powered. On shutdown the right hand carries the extra mass and collision shapes of the hammer. At first contact the armor absorbs excess speed before the articulated solver resolves the impact. Water supports a powerless pilot at the surface. Buildings, roofs, bridge decks and towers have collision geometry. Traffic, trees, cables and distant terrain are scenery.
+Momentum applies thrust and drag with a limited steering correction during forward thrust. Assisted seeks a target velocity. Both modes use game-specific acceleration limits. High flight uses a curved visual horizon, local gravity and a flat city coordinate system. Orbital motion and global terrain are outside the model. Dhor's hammer guides the velocity request, and his body follows with a limited turn rate. Both pilots use a body-sized collision shape while powered. On shutdown the right hand carries the extra mass and collision shapes of the hammer. At first contact the armor absorbs excess speed before the articulated solver resolves the impact. Water supports a powerless pilot at the surface. Buildings, roofs, bridge decks and towers have collision geometry. Traffic, trees, cables and distant terrain are scenery.

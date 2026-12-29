@@ -25,6 +25,7 @@ const taps: Record<string, string> = {
   KeyP: 'pause',
   KeyH: 'controls',
   KeyM: 'mouse',
+  KeyT: 'handling',
   KeyG: 'photo',
   KeyK: 'save',
   KeyL: 'retry',
@@ -268,7 +269,7 @@ export class Input {
     )
     this.accessible.boost -= DT
     c.brake = !!key('KeyB') || (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
-    c.roll = this.rolls
+    c.roll = this.rolls || (this.f.free ? key('KeyE') - key('KeyQ') : 0)
     c.cut = this.cut > 0
     c.mode = this.next
     this.jumpPulse = false

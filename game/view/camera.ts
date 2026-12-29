@@ -46,7 +46,7 @@ export class Chase {
   // that twist, then let the horizon settle as the pilot levels off.
   private orient(pitch: number, yaw: number, bank: number, dt: number) {
     const next = this.unbanked.setFromEuler(e.set(pitch, -yaw, 0, 'YXZ'))
-    const vertical = smooth(1.12, 1.385, Math.abs(pitch))
+    const vertical = smooth(1.12, 1.385, Math.abs(Math.asin(Math.sin(pitch))))
     if (this.tracking) {
       const d = this.difference.copy(this.previous).invert().multiply(next)
       const twist = wrap(2 * Math.atan2(d.z, d.w))
@@ -83,7 +83,9 @@ export class Chase {
     this.shake = damp(this.shake, f.impact ** 3 + f.slam ** 2 + f.boom ** 3 + 0.6 * f.launch ** 3, 10, dt)
     const turn = wrap(f.yaw - this.yaw)
     this.yaw = wrap(this.yaw + turn * (1 - Math.exp(-(this.actualFirst ? 48 : 19) * dt)))
-    this.pitch = damp(this.pitch, f.pitch, 25, dt)
+    this.pitch = f.free
+      ? wrap(this.pitch + wrap(f.pitch - this.pitch) * (1 - Math.exp(-25 * dt)))
+      : damp(this.pitch, f.pitch, 25, dt)
     this.roll = damp(this.roll, (-f.bank * 0.14 - 0.065 * Math.sin(f.roll)) * motion, 6, dt)
     const shake = motion * (this.shake * 0.011 + 0.00076 * f.burn)
     const swaying = shake * Math.sin(time * 49)
@@ -103,7 +105,7 @@ export class Chase {
       const roll = this.roll
       const tilt =
         (-0.048 - 0.118 * this.glide - 0.052 * this.walk - 0.135 * this.skimming) *
-        (1 - smooth(1.08, 1.46, Math.abs(pitch)))
+        (1 - smooth(1.08, 1.46, Math.abs(Math.asin(Math.sin(pitch)))))
       this.orient(pitch + tilt, yaw, roll, dt)
       cam.fov = (this.reduced ? 63 : 58 + this.speedFov - 3 * this.walk + 4 * Number(off)) + 7 * portrait
       // Damping is local to the camera arm. The suit won't outrun its camera at Mach 1.

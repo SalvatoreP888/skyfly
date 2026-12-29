@@ -25,7 +25,16 @@ async function boot() {
   const ui = new Overlay(options),
     sound = new Sound(options)
   await RAPIER.init()
-  const flight = new Flight(new City())
+  const flight = new Flight(new City(), options.assisted ? 'assisted' : 'momentum')
+  const changeHandling = () => {
+    options.assisted = !options.assisted
+    flight.setHandling(options.assisted ? 'assisted' : 'momentum')
+    if (ui.screen === 'settings') ui.guide(flight, false)
+    if (ui.playing) {
+      ui.guide(flight, false)
+      ui.toast(flight, options.assisted ? 'Assisted · Release to hover' : 'Momentum · Release to coast')
+    }
+  }
   if (options.dhor) flight.spawn(0, 'dhor')
   const view = new View(flight, options, touch)
   const canvas = view.canvas
@@ -118,10 +127,16 @@ async function boot() {
       dirty = true
       return
     }
+    if (ui.playing && key === 'handling') {
+      changeHandling()
+      ui.refresh()
+      return
+    }
     if (ui.screen === 'settings' && key.includes('-')) {
       const [k, step] = key.split('-') as [keyof typeof options, string]
       const d = step === 'up' ? 1 : -1
-      if (k === 'invert' || k === 'reduced') options[k] = !options[k]
+      if (k === 'assisted') changeHandling()
+      else if (k === 'invert' || k === 'reduced') options[k] = !options[k]
       else if (k === 'volume') {
         const vol = ((options.audio ? options.volume + 1 : 0) + d + 6) % 6
         options.audio = vol !== 0
@@ -329,13 +344,15 @@ async function boot() {
     return {
       screen: ui.screen,
       pilot: flight.pilot,
+      handling: flight.handling,
+      coasting: flight.coasting,
       phase: flight.phase,
       age: flight.time,
       p: flight.p.toArray(),
       v: flight.v.toArray(),
       speed: flight.speed,
       thrust: flight.thrust,
-      heading: flight.yaw,
+      heading: flight.heading,
       pitch: flight.pitch,
       bank: flight.bank,
       roll: flight.roll,
