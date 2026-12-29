@@ -39,7 +39,7 @@ function state(image: FlightImage) {
           s.map((j) => [...j.p.toArray(), ...j.tangent.toArray(), ...j.across.toArray()]),
         )
       : null,
-    hammer: image.hammer.tension,
+    hammer: [image.hammer.tension, image.hammer.load, image.hammer.draw],
   }
 }
 test('instant replay preserves the gliding pose and exhaust between coasting and full thrust', () => {
@@ -100,6 +100,31 @@ test('scrubbing a Dhor shutdown preserves every joint and scarf sample without m
   take.close()
   fly(1)
   assert.ok(f.time > current.time && f.powered)
+})
+test('scrubbing a loaded reversal restores the hammer trail and one accent at the original tick', () => {
+  f.spawn(3, 'dhor')
+  take.clear()
+  fly(240, { forward: 1 })
+  fly(48, { forward: 1, side: 1 })
+  const right = state(f)
+  fly(18, { forward: 1, side: -1 })
+  const crossing = state(f)
+  assert.ok(f.hammer.load > 0.6 && f.hammer.draw > 0.6)
+  fly(78, { forward: 1, side: -1 })
+  assert.ok(take.open())
+  const at = take.duration - 78 * DT
+  take.seek(at)
+  assert.deepEqual(state(take.image), crossing)
+  take.seek(at - 18 * DT)
+  assert.deepEqual(state(take.image), right)
+  const strain: number[] = []
+  take.running = true
+  take.advance(3, (frame, events) => {
+    for (const event of events) if (event.key === 'strain') strain.push(frame.time)
+  })
+  assert.equal(strain.length, 1)
+  assert.ok(strain[0] > right.time && strain[0] <= crossing.time)
+  take.close()
 })
 test('replay speed and pause keep cue timing exact and stop on the latest frame', () => {
   f.spawn(0, 'atlas')

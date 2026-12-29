@@ -168,6 +168,18 @@ export class Sound {
         event(3900, 720, 0.24, 0.13, false, 0.135)
         event(2120, 95, 0.62, 0.55)
         break
+      case 'strain':
+        if (this.options.dhor) {
+          // The grip snaps tight, then the load reaches the cuirass.
+          event(4300, 490, 0.33 * intensity, 0.14)
+          event(143, 48, 0.23 * intensity, 0.34, true, 0.046)
+          event(960, 90, 0.46 * intensity, 0.33, false, 0.061)
+        } else {
+          event(1960, 316, 0.21 * intensity, 0.12)
+          event(884, 140, 0.43 * intensity, 0.21, false, 0.032)
+          event(135, 66, 0.15 * intensity, 0.18, true, 0.045)
+        }
+        break
       case 'roll':
         event(2120, 95, 0.62, 0.55)
         event(699, 219, 0.21, 0.58, false, 0.093)

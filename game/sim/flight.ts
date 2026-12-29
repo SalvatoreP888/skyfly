@@ -7,7 +7,8 @@ import { Collision, stand } from './collision'
 import { Hammer, type Pilot } from './hammer'
 import { Sash } from './sash'
 import { Attitude } from './attitude'
-import { accelerate, coast, skim, type Handling } from './momentum'
+import { Inertia } from './inertia'
+import { accelerate, coast, defaultHandling, skim, type Handling } from './momentum'
 import { clamp, damp, mix, PI, smooth, TAU, wrap } from './math'
 
 export const DT = 1 / 120
@@ -50,6 +51,7 @@ export type Approach = {
   carry: boolean
   pilot: Pilot
   hammer: ReturnType<Hammer['save']>
+  inertia: Inertia
   p: Vector3
   v: Vector3
   yaw: number
@@ -74,6 +76,7 @@ export type Cue =
   | 'reignite'
   | 'splash'
   | 'brake'
+  | 'strain'
   | 'return'
   | 'step'
   | 'skim'
@@ -96,6 +99,7 @@ export class Flight {
   readonly collision: Collision
   readonly body = new Performer()
   readonly hammer = new Hammer()
+  readonly inertia = new Inertia()
   readonly sash = new Sash()
   pilot: Pilot = 'atlas'
   get dhor() {
@@ -174,7 +178,7 @@ export class Flight {
   cue: (event: Cue, strength: number) => void = () => {}
   constructor(
     public readonly city: City,
-    public handling: Handling = 'momentum',
+    public handling: Handling = defaultHandling,
   ) {
     this.collision = new Collision(city)
     this.spawn(0)
@@ -209,6 +213,7 @@ export class Flight {
     this.glide = 0
     this.carry = this.free && this.speed > 2
     this.steerRate = 0
+    this.inertia.reset(this)
   }
   get height() {
     return Math.max(0, this.p.y - stand - this.ground)
@@ -232,6 +237,7 @@ export class Flight {
       carry: this.carry,
       pilot: this.pilot,
       hammer: this.hammer.save(),
+      inertia: new Inertia().copy(this.inertia),
       p: this.p.clone(),
       v: this.v.clone(),
       yaw: this.yaw,
@@ -271,6 +277,8 @@ export class Flight {
     this.coasting = this.free && mark.coasting
     this.glide = this.free ? mark.glide : 0
     this.carry = this.free && mark.carry
+    if (this.acro === !!mark.attitude) this.inertia.copy(mark.inertia)
+    else this.inertia.reset(this)
     this.body.reset(this)
     this.sash.advance(this, DT, true)
   }
@@ -323,6 +331,7 @@ export class Flight {
     this.thrust = s.airborne ? 0.36 : 0
     this.face()
     if (this.acro) this.attitude.reset(this)
+    this.inertia.reset(this)
     this.body.reset(this)
     this.sash.advance(this, DT, true)
   }
@@ -350,6 +359,7 @@ export class Flight {
     if (this.powered) return
     const takeoff = this.phase === 'walk' || (this.phase === 'jump' && this.airborneTime < 0.48)
     if (this.acro && this.phase !== 'off') this.attitude.reset(this)
+    this.inertia.reset(this)
     this.phase = 'fly'
     this.launch = 1
     this.land = this.slam = 0
@@ -634,6 +644,7 @@ export class Flight {
       this.glide = 0
       this.carry = this.coasting = false
       this.hammer.reset()
+      this.inertia.reset(this)
       this.ragdoll = new Ragdoll(
         this.collision,
         this.body.pose,
@@ -837,6 +848,7 @@ export class Flight {
     this.slam = Math.max(0, this.slam - dt * 1.45)
     this.impact = Math.max(0, this.impact - dt * 1.75)
     this.boom = Math.max(0, this.boom - dt * 1.24)
+    this.inertia.step(this, this.oldV, dt)
     this.body.play(this, dt)
     this.sash.advance(this, dt)
   }

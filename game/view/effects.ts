@@ -103,6 +103,8 @@ function jets(u: Rig, suit: Suit) {
     if (!flame.visible) return
     const cruise = smooth(12, 38, mix(f.v.dot(f.aim), f.speed, f.glide))
     const charge = f.thrust
+    const flaps = f.body.brakes
+    const turn = reduced ? 0 : (flaps.backR - flaps.backL) * (1 - f.glide)
     const jet = f.preparing ? f.charge * 0.12 : mix(1, 0.15 + 0.85 * smooth(0.12, 0.54, charge), f.glide)
     for (let i = 0; i < emitters.length; i++) {
       const [name, x, y, z, w] = emitters[i]
@@ -124,7 +126,11 @@ function jets(u: Rig, suit: Suit) {
       let length = (0.46 + 0.44 * charge + 0.64 * cruise + 0.8 * f.burn) * flick
       if (i >= 4) length *= 0.44
       if (i === 2 || i === 3) length *= 0.77
-      const amplitude = (0.48 + charge * 0.52 + 0.42 * f.burn + 0.35 * f.launch) * (i > 3 ? 0.66 : 1)
+      // The outside jets fire harder as the inside brakes deploy.
+      const bias = 1 - turn * sign * (i < 2 ? 0.26 : 0.58)
+      length *= bias
+      const amplitude =
+        (0.48 + charge * 0.52 + 0.42 * f.burn + 0.35 * f.launch) * (i > 3 ? 0.66 : 1) * Math.sqrt(bias)
       a.origin.setXYZ(i, source.x, source.y, source.z)
       a.axis.setXYZ(i, dir.x, dir.y, dir.z)
       a.power.setXYZ(i, length * jet, w, amplitude * (f.preparing ? f.charge : Math.sqrt(jet)))
@@ -270,11 +276,13 @@ export class Effects {
   private seeds: T.Vector3[] = []
   private wake: Trails
   private vapor: Trails
+  private swing: Trails
   private inverse = new T.Quaternion()
-  constructor(u: Rig, suit: Suit) {
-    this.wake = new Trails(u, true)
-    this.vapor = new Trails(u, false)
-    this.root.add(this.wake.mesh, this.vapor.mesh)
+  constructor(u: Rig, suit: Suit, dhor: Suit) {
+    this.wake = new Trails(u, 'water')
+    this.vapor = new Trails(u, 'vapor')
+    this.swing = new Trails(u, 'hammer', dhor.uniforms.energy)
+    this.root.add(this.wake.mesh, this.vapor.mesh, this.swing.mesh)
     this.exhaust = jets(u, suit)
     this.particles = new Particles(u)
     this.shock = new T.Mesh(
@@ -310,10 +318,12 @@ export class Effects {
     this.particles.reset()
     this.wake.clear()
     this.vapor.clear()
+    this.swing.clear()
   }
   sample(f: FlightImage) {
     this.wake.sample(f)
     this.vapor.sample(f)
+    if (f.dhor) this.swing.sample(f)
   }
   update(
     f: FlightImage,
@@ -325,6 +335,7 @@ export class Effects {
   ) {
     this.wake.update(f, !reduced)
     this.vapor.update(f, third && !reduced)
+    this.swing.update(f, f.dhor && f.powered && third && !reduced)
     this.exhaust.update(f, third, reduced)
     this.particles.update(f, dt, height)
     const rate = clamp(Math.log1p(f.speed / 42) / 2.47, 0, 1.32)

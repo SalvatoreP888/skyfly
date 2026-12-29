@@ -88,8 +88,8 @@ export class View {
     this.suit = suit
     this.dhor = dhor
     this.storm = new Storm(this.u, dhor, this.f.sash.strands[0].length)
-    this.effects = new Effects(this.u, suit)
-    this.screening = new Effects(this.u, suit)
+    this.effects = new Effects(this.u, suit, dhor)
+    this.screening = new Effects(this.u, suit, dhor)
     this.screening.root.visible = false
     this.scene.add(this.screening.root)
     this.city = new Metropolis(this.u, this.f.city)

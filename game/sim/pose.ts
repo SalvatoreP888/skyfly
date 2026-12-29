@@ -1,26 +1,25 @@
 import { Euler, Quaternion, Vector3 } from 'three'
-import joints from '../assets/pivots.json'
 import { clamp, damp, mix, PI, smooth, wrap } from './math'
 import type { Flight } from './flight'
 import { Foot } from './footwork'
+import { reachHammer } from './reach'
 
-export type Joint = keyof typeof joints
-export const bones = Object.keys(joints) as Joint[]
+import { bones, makePose, offsets, parents, poseMap, type Joint } from './skeleton'
+export { bones, makePose, offsets, parents, poseMap, type Joint, type Pose } from './skeleton'
+
 const euler = new Euler()
 const q = new Quaternion(),
   tmp = new Vector3()
-const rest = (name: Joint) => new Vector3().fromArray(joints[name].slice(1) as number[])
-export function poseMap<T>(fn: (name: Joint) => T) {
-  return Object.fromEntries(bones.map((b) => [b, fn(b)])) as Record<Joint, T>
+const wrist = new Quaternion()
+const neutral = new Quaternion()
+const lastWrist = new Vector3()
+const wristArc = new Vector3()
+function wristVector(out: Vector3, elbow: Quaternion, hand: Quaternion) {
+  wrist.copy(elbow).invert().multiply(hand)
+  out.set(wrist.x, wrist.y, wrist.z)
+  const radians = 2 * Math.atan2(out.length(), Math.abs(wrist.w))
+  return out.setLength(wrist.w < 0 ? -radians : radians)
 }
-export const parents = poseMap((name) => joints[name][0] as Joint | null)
-export const offsets = poseMap((name) => {
-  const parent = parents[name]
-  return parent ? rest(name).sub(rest(parent)) : new Vector3(0, 0.017, 0)
-})
-export const makePose = () => poseMap(() => ({ p: new Vector3(), q: new Quaternion() }))
-export type Pose = ReturnType<typeof makePose>
-
 /** Airbrake positions share the 120 Hz pose clock, including during power loss. */
 export class Airbrakes {
   backL = 0
@@ -77,9 +76,17 @@ export class Performer {
   private palmAim = new Vector3()
   private palmCorrection = new Quaternion()
   private rate = 1
-  private update(name: Joint, x: number, y = 0, z = 0, order: Euler['order'] = 'YXZ') {
-    q.setFromEuler(euler.set(x, y, z, order))
-    this.local[name].slerp(q, this.rate)
+  private update(name: Joint, x: number, y = 0, z = 0, cone = Infinity, maxStep = Infinity) {
+    q.setFromEuler(euler.set(x, y, z, 'YXZ'))
+    // A roll, a load reversal and a tuck can all be active at once.
+    // Limit the combined local angle, leaving ragdoll recovery continuous.
+    if (cone < Infinity) {
+      const bend = neutral.angleTo(q)
+      if (bend > cone) q.slerp(neutral, 1 - cone / bend)
+    }
+    const joint = this.local[name]
+    const turn = maxStep < Infinity ? joint.angleTo(q) : 0
+    joint.slerp(q, turn > 0 ? Math.min(this.rate, maxStep / turn) : this.rate)
   }
   reset(f: Flight) {
     this.right.clear()
@@ -176,6 +183,27 @@ export class Performer {
     const hover = this.hover * (1 - tuck)
     const brake = f.braking
     const pull = f.dhor ? f.hammer.tension * this.hover : 0
+    // The rig shares one clock with the controller. The shoulders take
+    // the load first. The belt and heavy boots can still be swinging
+    // the other way when the pilot reverses.
+    const motion = f.inertia
+    const weight = this.hover * (1 - this.settle)
+    const turn = weight * motion.lead.x
+    const climb = weight * motion.lead.y
+    const thrust = weight * motion.lead.z
+    const pelvis = weight * motion.hips.x
+    const liftBelt = weight * motion.hips.y
+    const lag = weight * (motion.hips.x - motion.trail.x)
+    const drop = weight * (motion.hips.y - motion.trail.y)
+    const surge = weight * (motion.lead.z - motion.trail.z)
+    const jolt = weight * motion.impact
+    const wrench = pull * f.hammer.load
+    const brace = clamp(-thrust, 0, 1)
+    // In level flight the plates form a shallow arch. The lead palm
+    // pushes into a stop first, then the other arm balances the rotation.
+    const stream = f.dhor ? 0 : tuck * (1 - brake)
+    const trim = stream * (1 - 0.54 * f.burn)
+    const stop = f.dhor ? 0 : brake * brace
     const land = this.crouch
     const start = f.launch
     // The chest leads the corkscrew. Tuck the inside knee while the
@@ -207,32 +235,71 @@ export class Performer {
         euler.set((-tuck * PI) / 2, -0.215 * idle + 0.101 * Math.sin(stride) * run, 0, 'YXZ'),
       ),
     )
-    this.local.hip.slerp(q, this.rate)
+    q.multiply(
+      this.axis.setFromEuler(
+        euler.set(
+          0.125 * liftBelt - 0.081 * surge + 0.105 * brace,
+          (f.dhor ? 0.16 : 0.11) * lag,
+          -(f.dhor ? 0.14 : 0.1) * pelvis,
+        ),
+      ),
+    )
+    const hipRate = instant ? 1 : this.rate * (1 - weight * (f.dhor ? 0.47 : 0.32))
+    const hipStep = this.local.hip.angleTo(q)
+    this.local.hip.slerp(q, hipStep > 0 && !instant ? Math.min(hipRate, (14 * dt) / hipStep) : hipRate)
     this.update(
       'chest',
-      -0.047 - 0.048 * run + 0.067 * hover - 0.29 * land + 0.035 * Math.sin(2.25 * t) * idle - 0.04 * tuck,
-      -0.24 * idle -
+      -0.047 -
+        0.048 * run +
+        0.067 * hover -
+        0.29 * land +
+        0.035 * Math.sin(2.25 * t) * idle -
+        0.04 * tuck +
+        0.127 * stream +
+        0.016 * trim * Math.sin(t * 3.5) +
+        0.23 * climb -
+        0.085 * liftBelt -
+        0.13 * brace +
+        0.085 * surge,
+      0.18 * turn +
+        0.13 * wrench -
+        0.24 * idle -
         0.13 * Math.sin(stride) * run -
-        clamp(twist, -0.52, 0.52) * 0.33 +
+        clamp(twist, -0.52, 0.52) * (0.33 - 0.22 * tuck) +
         0.19 * pull -
         0.25 * spin -
         0.12 * lead +
         0.16 * catchLoad,
-      -0.12 * f.bank + 0.037 * idle + 0.17 * pull - 0.115 * lead - 0.13 * push,
+      -0.086 * f.bank +
+        0.037 * idle +
+        0.136 * stop +
+        0.075 * pull -
+        0.115 * lead -
+        0.13 * push -
+        (f.dhor ? 0.32 : 0.245) * turn +
+        0.1 * pelvis,
+      0.67,
     )
     this.update(
       'head',
       clamp(
         (f.free ? wrap(look - this.forward) + 0.12 * Math.sin(this.forward) : pitch - this.forward * 0.88) +
           0.058 +
+          0.12 * climb -
+          0.11 * jolt +
           land * 0.17 +
           0.4 * f.compression +
           0.19 * push,
         -0.51,
         1.23,
       ),
-      clamp(-twist, -0.83, 0.83) - 0.18 * idle + 0.092 * idle * Math.sin(0.84 * t) + 0.12 * spin,
-      f.bank * 0.3 - 0.034 * idle + 0.19 * lead,
+      clamp(-twist - 0.24 * turn, -0.83, 0.83) -
+        0.18 * idle +
+        0.092 * idle * Math.sin(0.84 * t) +
+        0.12 * spin,
+      f.bank * 0.23 - 0.034 * idle + 0.19 * lead - 0.13 * turn,
+      1.34,
+      instant ? Infinity : 9.6 * dt,
     )
     for (const sign of [-1, 1]) {
       const id = sign === 1 ? 'R' : 'L'
@@ -242,10 +309,20 @@ export class Performer {
       const offset = sign === -1 ? 1 : 0
       const inside = Math.max(0, spin * sign)
       const outside = Math.max(0, -spin * sign)
+      const reach = Math.max(0, turn * sign)
+      const counter = Math.max(0, -turn * sign)
+      const bent = Math.max(0, pelvis * sign)
+      const scissor = (offset ? 1 : -1) * (0.125 * surge + 0.085 * drop + 0.095 * wrench)
       const flutter = Math.sin(t * 5.3 + sign) * hover
       const legRise = this.swing * (0.29 + offset * 0.67) + wind * (0.28 + 0.12 * Math.sin(t * 4.6 + sign))
       const sweep = cycle * run * (0.51 + 0.26 * dash)
       const knee =
+        trim * (0.11 + 0.097 * offset + 0.048 * Math.sin(t * 3.2 + sign)) +
+        0.32 * stop * offset +
+        (f.dhor ? 0.59 : 0.72) * bent +
+        0.19 * Math.abs(liftBelt) +
+        0.16 * brace +
+        (0.09 + 0.25 * offset) * jolt +
         pull * (offset * 0.63 + 0.07 + 0.035 * Math.sin(t * 7 + sign)) +
         run * (0.16 + (0.57 + dash * 0.53) * behind) +
         hover * (0.32 + 0.15 * offset) +
@@ -261,6 +338,10 @@ export class Performer {
         idle * 0.16 +
         tuck * 0.082
       const thigh =
+        scissor +
+        0.21 * bent +
+        0.21 * drop -
+        0.09 * liftBelt +
         pull * (0.34 * offset - 0.065) +
         sweep +
         knee * 0.55 +
@@ -272,23 +353,31 @@ export class Performer {
         0.18 * inside +
         0.26 * offset * catchLoad +
         0.048 * flutter -
+        0.073 * trim +
+        0.19 * offset * stop -
         0.08 * tuck +
         idle * (offset * 0.18 - 0.06)
       this.update(
         ('thigh' + id) as Joint,
         thigh,
-        -sign * (0.105 * idle + 0.055 * hover),
-        sign *
-          (0.065 * pull +
-            0.175 * idle +
-            0.15 * hover +
-            0.21 * brake +
-            0.18 * wind +
-            0.28 * land +
-            0.036 * tuck +
-            0.032 * run),
+        -sign * (0.105 * idle + 0.055 * hover + 0.145 * bent) - 0.09 * lag,
+        (f.dhor ? 0.35 : 0.29) * lag -
+          0.13 * pelvis +
+          sign *
+            (0.065 * pull +
+              0.13 * Math.abs(pelvis) +
+              0.105 * jolt +
+              0.08 * wrench +
+              0.175 * idle +
+              0.15 * hover +
+              0.21 * brake +
+              0.18 * wind +
+              0.28 * land +
+              0.036 * tuck +
+              0.032 * run),
+        1.58,
       )
-      this.update(('shin' + id) as Joint, -knee)
+      this.update(('shin' + id) as Joint, -Math.min(knee, 2.26))
       this.update(
         ('boot' + id) as Joint,
         knee -
@@ -298,46 +387,35 @@ export class Performer {
           0.16 * wind -
           0.16 * behind * run +
           0.38 * brake -
-          0.12 * legRise,
+          0.12 * legRise -
+          0.16 * surge +
+          0.12 * bent,
       )
       const back = run * (-0.4 - 0.54 * cycle - 0.38 * dash * cycle)
       const flare = sign * f.bank
       if (f.dhor && sign === 1) {
-        // The hammer is rigidly gripped. Lead with the shoulder, extend
-        // the elbow under tension and swing the weight up to arrest a dive.
-        const grip = Math.max(this.hover, 0.76 * f.charge)
-        const swing = 0.17 * Math.sin(stride) * run
-        const heading = f.hammer.heading
-        const desired = acro
-          ? Math.asin(clamp(f.attitude.up.dot(heading), -1, 1))
-          : Math.atan2(heading.y, Math.hypot(heading.x, heading.z))
-        const hammerLead = clamp(
-          1.44 + (f.free ? wrap((tuck > 0.6 ? pitch : desired) - this.forward) : desired - this.forward),
-          1.12,
-          2.96,
-        )
-        const raise =
-          2.33 * grip +
-          (hammerLead - 2.33) * pull +
-          0.32 * brake -
-          (1 - grip) * (0.21 + swing) +
-          0.13 * outside
-        this.update(
-          'armR',
-          raise,
-          -0.2 * pull - clamp(twist, -0.62, 0.62) * 0.53,
-          0.38 + 0.11 * pull + 0.12 * hover + 0.18 * land,
-        )
-        this.update('foreR', 0.48 + 0.17 * grip - 0.48 * pull + 0.42 * run + 0.18 * land, 0, 0.05)
-        this.update(
-          'handR',
-          -1.09 + 0.49 * grip + 0.22 * run + 0.39 * land,
-          -0.35 + 0.18 * grip,
-          -0.045 - 0.11 * pull,
+        reachHammer(
+          f,
+          this.local,
+          {
+            tuck,
+            hover: this.hover,
+            glide,
+            outside,
+            crouch: land,
+            response: this.rate,
+          },
+          dt,
         )
         continue
       }
       const open =
+        (offset - 0.41) * 0.57 * stop +
+        trim * (0.025 + 0.026 * Math.sin(3.3 * t + sign)) +
+        0.54 * counter +
+        0.14 * reach +
+        0.21 * jolt +
+        0.19 * Math.abs(climb) +
         0.49 * outside +
         0.12 * inside +
         0.26 * catchLoad +
@@ -354,6 +432,13 @@ export class Performer {
         0.31 * this.swing +
         land * (0.22 + 0.39 * offset)
       const shoulder =
+        (0.34 - 0.79 * offset) * stop +
+        trim * (0.061 * sign + 0.048 * Math.sin(3.27 * t + sign)) +
+        0.4 * reach -
+        0.39 * counter -
+        0.24 * climb -
+        0.22 * thrust +
+        0.12 * jolt +
         0.5 * inside -
         0.34 * outside +
         0.82 * offset * catchLoad -
@@ -371,6 +456,10 @@ export class Performer {
         flare * 0.3
       this.update(('arm' + id) as Joint, shoulder, sign * (0.27 * tuck - 0.11 * hover), sign * open)
       const elbow =
+        0.41 * reach +
+        0.19 * counter +
+        0.22 * brace +
+        0.14 * jolt +
         0.51 * inside +
         0.44 * catchLoad +
         0.21 * offset * push +
@@ -396,6 +485,7 @@ export class Performer {
       const bone = this.pose[b]
       if (!parent) {
         bone.p.copy(f.p).add(offsets.hip).add(this.recovery)
+        bone.p.addScaledVector(motion.shift, weight)
         bone.p.y += this.bob
         bone.q.copy(this.local[b])
       } else {
@@ -418,12 +508,21 @@ export class Performer {
     if (!f.dhor && this.hover > 0.001) {
       for (const sign of [-1, 1]) {
         const hand = this.pose[sign < 0 ? 'handL' : 'handR']
-        const palm = tmp.set(-sign, 0, 0).applyQuaternion(hand.q)
         const desired = this.palmAim
-          .set(sign * 0.125, -1, 0.06)
+          .set(sign * 0.125 - 0.23 * turn, -1, 0.06 - 0.19 * climb * tuck)
           .normalize()
           .applyQuaternion(this.pose.hip.q)
-        desired.lerp(f.aim, brake * 0.96).normalize()
+        // Swing out around the side rather than interpolating through a
+        // zero-length vector between aft-facing thrust and full braking.
+        const palmBrake = brake + sign * 0.68 * stop * (1 - brake)
+        desired.lerp(f.aim, palmBrake * 0.96)
+        desired.addScaledVector(
+          tmp.set(sign, 0, 0).applyQuaternion(this.pose.hip.q),
+          1.35 * palmBrake * (1 - palmBrake),
+        )
+        if (desired.lengthSq() < 1e-8) desired.copy(tmp)
+        desired.normalize()
+        const palm = tmp.set(-sign, 0, 0).applyQuaternion(hand.q)
         q.setFromUnitVectors(palm, desired)
         hand.q.premultiply(this.palmCorrection.identity().slerp(q, this.hover * 0.94 * (1 - this.settle)))
         // Favor a natural arm silhouette over forcing the nozzle to turn
@@ -431,6 +530,19 @@ export class Performer {
         const elbow = this.pose[sign < 0 ? 'foreL' : 'foreR']
         const angle = elbow.q.angleTo(hand.q)
         if (angle > 1.78) hand.q.slerp(elbow.q, 1 - 1.78 / angle)
+        if (!instant) {
+          // Stay inside the wrist cone even if the two target rotations
+          // straddle 180 degrees. Cross neutral instead of flipping over.
+          const old = this.last
+          wristVector(lastWrist, old[sign < 0 ? 'foreL' : 'foreR'].q, old[sign < 0 ? 'handL' : 'handR'].q)
+          wristVector(wristArc, elbow.q, hand.q).sub(lastWrist)
+          const step = 15 * dt
+          if (wristArc.lengthSq() > step * step) {
+            wristArc.setLength(step).add(lastWrist)
+            const radians = wristArc.length()
+            hand.q.copy(elbow.q).multiply(wrist.setFromAxisAngle(wristArc.normalize(), radians))
+          }
+        }
       }
     }
   }

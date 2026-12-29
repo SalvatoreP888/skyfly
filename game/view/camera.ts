@@ -21,6 +21,8 @@ export class Chase {
   private surge = 0
   private loose = 0
   private shoulder = 0
+  private pull = 0
+  private counter = 0
   private speedFov = 0
   private skimming = 0
   private shake = 0
@@ -47,7 +49,7 @@ export class Chase {
     this.pitch = f.pitch
     this.walk = f.phase === 'walk' ? 1 : 0
     this.speedFov = this.shake = this.roll = this.glide = this.skimming = 0
-    this.surge = this.loose = this.shoulder = 0
+    this.surge = this.loose = this.shoulder = this.pull = this.counter = 0
     this.tracking = false
     this.followingRoll = f.acro && (f.powered || f.phase === 'off')
     this.levelingRoll = false
@@ -125,6 +127,12 @@ export class Chase {
     this.surge = damp(this.surge, motion * smooth(5, 38, f.speed) * clamp(along / 110, -1, 1), 9, dt)
     this.loose = damp(this.loose, Number(off), 9, dt)
     this.shoulder = damp(this.shoulder, motion * clamp(-f.bank, -1, 1), 5.9, dt)
+    // Hold the previous line for a beat as the pilot changes course.
+    // Use a bounded offset, so a sharp pull can't change the player's aim.
+    const load = motion * this.glide * (1 - portrait) * (1 - this.skimming)
+    const tension = f.dhor ? 0.44 * f.hammer.load + 0.56 * f.inertia.impact : f.inertia.impact
+    this.pull = damp(this.pull, load * tension, 9, dt)
+    this.counter = damp(this.counter, load * f.inertia.lead.x, 7.6, dt)
     this.speedFov = damp(
       this.speedFov,
       8 * smooth(0, 57, f.speed) + 10 * smooth(56, 445, f.speed) + 3 * f.boom,
@@ -155,7 +163,7 @@ export class Chase {
     } else {
       const roll = this.roll
       const tilt =
-        (-0.048 - 0.118 * this.glide - 0.052 * this.walk - 0.135 * this.skimming) *
+        (-0.048 - 0.118 * this.glide - 0.052 * this.walk - 0.135 * this.skimming - 0.066 * load) *
         (1 - smooth(1.08, 1.46, Math.abs(Math.asin(Math.sin(pitch)))))
       this.orient(f, pitch + tilt, yaw, roll, dt)
       cam.fov =
@@ -171,14 +179,19 @@ export class Chase {
         0.29 * this.glide +
         0.54 * this.loose +
         1.61 * this.skimming +
+        (1 - sideView) * (0.36 * this.pull - 0.42 * load) +
         0.27 * this.surge
       const up =
         0.55 +
         0.15 * this.walk +
-        0.09 * this.glide +
+        0.09 * this.glide -
+        0.077 * load +
         0.09 * Math.sin(time * 26) * shake -
         0.19 * motion * f.launch ** 2
-      const strafe = this.shoulder * (0.72 - 0.36 * portrait) + 0.39 * this.walk * (1 - portrait)
+      const strafe =
+        this.shoulder * (0.72 - 0.36 * portrait) +
+        0.39 * this.walk * (1 - portrait) -
+        0.21 * this.counter * (1 - sideView)
       offset.set(strafe, up, boom).applyQuaternion(cam.quaternion)
       if (f.dhor && f.powered) offset.addScaledVector(f.aim, sideView * 0.39)
       anchor.copy(f.p)

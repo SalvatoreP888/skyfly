@@ -854,7 +854,7 @@ test('separate river skims have transparent endpoints instead of a streak across
   start(2)
   const wake = new Trails(
     { grain: { value: new DataTexture() }, night: { value: 0 }, clock: { value: 0 } },
-    true,
+    'water',
   )
   const sample = (lift: number, frames: number) => {
     f.p.y = SEA + stand + lift

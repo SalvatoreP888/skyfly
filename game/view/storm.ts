@@ -177,11 +177,15 @@ export class Storm {
     this.charge.value = f.powered
       ? reduced
         ? 0.61
-        : 0.94 + f.burn * 0.32 + 0.4 * f.launch - f.glide * 0.42 * (1 - f.hammer.tension)
+        : 0.94 +
+          f.burn * 0.32 +
+          0.4 * f.launch +
+          0.55 * f.hammer.load -
+          f.glide * 0.42 * (1 - f.hammer.tension)
       : 0.27 + 0.7 * f.charge
     if (!this.arc.visible) return
     const t = f.time * 8.1
-    const weight = f.hammer.tension
+    const weight = f.hammer.tension * (1 + 0.24 * f.hammer.load)
     const positions = this.arc.geometry.attributes.position
     side.set(1, 0, 0).applyQuaternion(hand.q)
     up.set(0, 1, 0).applyQuaternion(hand.q)
@@ -198,6 +202,7 @@ export class Storm {
       if (along) {
         end
           .copy(hand.p)
+          .lerp(f.body.pose.foreR.p, 0.93 * f.hammer.load)
           .addScaledVector(side, 0.12 * sign)
           .addScaledVector(up, -0.15)
       } else {
@@ -209,7 +214,7 @@ export class Storm {
       v.subVectors(end, start).normalize()
       view.subVectors(cam.position, center)
       cross.crossVectors(v, view).normalize()
-      const width = along ? 0.03 : 0.046 + 0.024 * f.burn
+      const width = along ? 0.03 + 0.018 * f.hammer.load : 0.046 + 0.024 * f.burn
       for (let i = 0; i < steps; i++) {
         const a = i / (steps - 1),
           seed = k * 43 + i * 7

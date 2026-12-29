@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
 import { launch, monitor } from '../launch.mjs'
+import { captureWeight } from './weight.mjs'
 import { captureTurn, recordComparison, turnModes } from './turn.mjs'
 
 const movie = !process.argv.includes('sample')
@@ -14,24 +15,15 @@ if (process.argv[2] === 'turn' || process.argv[2] === 'throttle') {
   process.exit(0)
 }
 const turn = turnModes.find((mode) => process.argv[2] === 'turn-' + mode)
-const shutdown = process.argv.includes('shutdown')
-const duo = process.argv.includes('duo')
-const handling = process.argv.includes('handling')
-const folder = turn
-  ? 'verification/track-' + turn + (movie ? '' : '-sample')
-  : handling
-    ? 'verification/handling' + (movie ? '' : '-sample')
-    : duo
-      ? 'verification/duo' + (movie ? '' : '-sample')
-      : shutdown
-        ? 'verification/shutdown' + (movie ? '' : '-sample')
-        : movie
-          ? 'verification/flight'
-          : 'verification/storyboard'
+const sequence = ['weight', 'handling', 'duo', 'shutdown'].find((name) => process.argv.includes(name))
+const shutdown = sequence === 'shutdown'
+const series = turn ? 'track-' + turn : sequence
+const folder =
+  'verification/' + (series ? series + (movie ? '' : '-sample') : movie ? 'flight' : 'storyboard')
 const width = turn ? 704 : movie ? (shutdown ? 960 : 1280) : 848
 const height = turn ? 792 : (width * 9) / 16
 const fps = 24
-const takeEvery = movie ? 1 : turn ? 9 : shutdown || duo || handling ? 6 : 12
+const takeEvery = movie ? 1 : turn ? 9 : sequence ? 6 : 12
 const rate = 48000
 const html = readFileSync('releases/Skyfly.html')
 const server = createServer((_, response) => {
@@ -130,7 +122,9 @@ try {
 
   if (turn) {
     await captureTurn({ mode: turn, page, button, down, up, fly, track })
-  } else if (handling) {
+  } else if (sequence === 'weight') {
+    await captureWeight({ page, button, key, down, up, fly, track, fps })
+  } else if (sequence === 'handling') {
     // Capture-only captions describe the actual keyboard inputs below.
     // Keep the real HUD, but give the captions the space used by hints.
     await page.addStyleTag({
@@ -217,7 +211,7 @@ try {
     await up('w', 'Shift')
     const end = track.at(-1)
     assert.ok(end.phase === 'fly' && end.speed > 410 && end.p[2] < 1584)
-  } else if (duo) {
+  } else if (sequence === 'duo') {
     // All alternate angles come from the in-game replay of the preceding
     // flight. The timeline is the only thing that moves backwards.
     const clip = async (start, count, showControls = false) => {
@@ -456,13 +450,7 @@ if (movie && !turn) {
       '160k',
       '-movflags',
       '+faststart',
-      handling
-        ? 'verification/Skyfly-handling.mp4'
-        : duo
-          ? 'verification/Skyfly-duo.mp4'
-          : shutdown
-            ? 'verification/Skyfly-shutdown.mp4'
-            : 'verification/Skyfly-flight.mp4',
+      'verification/Skyfly-' + (sequence ?? 'flight') + '.mp4',
     ],
     { stdio: 'inherit' },
   )

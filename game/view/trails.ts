@@ -1,6 +1,7 @@
 import * as T from 'three'
 import type { FlightImage } from '../sim/take'
 import { SEA } from '../sim/city'
+import { hammerCenter } from '../sim/hammer'
 import { clamp, smooth } from '../sim/math'
 import type { Rig } from './atmosphere'
 
@@ -23,11 +24,17 @@ export class Trails {
   private last = 0
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>
   private readonly life: number
+  private readonly water: boolean
+  private readonly hammer: boolean
   constructor(
     u: Pick<Rig, 'grain' | 'night' | 'clock'>,
-    private water: boolean,
+    type: 'water' | 'vapor' | 'hammer',
+    energy?: T.IUniform<T.Color>,
   ) {
-    this.life = water ? 1.92 : 0.187
+    const water = type === 'water'
+    this.water = water
+    this.hammer = type === 'hammer'
+    this.life = water ? 1.92 : this.hammer ? 0.145 : 0.187
     const geometry = new T.BufferGeometry()
     geometry.setAttribute(
       'position',
@@ -43,7 +50,12 @@ export class Trails {
     }
     geometry.setIndex(index)
     const material = new T.ShaderMaterial({
-      uniforms: { grain: u.grain, night: u.night, clock: u.clock },
+      uniforms: {
+        grain: u.grain,
+        night: u.night,
+        clock: u.clock,
+        energy: energy ?? { value: new T.Color() },
+      },
       vertexShader: `
         attribute vec3 ribbon;
         varying vec3 trail;
@@ -53,9 +65,10 @@ export class Trails {
           point=position;
           gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
         }`,
-      defines: water ? { SPRAY: 1 } : {},
+      defines: water ? { SPRAY: 1 } : this.hammer ? { SWING: 1 } : {},
       fragmentShader: `
         uniform float night,clock;
+        uniform vec3 energy;
         uniform sampler2D grain;
         varying vec3 trail;
         varying vec3 point;
@@ -67,6 +80,9 @@ export class Trails {
           float noise=.55*texture2D(grain,uv+clock*.003).r+.45*texture2D(grain,uv*5.).g;
           opacity*=smoothstep(.08,.74,noise)*(.77+.26*sin(noise*9.+roll*7.));
           vec3 tint=mix(vec3(.43,.74,.81),vec3(.92,1.,1.),noise)*(.99-.44*night);
+          #elif defined(SWING)
+          opacity*=.24+.64*pow(roll,4.);
+          vec3 tint=energy+vec3(.22)*pow(roll,7.);
           #else
           opacity*=.67*smoothstep(.5,1.7,length(cameraPosition-point));
           vec3 tint=vec3(.74,.91,1.);
@@ -98,6 +114,8 @@ export class Trails {
     let weight = 0
     if (this.water) {
       if (f.powered && f.overWater) weight = smooth(8, 32, f.horizontal) * (1 - smooth(1.8, 6, f.height))
+    } else if (this.hammer) {
+      if (f.powered) weight = smooth(0.31, 0.89, Math.max(f.hammer.draw, f.hammer.load)) * f.hammer.tension
     } else if (f.powered && f.speed > 19) {
       const lateral = air.copy(f.accel).cross(f.v).length() / f.speed
       weight = clamp(smooth(15, 99, lateral) * 0.96 + Math.abs(Math.sin(f.roll * 0.5)) * 0.76)
@@ -119,6 +137,14 @@ export class Trails {
         .setY(SEA + 0.055)
       slot.right.copy(slot.left)
       slot.spread = clamp(f.horizontal * 0.17, 3.5, 14)
+    } else if (this.hammer) {
+      // Keep both ends of the sweep relative to the flying pilot. A
+      // world-space trail at speed would draw a line over the whole suit.
+      const hand = f.body.pose.handR
+      center.copy(hammerCenter).applyQuaternion(hand.q).add(hand.p).sub(f.p)
+      slot.out.set(1, 0, 0).applyQuaternion(hand.q)
+      slot.left.copy(center).addScaledVector(slot.out, -0.3)
+      slot.right.copy(center).addScaledVector(slot.out, 0.3)
     } else {
       const pose = f.body.pose
       slot.out.set(1, 0, 0).applyQuaternion(pose.chest.q)
@@ -140,6 +166,7 @@ export class Trails {
     if (!visible || f.time - this.samples[this.last].time > this.life) return
     const geo = this.mesh.geometry,
       { position, ribbon } = geo.attributes
+    if (this.hammer) air.copy(f.v).clampLength(0, 5)
     let count = 0
     for (let i = 0; i < capacity; i++) {
       const slot = this.samples[(this.last + capacity - i) % capacity]
@@ -148,11 +175,12 @@ export class Trails {
       const fade = age / this.life
       let a = slot.weight * (1 - fade) ** 1.45
       if (this.water) a *= smooth(0, 0.026, age)
-      if (!this.water) a *= 1 - smooth(3, 14, slot.left.distanceTo(f.p))
+      if (!this.water && !this.hammer) a *= 1 - smooth(3, 14, slot.left.distanceTo(f.p))
       for (const sign of [-1, 1]) {
         center.copy(sign < 0 ? slot.left : slot.right)
         if (this.water) center.addScaledVector(slot.out, sign * (0.39 + slot.spread * age))
-        const width = this.water ? 0.82 + age * 1.83 : 0.065 + age * 0.8
+        if (this.hammer) center.add(f.p).addScaledVector(air, -age)
+        const width = this.water ? 0.82 + age * 1.83 : this.hammer ? 0.083 - 0.052 * fade : 0.065 + age * 0.8
         normal.copy(slot.out).multiplyScalar(width)
         for (const k of [-1, 1]) {
           position.setXYZ(count, center.x + normal.x * k, center.y + normal.y * k, center.z + normal.z * k)

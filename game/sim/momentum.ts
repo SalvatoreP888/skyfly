@@ -5,6 +5,7 @@ import type { Flight } from './flight'
 
 export const handlingModes = ['momentum', 'assisted', 'acro'] as const
 export type Handling = (typeof handlingModes)[number]
+export const defaultHandling: Handling = 'momentum'
 const drive = new Vector3(),
   slip = new Vector3()
 
@@ -21,7 +22,7 @@ export function accelerate(f: Flight, request: Vector3, forward: number, effort:
   // a stationary hover should still support the pilot's weight.
   const glide = smooth(5, 12, f.horizontal) * (1 - smooth(0, 0.1, effort))
   const drag = f.density * (0.00048 + 0.00016 * glide) * f.speed
-  const max = (68 + 205 * jet + 1100 * rocket) * (f.dhor ? 0.58 + 0.63 * f.hammer.tension : 1)
+  const max = (68 + 205 * jet + 1100 * rocket) * (f.dhor ? f.hammer.drive : 1)
   // A light touch should bend a glide slightly. Scale both the steering
   // gain and the limit on lateral acceleration, even at supersonic speed.
   const steering = f.acro ? 0 : clamp(forward)

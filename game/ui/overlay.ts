@@ -2,7 +2,7 @@ import { Euler, Vector3, type PerspectiveCamera } from 'three'
 import { locationName, starts } from '../sim/city'
 import type { Threat } from '../sim/collision'
 import { modes, type Flight } from '../sim/flight'
-import { handlingModes, type Handling } from '../sim/momentum'
+import { defaultHandling, handlingModes, type Handling } from '../sim/momentum'
 import { clamp } from '../sim/math'
 import type { Take } from '../sim/take'
 import { lighting } from '../view/atmosphere'
@@ -56,7 +56,7 @@ function pointInstrument(
   el.hidden = true
 }
 const defaults = {
-  handling: 'momentum' as Handling,
+  handling: defaultHandling,
   absorb: false,
   dhor: false,
   audio: true,

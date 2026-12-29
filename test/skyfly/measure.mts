@@ -9,6 +9,7 @@ import { handlingModes } from '../../game/sim/momentum'
 import { stand } from '../../game/sim/collision'
 import type { Pilot } from '../../game/sim/hammer'
 import { bones, offsets, parents } from '../../game/sim/pose'
+import { measureReversal } from './reversal'
 
 await RAPIER.init()
 const city = new City()
@@ -385,3 +386,15 @@ writeFileSync(
     2,
   ) + '\n',
 )
+
+const defaultFlight = new Flight(city)
+const weight = {
+  tickHz: 1 / DT,
+  handling: defaultFlight.handling,
+  forwardTicks: 260,
+  forwardRightTicks: 48,
+  forwardLeftTicks: 72,
+  reversals: [measureReversal(defaultFlight, 'atlas'), measureReversal(defaultFlight, 'dhor')],
+}
+defaultFlight.dispose()
+writeFileSync('verification/skyfly-weight.json', JSON.stringify(weight, null, 2) + '\n')

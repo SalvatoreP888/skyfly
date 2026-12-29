@@ -226,16 +226,21 @@ async function analog() {
 
 async function desktop() {
   const { page: p, click, read, advance, shot, press, down, up, done } = await boot(1140, 680)
+  const savedHandling = () =>
+    p.evaluate(() => JSON.parse(localStorage.getItem('skyfly.controls.v1')).handling)
   assert.equal((await read()).screen, 'home')
+  assert.equal((await read()).handling, 'momentum')
   await shot('title')
   await click('styles')
   assert.equal(await button(p, 'choose-momentum').getAttribute('aria-pressed'), 'true')
   await click('choose-acro')
   assert.equal((await read()).handling, 'acro')
+  assert.equal(await savedHandling(), 'acro')
   assert.equal(await p.evaluate(() => document.activeElement.id), 'handling-picker')
   assert.equal(await button(p, 'styles').innerText(), 'Acro')
   await press('Enter')
   await click('choose-momentum')
+  assert.equal(await savedHandling(), 'momentum')
   await click('settings')
   await click('paint-up')
   await press('Escape')
@@ -854,6 +859,36 @@ async function dhor() {
   await touch('End', [])
   const stopped = await advance(1.9, false)
   assert.ok(!stopped.coasting && stopped.speed < 0.1)
+  // A diagonal thumb movement should start a visible hammer sweep. The
+  // hand and both ends of the hammer stay inside the portrait frame.
+  const swing = () =>
+    p.evaluate(() => {
+      const { flight: f, view } = skyfly
+      const grip = f.body.pose.handR
+      const points = [-0.328, 0, 0.328].map((x) =>
+        grip.p.clone().set(x, -0.089, -0.56).applyQuaternion(grip.q).add(grip.p),
+      )
+      const offset = points[1].clone().sub(f.p)
+      const extent = [...points, grip.p.clone()].map((p) => p.project(view.chase.camera))
+      return {
+        lateral: offset.x * Math.cos(f.yaw) + offset.z * Math.sin(f.yaw),
+        framed: extent.every((p) => Math.abs(p.x) < 1 && Math.abs(p.y) < 1 && p.z < 1),
+        trail: view.effects.swing.mesh.visible,
+      }
+    })
+  await touch('Start', [stick])
+  await touch('Move', [throttle])
+  await advance(1.6, false)
+  await touch('Move', [{ ...stick, x: stick.x + 52, y: stick.y - 52 }])
+  await advance(0.25)
+  const right = await swing()
+  assert.ok(right.lateral > 0.83 && right.framed && right.trail, JSON.stringify(right))
+  await touch('Move', [{ ...stick, x: stick.x - 52, y: stick.y - 52 }])
+  await advance(0.5)
+  const left = await swing()
+  assert.ok(left.lateral < 0 && left.framed, JSON.stringify(left))
+  await shot('dhor-reverse')
+  await touch('End', [])
   await click('pause')
   await click('restart')
   await advance(1.3, false)
@@ -912,6 +947,7 @@ async function dhor() {
   await click('resume')
   await advance(0.05)
   assert.deepEqual(await effects(), [false, true, false, false, true])
+  assert.equal((await swing()).trail, false)
   await click('pause')
   await click('settings')
   await click('handling-down')
@@ -950,7 +986,7 @@ async function dhor() {
   await click('atlas')
   assert.equal((await advance(0.1)).pilot, 'atlas')
   assert.equal(await button(p, 'atlas').getAttribute('aria-pressed'), 'true')
-  await done('Dhor pilot selection, hammer charge, touch boost, shutdown, retry and reduced motion')
+  await done('Dhor selection, hammer sweep and framing, touch boost, shutdown, retry and reduced motion')
 }
 
 async function live() {

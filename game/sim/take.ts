@@ -36,7 +36,7 @@ type ImageFields =
   (typeof keys)[number] | (typeof vectors)[number] | (typeof flags)[number] | 'phase' | 'powered'
 export type FlightImage = { -readonly [K in ImageFields]: Flight[K] } & {
   body: Pick<Flight['body'], 'pose' | 'brakes'>
-  hammer: { tension: number }
+  hammer: Pick<Flight['hammer'], 'tension' | 'load' | 'draw'>
   sash: Sash
 }
 
@@ -72,7 +72,7 @@ function makeImage(): FlightImage {
       return this.phase === 'fly'
     },
     body: { pose: makePose(), brakes: new Airbrakes() },
-    hammer: { tension: 0 },
+    hammer: { tension: 0, load: 0, draw: 0 },
     sash: new Sash(),
   }
 }
@@ -87,7 +87,8 @@ export class Take {
     keys.length +
     3 * vectors.length +
     flags.length +
-    3 +
+    2 + // clock and phase
+    3 + // hammer tension, load and draw
     flaps.length +
     bones.length * 7 +
     this.image.sash.strands.reduce((n, s) => n + 9 * s.length, 0)
@@ -140,6 +141,8 @@ export class Take {
     for (const k of flags) d[i++] = Number(f[k])
     d[i++] = phases.indexOf(f.phase)
     d[i++] = f.hammer.tension
+    d[i++] = f.hammer.load
+    d[i++] = f.hammer.draw
     for (const k of flaps) d[i++] = f.body.brakes[k]
     for (const b of bones) {
       f.body.pose[b].p.toArray(d, i)
@@ -176,6 +179,8 @@ export class Take {
     for (const k of flags) f[k] = !!d[i++]
     f.phase = phases[d[i++]]
     f.hammer.tension = d[i++]
+    f.hammer.load = d[i++]
+    f.hammer.draw = d[i++]
     for (const k of flaps) f.body.brakes[k] = d[i++]
     for (const b of bones) {
       f.body.pose[b].p.fromArray(d, i)
@@ -209,7 +214,7 @@ export class Take {
     this.fraction = 0
     this.running = false
     if (trace) {
-      // Restore both trails from recorded positions, even on backwards seeks.
+      // Restore trails from recorded positions, even on backwards seeks.
       for (let n = Math.max(0, target - Math.ceil(1.95 / DT)); n <= target; n++) {
         this.read(n)
         trace(this.image)
