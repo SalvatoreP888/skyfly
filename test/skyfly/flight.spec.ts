@@ -668,6 +668,40 @@ test('holding into a wall settles close to it and pressing away escapes', () => 
   assert.ok(f.v.x > 15)
 })
 
+test('cutting power mid-recovery where a street meets a wall preserves the whole skeleton', () => {
+  for (const pilot of ['atlas', 'dhor'] as const)
+    for (const pitch of [0, -0.72, 0.42]) {
+      f.time = 54.59166666666421
+      f.spawn(1, pilot)
+      // At the end of a collision the controller can be almost stopped
+      // while the animation still carries the extended flying silhouette.
+      f.p.set(-33.264, stand, 612.1564)
+      f.phase = 'fly'
+      f.yaw = f.bodyYaw = 0
+      f.pitch = pitch
+      f.aim.set(0, Math.sin(pitch), -Math.cos(pitch))
+      f.v.copy(f.aim).multiplyScalar(47)
+      f.speed = 47
+      f.horizontal = -f.v.z
+      f.body.reset(f)
+      f.v.set(-0.1, 0, 0)
+      f.speed = f.horizontal = 0.1
+      const hip = f.body.pose.hip.p.clone()
+      let peak = 0,
+        step = 0,
+        gap = 0
+      for (let i = 0; i < 40; i++) {
+        command({ cut: i === 0 })
+        assert.equal(f.phase, 'off')
+        peak = Math.max(peak, f.speed)
+        step = Math.max(step, hip.distanceTo(f.p))
+        hip.copy(f.p)
+        gap = Math.max(gap, maxGap())
+      }
+      assert.ok(peak < 5 && gap < 0.002 && step < 0.145, JSON.stringify({ pilot, pitch, peak, gap, step }))
+    }
+})
+
 test('Stratos climbs to near space and slows on re-entry', () => {
   start()
   f.ignite()

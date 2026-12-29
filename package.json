@@ -11,6 +11,7 @@
     "check": "npm test && npm run build",
     "test": "npm run test:skyfly && npm run test:sunward",
     "test:skyfly": "node --import tsx --test test/skyfly/*.spec.ts",
+    "test:stress": "node --import tsx test/skyfly/stress.mts",
     "test:browser": "node test/skyfly/browser.mjs",
     "test:touch": "node test/skyfly/browser.mjs touch",
     "test:live": "node test/skyfly/browser.mjs live",

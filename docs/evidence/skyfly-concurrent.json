@@ -1,0 +1,88 @@
+{
+  "size": 7583712,
+  "results": [
+    {
+      "name": "desktop flight and menus",
+      "stats": {
+        "frames": 42,
+        "triangles": 84070,
+        "draws": 45,
+        "width": 508,
+        "height": 303,
+        "software": true,
+        "samples": "single"
+      }
+    },
+    {
+      "name": "portrait and landscape, simultaneous touch, cancellation and click-only controls",
+      "stats": {
+        "frames": 16,
+        "triangles": 50844,
+        "draws": 30,
+        "width": 577,
+        "height": 266,
+        "software": true,
+        "samples": "single"
+      }
+    },
+    {
+      "name": "Dhor pilot selection, hammer charge, touch boost, shutdown, retry and reduced motion",
+      "stats": {
+        "frames": 18,
+        "triangles": 136922,
+        "draws": 52,
+        "width": 390,
+        "height": 844,
+        "software": true,
+        "samples": "single"
+      }
+    },
+    {
+      "name": "touch controls and readouts in 72 layouts",
+      "stats": {
+        "frames": 29,
+        "triangles": 76702,
+        "draws": 43,
+        "width": 496,
+        "height": 310,
+        "software": true,
+        "samples": "single"
+      }
+    },
+    {
+      "name": "real animation loop, graphics context restored",
+      "stats": {
+        "frames": 36,
+        "triangles": 53520,
+        "draws": 24,
+        "width": 525,
+        "height": 293,
+        "software": true,
+        "samples": "single"
+      }
+    }
+  ],
+  "requests": [
+    "/?qa&manual",
+    "/?qa&manual",
+    "/?qa&manual",
+    "/?qa&manual",
+    "/?qa"
+  ],
+  "errors": [],
+  "browser": "156.0.8078.79",
+  "render": {
+    "software": true,
+    "width": 325,
+    "height": 181,
+    "samples": 16,
+    "medianMs": 342,
+    "maxMs": 933
+  },
+  "download": {
+    "source": "memory",
+    "offline": true,
+    "httpRequests": 0,
+    "powerCycle": true
+  }
+}

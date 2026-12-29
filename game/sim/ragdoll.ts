@@ -81,6 +81,8 @@ function inverseInertia(body: R.RigidBody, { x, y, z }: Vector3) {
 export class Ragdoll {
   private world = new R.World({ x: 0, y: 0, z: 0 })
   private origin = new Vector3()
+  private separation = new Vector3()
+  private visibleOrigin = new Vector3()
   private drift = new Vector3()
   private parts: Record<Joint, R.RigidBody>
   private links: Link[] = []
@@ -173,6 +175,48 @@ export class Ragdoll {
       if (hinge) (joint as R.RevoluteImpulseJoint).setLimits(...hinge)
       this.links.push({ body, parent, offset, joint: b })
     }
+    this.clearReleasePose(p)
+  }
+  /** The powered controller uses one compact hull. A landing or an
+   * interrupted recovery can still have a shoulder through a wall or the
+   * hammer below the street. Move the entire local frame clear before
+   * starting contacts so the solver never pries those joints apart. */
+  private clearReleasePose(p: Vector3) {
+    if (p.y > 565) return
+    const solids = this.scene.nearby(p, 4)
+    if (p.y < SEA + 2.6) solids.push({ center: new Vector3(0, SEA - p.y - 2, 0), half: new Vector3(4, 2, 4) })
+    if (!solids.length) return
+    const boxes = solids.map(({ center, half }) => {
+      // Only a face on the pilot's side can be an exit. At street level
+      // the underside of a wall would otherwise push the hammer down
+      // through the floor, which would push it straight back up.
+      for (const key of ['x', 'y', 'z'] as const) {
+        if (Math.abs(center[key]) <= half[key] + 0.0001) {
+          center[key] = 0
+          half[key] = 4
+        }
+      }
+      return { center, box: new R.Cuboid(half.x, half.y, half.z) }
+    })
+    const position = new Vector3(),
+      direction = new Vector3(),
+      identity = new Quaternion()
+    for (let pass = 0; pass < 8; pass++) {
+      let depth = 0.001
+      for (const { center, box } of boxes) {
+        position.copy(center).sub(this.separation)
+        this.world.forEachCollider((part) => {
+          const contact = part.contactShape(box, position, identity, 0)
+          if (contact && -contact.distance > depth) {
+            direction.copy(contact.normal2)
+            depth = -contact.distance
+          }
+        })
+      }
+      if (depth <= 0.001) break
+      this.separation.addScaledVector(direction, depth + 0.0008)
+    }
+    this.origin.add(this.separation)
   }
   dispose() {
     this.world.free()
@@ -379,14 +423,16 @@ export class Ragdoll {
     const steps = this.flying ? 2 : hammerStrike ? 12 : hardContact ? 6 : 3
     this.world.timestep = dt / steps
     for (let i = 0; i < steps; i++) this.substep(dt / steps, wind)
+    // Blend the clearance into the visible motion over the first 120 ms.
+    // This translation is never added to the pilot's physical velocity.
+    const display = this.visibleOrigin
+      .copy(this.origin)
+      .addScaledVector(this.separation, smooth(0, 0.12, this.elapsed) - 1)
     for (const b of bones) {
       const rb = this.parts[b],
         target = pose[b]
       target.q.copy(rb.rotation()).normalize()
-      target.p
-        .copy(rb.translation())
-        .sub(tmp.copy(specs[b].center).applyQuaternion(target.q))
-        .add(this.origin)
+      target.p.copy(rb.translation()).sub(tmp.copy(specs[b].center).applyQuaternion(target.q)).add(display)
     }
     p.copy(pose.hip.p)
     v.copy(this.parts.hip.linvel()).add(this.drift)

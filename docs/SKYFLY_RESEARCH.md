@@ -78,7 +78,7 @@ Run `npm run measure` for all three handling modes. This comparison uses Assiste
 | Sonic | 450.00 m/s | 413.32 m/s | 236.18 m | 97.89 m |
 | Stratos | 2,677.96 m/s | 2,453.89 m/s | 1,521.74 m | 611.33 m |
 
-The road test retained 199.55 m/s one tick after a 200 m/s cut at each of four hip heights. In three ten-second shutdowns the largest measured gap between joint anchors was 2.13 mm. On restarting, the first visible hip displacement was 47.51 mm on the roof and 8.29 mm on the river. Twenty more cuts tested four starts and five maneuvers. Both wrists stayed within 65.9° of the forearms after the first 65 ms. These tests sampled each physics tick.
+The road test retained 199.55 m/s one tick after a 200 m/s cut at each of four hip heights. In three ten-second shutdowns the largest measured gap between joint anchors was 2.13 mm. On restarting, the first visible hip displacement was 47.48 mm on the roof and 8.29 mm on the river. Twenty more cuts tested four starts and five maneuvers. Both wrists stayed within 65.9° of the forearms after the first 65 ms. These tests sampled each physics tick.
 
 On the bridge approach, both Street and Sonic passed underneath at constant height, 14.58 and 2.45 seconds after leaving hover. The vertical test reached 85 km in 42.95 seconds and returned from the powered ceiling to the roof in 41.65 seconds. The descent peaked at 358.2 kPa. All times are simulation time.
 

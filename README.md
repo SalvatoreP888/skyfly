@@ -24,6 +24,10 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 
 **Acro** gives you direct control of pitch, yaw and roll. Press **Y** or choose **Acro** from the handling menu on the launch or pause screen. Hold **Q** or **E** and release at any angle. On touch, hold the roll button to turn right or drag it left to reverse. The camera turns with you. Thrust acts along the suit’s axes, so the up control pushes sideways during a quarter roll. Gravity stays on during thrust, and steering preserves sideways momentum. **B** or pulling back levels the suit and brakes to a hover. Press **Y** again for Momentum.
 
+![Two captures of the same right turn. The orange Momentum track curves east and the blue Acro track continues diagonally.](docs/turn.jpg)
+
+Both flights start on the same roof with **W** held. At 1.75 seconds, both turn right for just under a second. By the time shown, the pilots face east and are 137 metres apart horizontally. The small maps trace the actual flight paths for this comparison.
+
 **Hard impacts** in Momentum and Acro knock the power out and send you tumbling. You can glance off a wall or land with **C** without losing control. Hit a wall, roof or the water head-on above 42 m/s and you'll need to relight with **X** or the power button. Choose **Settings → Hard impacts → Absorb** to stay powered on contact.
 
 **East River** is a good place to practice. Fly straight to pass under the first bridge, climb above the bridge deck to pass over it, or descend to throw a wake across the water. In Momentum a shallow hit skips off the water and costs you speed. A fall from the waterfront leaves you floating until you restart. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
@@ -98,8 +102,9 @@ This runs the simulation tests, type-checks the project and builds the release. 
 
 - [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Assisted measurements](docs/evidence/skyfly-flight.json), [Momentum measurements](docs/evidence/skyfly-momentum.json) and [heading changes under thrust](docs/evidence/skyfly-handling.json) are reproducible with `npm run measure`.
 - [Verification notes](docs/SKYFLY_VERIFICATION.md) cover the standalone build, gameplay, mobile input and known limits.
+- `npm run test:stress` simulates an hour of flying, tumbling, restarting and retrying. [The recorded runs](docs/evidence/skyfly-stress.json) include the seeds and maximum joint separation.
 - `npm run playtest` exercises the last production build in Chromium. Install a Playwright browser with `npx playwright install chromium` or set `CHROME_BIN` to an existing executable. On CPU-only Linux with system Chromium, use `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
-- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Use `npm run record -- handling` for a captioned demonstration of free look, Acro and river skimming. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
+- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Run `npm run record -- turn` to capture the side-by-side turn above as a still and a video. Use `npm run record -- handling` for a captioned demonstration of free look, Acro and river skimming. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
 
 | Path | Contents |
 | --- | --- |

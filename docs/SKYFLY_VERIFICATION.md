@@ -14,11 +14,11 @@ npm run playtest
 
 Use `CHROME_BIN` to select a system Chromium installation. To reproduce the software path on Linux, run `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
 
-The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,583,712 bytes. The local SHA-256 digest was `6cc2fb95dac2332223c3c8e2b062c23981081dad28f45c28dd561b87e2c75cd1`.
+The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 7,584,530 bytes. The local SHA-256 digest was `d2604fcfb200844d53ca9d2796a6263c09c00b936e085e931354f7c6d4774c23`.
 
 ## Simulation and animation
 
-All 80 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts), [Momentum suite](../test/skyfly/momentum.spec.ts), [Acro suite](../test/skyfly/acro.spec.ts), [instant replay suite](../test/skyfly/take.spec.ts) and [input suite](../test/skyfly/taps.spec.ts). The original Sunward flight and suit suites and the TypeScript check also passed.
+All 81 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts), [Momentum suite](../test/skyfly/momentum.spec.ts), [Acro suite](../test/skyfly/acro.spec.ts), [instant replay suite](../test/skyfly/take.spec.ts) and [input suite](../test/skyfly/taps.spec.ts). The original Sunward flight and suit suites and the TypeScript check also passed.
 
 - In Acro, each pilot holds a quarter roll, thrusts along the rotated up axis, saves and restores an inverted run, carries velocity through a right turn and yaws while pointing vertically. The tests check the body and camera on the way out of the maneuver and the brake command that restores level hover.
 - Both pilots can cancel a launch from the ground, push forward along the roof or brake before reaching hover. The camera switches to chase in about 0.28 seconds of the first flight command. A full orbit sampled every half degree cleared the street. The same test checks the lens against a building and the ground.
@@ -28,6 +28,7 @@ All 80 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts)
 - The 240 ms launch anticipation checks planted feet, hip compression, hammer lift and interrupted launch. Direct strikes against a wall at initial speeds of 47, 450 and 2680 m/s exercise the change from forward flight to an articulated tumble on contact. Glancing and impact absorption settings are checked separately.
 - Walking, sprinting, jumping, launch framing, both boot meshes, aiming the palms, banking through a reversal, braking and returning to hover.
 - Airbrakes on the back and calves, asymmetric deployment in both turns, spring return during shutdown and braking after a sudden change in heading.
+- A new shutdown test releases each pilot in three extended poses at the base of a wall. It checks peak speed, hip movement per tick and the distance between connected joints. When the powered pose overlaps a solid, the solver now starts with the whole rig shifted clear. The visual correction blends in over 120 ms.
 - Dhor's hammer leads the body into a turn. A wall strike at six points in the animation checks that a trapped hammer cannot throw the elbow out of joint. The tests also cover the grip, the hammer head striking a roof, the two scarf tails keeping their length during a roll and a shutdown, and restoring hammer pull on a retry.
 - Projecting the current velocity through obstacles, distinguishing close passes from hard impacts and braking after a bridge warning. The warning uses a straight sweep and approximates a tumbling suit with the powered collision shape.
 - Cutting power at speed, staying off through an impact, interrupting a restart, releasing a held climb, hitting a roof and falling over its edge, and slowing more when broadside to the air.
@@ -38,6 +39,8 @@ All 80 tests passed across the [simulation suite](../test/skyfly/flight.spec.ts)
 ### Turning under thrust
 
 [Compare the three controllers](evidence/skyfly-handling.json) after a 90° turn at full thrust. [The research notes](SKYFLY_RESEARCH.md#turning-under-thrust) give the starting conditions and the results for both pilots.
+
+The [paired capture](turn.jpg) shows Atlas making a continuous turn with the same keyboard inputs in Momentum and Acro. From the Midtown roof, hold W, add Right Arrow at 1.75 seconds and release Right Arrow at 2.67 seconds. Keep W held until 5.17 seconds and then brake. The screenshot is tick 590, about 4.92 seconds into each flight. The recorded heading is 91.8° in both runs, and the ground tracks are 136.87 m apart. The maps are part of the recording. Reproduce the clip with `npm run record -- turn`.
 
 ### Momentum
 
@@ -53,7 +56,13 @@ Neither pilot picked up lateral motion from turning the camera. In a five-second
 
 ### Assisted and power cuts
 
-The [assisted measurement file](evidence/skyfly-flight.json) includes 20 scripted shutdowns across four locations. The largest sampled joint gap in these runs was 1.18 mm. Wrists peaked at 84.56° while releasing the powered pose and stayed within 65.9° after 65 ms. Separate ten-second falls recorded a maximum gap of 2.13 mm. See [the research notes](SKYFLY_RESEARCH.md) for the test conditions and earlier failures.
+The [assisted measurement file](evidence/skyfly-flight.json) includes 20 scripted shutdowns across four locations. The largest sampled joint gap in these runs was 1.66 mm. Wrists peaked at 84.56° while releasing the powered pose and stayed within 65.9° after 65 ms. Separate ten-second falls recorded a maximum gap of 2.13 mm. See [the research notes](SKYFLY_RESEARCH.md) for the test conditions and earlier failures.
+
+### An hour of mixed flight
+
+Run `npm run test:stress` to reproduce the [four seeded runs](evidence/skyfly-stress.json). Each seed covers two pilots, three handling modes, five starts and two viewports. Across 240 flights of 15 seconds each, the [stress test](../test/skyfly/stress.mts) recorded 614 tumbles and 583 restarts. It also switched handling mid-flight, retried approaches and sampled the replay.
+
+The largest distance between connected joint anchors was 9.13 mm in 6,048,000 checks across 432,000 physics ticks. Seed 39538 exposed the earlier failure when Dhor lost power again while recovering against a wall. The simulation checks the pilot and camera for invalid coordinates, the joints for separation and the engines for thrust while powered off. It runs without drawing frames.
 
 ## Browser results
 
@@ -67,7 +76,7 @@ The [browser suite](../test/skyfly/browser.mjs) passed on the production build. 
 - Replay on desktop and touch. Scrubbing from flight through a shutdown changes the visible effects while the original character position stays fixed. Tests also cover automatic camera control, manual orbit, speed selection and pause.
 - Dhor's touch coast, manual brake, boost, hammer charge, power cut, retry, reduced motion and switch back to Atlas. No boot or palm jets render on Dhor.
 - Each served page made one HTTP request. The suite disabled networking after load and observed no console or page errors. A separate run loaded the standalone HTML in memory with networking disabled before parsing, launched, flew, cut power, restarted and paused. Direct file URLs were blocked by the test browser's administrative policy. Run `npm run test:browser -- file` where local HTML is allowed.
-- The real animation loop survived a simulated WebGL context loss and restoration. In an [isolated software WebGL run](evidence/skyfly-live.json), 16 submitted frame intervals at a settled Midtown hover measured 125 ms median and 183 ms maximum. With a simultaneous video capture on the same CPU, [the suite](evidence/skyfly-browser.json) measured 342 ms median and 933 ms maximum. The viewport was 860 × 480 and Auto ended the sample at 325 × 181 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
+- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 142 ms median and 283 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 367 × 205 drawing resolution. This CPU-only path is slow. In a separate comparison on [build 0511467](https://github.com/SalvatoreP888/skyfly/commit/0511467), the median rose from [125 ms in isolation](evidence/skyfly-live.json) to [342 ms with a capture running](evidence/skyfly-concurrent.json). The frame-by-frame videos run at 24 fps independently of live rendering performance.
 
 ## What remains unverified
 

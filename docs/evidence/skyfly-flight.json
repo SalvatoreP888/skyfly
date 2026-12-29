@@ -93,15 +93,15 @@
   "unpowered": [
     {
       "start": "Midtown",
-      "peakLeftWristDeg": 39.19,
-      "maxJointGapMm": 0.43,
-      "restartHipMovementMm": 47.51
+      "peakLeftWristDeg": 50.25,
+      "maxJointGapMm": 0.9,
+      "restartHipMovementMm": 47.48
     },
     {
       "start": "Park Avenue",
-      "peakLeftWristDeg": 40.46,
-      "maxJointGapMm": 0.46,
-      "restartHipMovementMm": 47.49
+      "peakLeftWristDeg": 51.3,
+      "maxJointGapMm": 0.77,
+      "restartHipMovementMm": 47.52
     },
     {
       "start": "East River",
@@ -145,9 +145,9 @@
       "start": "Midtown",
       "setup": "drop",
       "impactCues": 0,
-      "peakWristDeg": 49.54,
-      "peakWristAfter65msDeg": 49.54,
-      "maxJointGapMm": 0.43
+      "peakWristDeg": 50.25,
+      "peakWristAfter65msDeg": 50.25,
+      "maxJointGapMm": 0.9
     },
     {
       "start": "Midtown",
@@ -185,9 +185,9 @@
       "start": "Park Avenue",
       "setup": "drop",
       "impactCues": 0,
-      "peakWristDeg": 49.73,
-      "peakWristAfter65msDeg": 49.73,
-      "maxJointGapMm": 0.52
+      "peakWristDeg": 49.99,
+      "peakWristAfter65msDeg": 49.99,
+      "maxJointGapMm": 0.75
     },
     {
       "start": "Park Avenue",
@@ -209,9 +209,9 @@
       "start": "Park Avenue",
       "setup": "turn",
       "impactCues": 2,
-      "peakWristDeg": 71.98,
-      "peakWristAfter65msDeg": 53.36,
-      "maxJointGapMm": 0.52
+      "peakWristDeg": 70.04,
+      "peakWristAfter65msDeg": 65.89,
+      "maxJointGapMm": 1.66
     },
     {
       "start": "Park Avenue",

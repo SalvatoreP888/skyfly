@@ -6,24 +6,32 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
 import { launch, monitor } from '../launch.mjs'
+import { captureTurn, recordComparison, turnModes } from './turn.mjs'
 
 const movie = !process.argv.includes('sample')
+if (process.argv[2] === 'turn') {
+  recordComparison(process.argv[1], movie)
+  process.exit(0)
+}
+const turn = turnModes.find((mode) => process.argv[2] === 'turn-' + mode)
 const shutdown = process.argv.includes('shutdown')
 const duo = process.argv.includes('duo')
 const handling = process.argv.includes('handling')
-const folder = handling
-  ? 'verification/handling' + (movie ? '' : '-sample')
-  : duo
-    ? 'verification/duo' + (movie ? '' : '-sample')
-    : shutdown
-      ? 'verification/shutdown' + (movie ? '' : '-sample')
-      : movie
-        ? 'verification/flight'
-        : 'verification/storyboard'
-const width = movie ? (shutdown ? 960 : 1280) : 848
-const height = (width * 9) / 16
+const folder = turn
+  ? 'verification/track-' + turn + (movie ? '' : '-sample')
+  : handling
+    ? 'verification/handling' + (movie ? '' : '-sample')
+    : duo
+      ? 'verification/duo' + (movie ? '' : '-sample')
+      : shutdown
+        ? 'verification/shutdown' + (movie ? '' : '-sample')
+        : movie
+          ? 'verification/flight'
+          : 'verification/storyboard'
+const width = turn ? 704 : movie ? (shutdown ? 960 : 1280) : 848
+const height = turn ? 792 : (width * 9) / 16
 const fps = 24
-const takeEvery = movie ? 1 : shutdown || duo || handling ? 6 : 12
+const takeEvery = movie ? 1 : turn ? 9 : shutdown || duo || handling ? 6 : 12
 const rate = 48000
 const html = readFileSync('releases/Skyfly.html')
 const server = createServer((_, response) => {
@@ -91,6 +99,7 @@ try {
         ([fps, frame, render]) => {
           window.videoTime = frame / fps
           const result = skyfly.advance(1 / fps, render)
+          window.updateTrack?.(result, frame)
           window.videoTime = (frame + 1) / fps
           return result
         },
@@ -119,7 +128,9 @@ try {
     }
   }
 
-  if (handling) {
+  if (turn) {
+    await captureTurn({ mode: turn, page, button, down, up, fly, track })
+  } else if (handling) {
     // Capture-only captions describe the actual keyboard inputs below.
     // Keep the real HUD, but give the captions the space used by hints.
     await page.addStyleTag({
@@ -408,7 +419,7 @@ try {
   server.close()
 }
 
-if (movie) {
+if (movie && !turn) {
   const encode = spawnSync(
     'ffmpeg',
     [
