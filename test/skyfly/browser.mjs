@@ -859,20 +859,24 @@ async function dhor() {
   await touch('End', [])
   const stopped = await advance(1.9, false)
   assert.ok(!stopped.coasting && stopped.speed < 0.1)
-  // A diagonal thumb movement should start a visible hammer sweep. The
-  // hand and both ends of the hammer stay inside the portrait frame.
+  // A diagonal thumb movement should start a visible hammer sweep. Check
+  // the actual mesh here, including the grip, pommel and both end caps.
   const swing = () =>
     p.evaluate(() => {
       const { flight: f, view } = skyfly
       const grip = f.body.pose.handR
-      const points = [-0.328, 0, 0.328].map((x) =>
-        grip.p.clone().set(x, -0.089, -0.56).applyQuaternion(grip.q).add(grip.p),
-      )
-      const offset = points[1].clone().sub(f.p)
-      const extent = [...points, grip.p.clone()].map((p) => p.project(view.chase.camera))
+      const offset = grip.p.clone().set(0, -0.089, -0.56).applyQuaternion(grip.q).add(grip.p).sub(f.p)
+      const mesh = view.dhor.meshes.handR
+      const vertices = mesh.geometry.attributes.position
+      const point = grip.p.clone()
+      let framed = mesh.visible && vertices.count > 0
+      for (let i = 0; framed && i < vertices.count; i++) {
+        point.fromBufferAttribute(vertices, i).applyMatrix4(mesh.matrixWorld).project(view.chase.camera)
+        framed = Math.abs(point.x) < 1 && Math.abs(point.y) < 1 && point.z > 0 && point.z < 1
+      }
       return {
         lateral: offset.x * Math.cos(f.yaw) + offset.z * Math.sin(f.yaw),
-        framed: extent.every((p) => Math.abs(p.x) < 1 && Math.abs(p.y) < 1 && p.z < 1),
+        framed,
         trail: view.effects.swing.mesh.visible,
       }
     })
@@ -888,6 +892,11 @@ async function dhor() {
   const left = await swing()
   assert.ok(left.lateral < 0 && left.framed, JSON.stringify(left))
   await shot('dhor-reverse')
+  await touch('Move', [{ ...stick, x: stick.x + 66 }])
+  await advance(0.34)
+  const sweep = await swing()
+  assert.ok(sweep.lateral > 1 && sweep.framed, JSON.stringify(sweep))
+  await shot('dhor-lateral')
   await touch('End', [])
   await click('pause')
   await click('restart')

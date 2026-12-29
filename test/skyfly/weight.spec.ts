@@ -7,6 +7,7 @@ import { DT, Flight, neutral, type Controls } from '../../game/sim/flight'
 import { hammerCenter, hammerHalf } from '../../game/sim/hammer'
 import { handlingModes } from '../../game/sim/momentum'
 import { bones, parents, offsets, type Joint, type Pose } from '../../game/sim/pose'
+import { Chase } from '../../game/view/camera'
 import { Trails } from '../../game/view/trails'
 import { measureReversal, straight } from './reversal'
 
@@ -39,6 +40,50 @@ test('Dhor gathers the hammer, straightens the elbow and is pulled through a rev
   assert.ok(t.hammerCrossesLeft + 75 < t.wristCrossesLeft)
   assert.ok(t.hammerCrossesLeft + 65 < t.velocityTurnsLeft && t.velocityTurnsLeft < t.hipsPointLeft)
   assert.ok(t.hipsPointLeft - t.hammerCrossesLeft > 135 && t.hipsPointLeft < 480)
+})
+
+test('the whole hammer stays in the chase view during reversals, sideways bursts and rolls in open air', () => {
+  const corners = []
+  for (const x of [-1, 1])
+    for (const y of [-1, 1])
+      for (const z of [-1, 1]) corners.push(new Vector3(x, y, z).multiply(hammerHalf).add(hammerCenter))
+  const cameras = [1280 / 720, 390 / 844, 360 / 900, 320 / 568, 1].flatMap((aspect) =>
+    [false, true].map((reduced) => {
+      const chase = new Chase()
+      chase.camera.aspect = aspect
+      chase.reduced = reduced
+      return chase
+    }),
+  )
+  const point = new Vector3()
+  for (const move of ['reversal', 'lateral', 'corkscrew']) {
+    straight(f, 'dhor')
+    for (const chase of cameras) {
+      chase.reset(f)
+      chase.update(f, 1, 0, f.time)
+    }
+    for (let i = 0; i < 288; i++) {
+      const side = i % 120 < 60 ? 1 : -1
+      const twist = move === 'corkscrew'
+      step(1, {
+        side,
+        forward: move === 'lateral' ? 0 : 1,
+        yaw: twist ? side * 0.014 : 0,
+        pitch: twist ? 0.021 : 0,
+        roll: twist && i % 94 === 1 ? 1 : 0,
+      })
+      for (const chase of cameras) {
+        chase.update(f, DT, 0, f.time)
+        for (const corner of corners) {
+          point.copy(corner).applyQuaternion(pose.handR.q).add(pose.handR.p).project(chase.camera)
+          if (!(Math.abs(point.x) < 0.995 && Math.abs(point.y) < 0.995 && point.z > 0 && point.z < 1))
+            assert.fail(
+              `${move} tick ${i}, aspect ${chase.camera.aspect}, reduced ${chase.reduced}: ${point.toArray()}`,
+            )
+        }
+      }
+    }
+  }
 })
 
 test('outside hand opens and inside knee tucks on both sides, then the legs settle', () => {

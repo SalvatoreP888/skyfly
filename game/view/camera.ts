@@ -2,12 +2,23 @@ import * as T from 'three'
 import type { Flight } from '../sim/flight'
 import { clamp, damp, mix, smooth, wrap } from '../sim/math'
 import { SEA } from '../sim/city'
+import { hammerCenter, hammerHalf } from '../sim/hammer'
 import { Glance } from './glance'
 
 const anchor = new T.Vector3(),
   target = new T.Vector3(),
   offset = new T.Vector3()
 const e = new T.Euler()
+const mallet = new T.Vector3(),
+  framing = new T.Vector3(),
+  inverse = new T.Quaternion()
+const radius = hammerHalf.length()
+
+// Signed translation to get the enclosing sphere inside a pair of
+// frustum planes. The two planes are x = ±slope * depth (or y).
+function overhang(axis: number, depth: number, slope: number) {
+  return Math.sign(axis) * Math.max(0, Math.abs(axis) + radius * Math.hypot(1, slope) - depth * slope)
+}
 export class Chase {
   readonly glance = new Glance()
   readonly camera = new T.PerspectiveCamera(58, 1, 0.12, 18000)
@@ -23,6 +34,7 @@ export class Chase {
   private shoulder = 0
   private pull = 0
   private counter = 0
+  private readonly room = new T.Vector3()
   private speedFov = 0
   private skimming = 0
   private shake = 0
@@ -50,6 +62,7 @@ export class Chase {
     this.walk = f.phase === 'walk' ? 1 : 0
     this.speedFov = this.shake = this.roll = this.glide = this.skimming = 0
     this.surge = this.loose = this.shoulder = this.pull = this.counter = 0
+    this.room.setScalar(0)
     this.tracking = false
     this.followingRoll = f.acro && (f.powered || f.phase === 'off')
     this.levelingRoll = false
@@ -105,6 +118,34 @@ export class Chase {
     }
     this.glance.apply(this.camera.quaternion, dt)
   }
+  private frameHammer(f: Flight, dt: number) {
+    const cam = this.camera
+    const hand = f.body.pose.handR
+    mallet
+      .copy(hammerCenter)
+      .applyQuaternion(hand.q)
+      .add(hand.p)
+      .sub(anchor)
+      .sub(offset)
+      .applyQuaternion(inverse.copy(cam.quaternion).invert())
+    const vertical = Math.tan((cam.fov * Math.PI) / 360)
+    const horizontal = vertical * cam.aspect
+    const depth = -mallet.z
+    // Anticipate the edge with a small, damped pullback. Split the
+    // correction with a sideways shift so the pilot stays readable.
+    const x = overhang(mallet.x, depth, 0.78 * horizontal)
+    const y = overhang(mallet.y, depth, 0.78 * vertical)
+    framing.set(0.56 * x, 0.56 * y, 0.44 * Math.max(Math.abs(x) / horizontal, Math.abs(y) / vertical))
+    const rate = framing.z > this.room.z ? 16 : 7
+    this.room.lerp(framing, 1 - Math.exp(-rate * dt))
+    if (this.room.lengthSq() < 1e-8) this.room.setScalar(0)
+    framing.copy(this.room)
+    // Only an unusually fast sweep can outrun the damping. Keep all
+    // corners in view without changing camera direction or field of view.
+    framing.x += overhang(mallet.x - framing.x, depth + framing.z, 0.96 * horizontal)
+    framing.y += overhang(mallet.y - framing.y, depth + framing.z, 0.96 * vertical)
+    offset.add(framing.applyQuaternion(cam.quaternion))
+  }
   update(f: Flight, dt: number, intro: number, time: number) {
     const cam = this.camera,
       aspect = cam.aspect
@@ -151,6 +192,7 @@ export class Chase {
     const pitch = this.pitch + swaying
     const yaw = this.yaw + shake * Math.sin(time * 67)
     if (this.actualFirst) {
+      this.room.setScalar(0)
       const head = f.body.pose.head
       if (this.reduced) target.set(0, 0.74, -0.03).applyQuaternion(f.body.pose.hip.q).add(f.p)
       else target.set(0, 0.108, -0.067).applyQuaternion(head.q).add(head.p)
@@ -171,8 +213,13 @@ export class Chase {
         7 * portrait
       // Damping is local to the camera arm. The suit won't outrun its camera at Mach 1.
       const sideView = this.glance.profile
+      // At a fixed vertical FOV the distance needed for a full swing grows
+      // with inverse aspect. Reduced motion reserves that space up front.
+      const narrow = clamp(0.73 / aspect - 1, 0, 1.5)
+      const clearance = this.reduced ? Math.max(0.92 * (1 - portrait), 3.62 * narrow) : 0.6 * narrow
       const boom =
         3.94 +
+        (f.dhor ? clearance : 0) +
         sideView * portrait * (f.dhor ? 2.02 : 1.3) +
         0.45 * portrait +
         0.35 * f.burn -
@@ -197,6 +244,8 @@ export class Chase {
       anchor.copy(f.p)
       if (!off) anchor.add(f.body.recovery)
       anchor.y += 0.13 + 0.38 * this.loose
+      if (f.dhor && !this.reduced) this.frameHammer(f, dt)
+      else this.room.setScalar(0)
       target.copy(anchor).add(offset)
       const fraction = f.collision.cameraFraction(anchor, target)
       this.reach = Math.min(fraction, damp(this.reach, fraction, 8, dt))
