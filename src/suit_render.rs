@@ -68,11 +68,24 @@ const SHIN_LEN: f64 = 0.4;
 const G0: f64 = 9.80665;
 const SUN_DIR: [f32; 3] = [0.706, 0.269, -0.655];
 
+/// sRGB (display) -> linear-light, per channel. Applied once at the
+/// single Batch colour boundary: every PartB piece (patch_grid / box_c /
+/// ball / rod / disc_xy) passes its hex colour through `hex()`, so this
+/// is the one conversion point for all suit vertex paint. Without it the
+/// renderer treated display-referred values as linear light and the
+/// sRGB output brightened them again (washed-out cyan).
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
 fn hex(c: u32) -> [f32; 3] {
     [
-        ((c >> 16) & 0xff) as f32 / 255.0,
-        ((c >> 8) & 0xff) as f32 / 255.0,
-        (c & 0xff) as f32 / 255.0,
+        srgb_to_linear(((c >> 16) & 0xff) as f32 / 255.0),
+        srgb_to_linear(((c >> 8) & 0xff) as f32 / 255.0),
+        srgb_to_linear((c & 0xff) as f32 / 255.0),
     ]
 }
 const TEAL: u32 = 0x1b666a;
@@ -337,6 +350,16 @@ impl PartB {
             }
         }
         self.patch_grid(&grid, rows, cols, colour, false, true);
+    }
+    /// Loft with per-axis radius multipliers (proportions pass). Ring
+    /// format is `[y, rx, rz, cx, cz]`; only rx/rz are scaled, so joint
+    /// positions, ring heights and centres (pose/IK) are untouched.
+    fn loft_y_s(&mut self, rings: &[[f64; 5]], cols: usize, colour: u32, sx: f64, sz: f64) {
+        let scaled: Vec<[f64; 5]> = rings
+            .iter()
+            .map(|r| [r[0], r[1] * sx, r[2] * sz, r[3], r[4]])
+            .collect();
+        self.loft_y(&scaled, cols, colour);
     }
     fn box_c(
         &mut self,
@@ -1148,12 +1171,13 @@ fn build_suit_geometry() -> BuiltSuit {
     // CHEST / torso, reactor housing, twin vectoring boosters
     {
         let q = &mut parts[J_CHEST];
-        q.loft_y(&[
+        // Proportions: slimmer torso/chest (core + backpack boosters untouched).
+        q.loft_y_s(&[
             [0.0, 0.112, 0.09, 0.0, 0.0], [0.035, 0.142, 0.106, 0.0, -0.003],
             [0.085, 0.178, 0.124, 0.0, -0.008], [0.15, 0.21, 0.138, 0.0, -0.012],
             [0.215, 0.228, 0.146, 0.0, -0.012], [0.275, 0.224, 0.138, 0.0, -0.006],
             [0.322, 0.176, 0.112, 0.0, 0.003], [0.352, 0.104, 0.086, 0.0, 0.012],
-        ], 22, TEAL);
+        ], 22, TEAL, 0.88, 0.90);
         for s in [-1.0, 1.0] {
             q.ball(GOLD, s * 0.086, 0.262, -0.124, 0.092, 0.042, 0.024, 12);
             q.box_c(TEAL, s * 0.104, 0.168, -0.128, 0.09, 0.045, 0.016, 0.1, 0.0, -s * 0.18);
@@ -1199,12 +1223,15 @@ fn build_suit_geometry() -> BuiltSuit {
     // HEAD / gold-masked helmet
     {
         let q = &mut parts[J_HEAD];
-        q.loft_y(&[
+        // Proportions: helmet reads too small — radii x1.18 (faceplate /
+        // visor / brow / ear pieces below follow the same scale so they
+        // stay proud of the enlarged shell).
+        q.loft_y_s(&[
             [0.0, 0.05, 0.058, 0.0, 0.012], [0.028, 0.078, 0.09, 0.0, 0.009],
             [0.068, 0.094, 0.104, 0.0, 0.008], [0.112, 0.102, 0.112, 0.0, 0.008],
             [0.156, 0.1, 0.112, 0.0, 0.009], [0.195, 0.088, 0.102, 0.0, 0.012],
             [0.225, 0.056, 0.07, 0.0, 0.014], [0.24, 0.02, 0.026, 0.0, 0.016],
-        ], 20, TEAL);
+        ], 20, TEAL, 1.18, 1.18);
         // Gold faceplate patch (faceMask)
         {
             let rows: [[f64; 3]; 7] = [
@@ -1219,40 +1246,44 @@ fn build_suit_geometry() -> BuiltSuit {
                     let u = j as f64 / cols as f64;
                     let a = (u - 0.5) * 2.0 * 1.12;
                     let ridge = a.cos().max(0.0).powi(3);
+                    // Faceplate patch radii follow the x1.18 helmet scale.
                     grid.push([
-                        r[1] * a.sin(),
+                        r[1] * 1.18 * a.sin(),
                         r[0],
-                        0.012 - r[2] * a.cos() - 0.007 * ridge,
+                        0.012 - r[2] * 1.18 * a.cos() - 0.007 * ridge,
                     ]);
                 }
             }
             q.patch_grid(&grid, rows.len() - 1, cols, GOLD, true, false);
         }
+        // Brow / nose / ear / mouth / back pieces: centres rescaled x1.18
+        // about the helmet axis (x=0, z~0.01) to stay on the larger shell.
         for s in [-1.0, 1.0] {
-            q.box_c(GOLD, s * 0.046, 0.176, -0.09, 0.078, 0.016, 0.022, -0.18, s * 0.22, -s * 0.14);
+            q.box_c(GOLD, s * 0.054, 0.176, -0.108, 0.078, 0.016, 0.022, -0.18, s * 0.22, -s * 0.14);
         }
-        q.box_c(GOLD, 0.0, 0.207, -0.08, 0.026, 0.03, 0.022, -0.45, 0.0, 0.0);
-        q.box_c(GOLD, 0.0, 0.118, -0.102, 0.02, 0.04, 0.014, -0.1, 0.0, 0.0);
+        q.box_c(GOLD, 0.0, 0.207, -0.097, 0.026, 0.03, 0.022, -0.45, 0.0, 0.0);
+        q.box_c(GOLD, 0.0, 0.118, -0.122, 0.02, 0.04, 0.014, -0.1, 0.0, 0.0);
         q.ball(GRAPHITE, 0.0, 0.134, -0.035, 0.09, 0.032, 0.055, 10);
         for s in [-1.0, 1.0] {
-            q.ball(GRAPH, s * 0.096, 0.13, 0.01, 0.02, 0.048, 0.052, 10);
-            q.box_c(GOLD, s * 0.106, 0.152, 0.034, 0.014, 0.05, 0.088, -0.28, 0.0, s * 0.08);
-            q.box_c(TEAL, s * 0.108, 0.118, 0.022, 0.016, 0.034, 0.054, 0.05, 0.0, 0.0);
-            q.ball(STEEL, s * 0.088, 0.083, -0.01, 0.02, 0.033, 0.038, 10);
+            q.ball(GRAPH, s * 0.113, 0.13, 0.01, 0.02, 0.048, 0.052, 10);
+            q.box_c(GOLD, s * 0.125, 0.152, 0.038, 0.014, 0.05, 0.088, -0.28, 0.0, s * 0.08);
+            q.box_c(TEAL, s * 0.127, 0.118, 0.024, 0.016, 0.034, 0.054, 0.05, 0.0, 0.0);
+            q.ball(STEEL, s * 0.104, 0.083, -0.014, 0.02, 0.033, 0.038, 10);
         }
-        q.box_c(GRAPHITE, 0.0, 0.056, -0.094, 0.04, 0.01, 0.01, 0.22, 0.0, 0.0);
+        q.box_c(GRAPHITE, 0.0, 0.056, -0.112, 0.04, 0.01, 0.01, 0.22, 0.0, 0.0);
         for s in [-1.0, 1.0] {
-            q.box_c(GRAPH, s * 0.052, 0.062, -0.088, 0.018, 0.008, 0.01, 0.15, 0.0, s * 0.3);
+            q.box_c(GRAPH, s * 0.061, 0.062, -0.105, 0.018, 0.008, 0.01, 0.15, 0.0, s * 0.3);
         }
         q.box_c(GOLD, 0.0, 0.23, 0.03, 0.024, 0.018, 0.12, -0.32, 0.0, 0.0);
-        q.box_c(TEAL, 0.0, 0.196, 0.086, 0.038, 0.05, 0.08, -0.55, 0.0, 0.0);
-        q.box_c(GOLD, 0.0, 0.14, 0.112, 0.032, 0.075, 0.018, 0.1, 0.0, 0.0);
+        q.box_c(TEAL, 0.0, 0.196, 0.099, 0.038, 0.05, 0.08, -0.55, 0.0, 0.0);
+        q.box_c(GOLD, 0.0, 0.14, 0.131, 0.032, 0.075, 0.018, 0.1, 0.0, 0.0);
         q.ball(GRAPHITE, 0.0, -0.012, 0.006, 0.06, 0.03, 0.058, 12);
         q.rod(GOLD, [0.0, -0.022, 0.008], [0.0, 0.0, 0.008], 0.058, 0.061, 14);
         let gb = glow_part(&mut glow_map, J_HEAD);
         for s in [-1.0, 1.0] {
-            gb.box_c(PLASMA, s * 0.047, 0.136, -0.103, 0.044, 0.011, 0.007, 0.0, 0.0, s * 0.24);
-            gb.box_c(0xd8fdff, s * 0.047, 0.136, -0.105, 0.03, 0.005, 0.004, 0.0, 0.0, s * 0.24);
+            // Eye strips follow the x1.18 faceplate scale.
+            gb.box_c(PLASMA, s * 0.055, 0.136, -0.123, 0.044, 0.011, 0.007, 0.0, 0.0, s * 0.24);
+            gb.box_c(0xd8fdff, s * 0.055, 0.136, -0.126, 0.03, 0.005, 0.004, 0.0, 0.0, s * 0.24);
         }
     }
     // ARMS
@@ -1263,12 +1294,13 @@ fn build_suit_geometry() -> BuiltSuit {
         let cz = 0.005;
         {
             let q = &mut parts[sh_j];
-            q.loft_y(&[
+            // Proportions: pauldron slimmer x0.85.
+            q.loft_y_s(&[
                 [-0.095, 0.056, 0.07, cx, cz], [-0.058, 0.086, 0.1, cx, cz],
                 [-0.008, 0.106, 0.124, cx, cz], [0.045, 0.108, 0.126, cx, cz],
                 [0.095, 0.088, 0.106, cx, cz], [0.128, 0.052, 0.068, cx, cz],
                 [0.146, 0.018, 0.026, cx, cz],
-            ], 16, TEAL);
+            ], 16, TEAL, 0.85, 0.85);
             q.ball(GOLD, cx + s * 0.02, 0.118, cz, 0.068, 0.032, 0.092, 12);
             q.ball(TEAL, s * 0.086, 0.022, cz, 0.04, 0.078, 0.088, 10);
             q.box_c(ORANGE, s * 0.132, 0.02, cz, 0.008, 0.03, 0.014, 0.0, 0.0, 0.0);
@@ -1296,11 +1328,12 @@ fn build_suit_geometry() -> BuiltSuit {
         {
             let fj = if l { J_FOREARM_L } else { J_FOREARM_R };
             let q = &mut parts[fj];
-            q.loft_y(&[
+            // Proportions: gauntlet/forearm slimmer x0.88.
+            q.loft_y_s(&[
                 [-0.26, 0.046, 0.048, 0.0, 0.0], [-0.22, 0.062, 0.064, 0.0, 0.004],
                 [-0.15, 0.078, 0.082, 0.0, 0.006], [-0.075, 0.074, 0.078, 0.0, 0.004],
                 [-0.012, 0.06, 0.062, 0.0, 0.0], [0.018, 0.042, 0.044, 0.0, 0.0],
-            ], 14, TEAL);
+            ], 14, TEAL, 0.88, 0.88);
             q.ball(GRAPHITE, 0.0, 0.0, 0.0, 0.048, 0.048, 0.048, 10);
             q.ball(GOLD, s * 0.055, -0.145, -0.006, 0.034, 0.105, 0.058, 12);
             q.box_c(TEAL, 0.0, -0.15, -0.076, 0.055, 0.11, 0.024, 0.04, 0.0, 0.0);
@@ -1333,12 +1366,13 @@ fn build_suit_geometry() -> BuiltSuit {
         let l = s < 0.0;
         {
             let q = &mut parts[if l { J_THIGH_L } else { J_THIGH_R }];
-            q.loft_y(&[
+            // Proportions: thigh slimmer x0.8 (boots unchanged).
+            q.loft_y_s(&[
                 [-0.445, 0.05, 0.054, 0.0, 0.0], [-0.38, 0.062, 0.068, 0.0, 0.0],
                 [-0.27, 0.082, 0.09, 0.0, 0.004], [-0.165, 0.094, 0.102, 0.0, 0.006],
                 [-0.075, 0.098, 0.108, 0.0, 0.004], [0.0, 0.08, 0.09, 0.0, 0.0],
                 [0.04, 0.046, 0.05, 0.0, 0.0],
-            ], 14, TEAL);
+            ], 14, TEAL, 0.8, 0.8);
             q.ball(TEAL, 0.0, -0.16, -0.06, 0.074, 0.15, 0.044, 12);
             q.ball(BRONZE, s * 0.078, -0.15, -0.002, 0.028, 0.115, 0.062, 12);
             q.box_c(GOLD, 0.0, -0.12, -0.112, 0.07, 0.014, 0.012, 0.08, 0.0, 0.0);
@@ -1351,11 +1385,12 @@ fn build_suit_geometry() -> BuiltSuit {
         {
             let sj = if l { J_SHIN_L } else { J_SHIN_R };
             let q = &mut parts[sj];
-            q.loft_y(&[
+            // Proportions: shin slimmer x0.8 (boots unchanged).
+            q.loft_y_s(&[
                 [-0.402, 0.042, 0.048, 0.0, 0.0], [-0.34, 0.05, 0.06, 0.0, 0.004],
                 [-0.235, 0.066, 0.08, 0.0, 0.008], [-0.12, 0.082, 0.098, 0.0, 0.008],
                 [-0.035, 0.074, 0.086, 0.0, 0.004], [0.02, 0.046, 0.05, 0.0, 0.0],
-            ], 14, TEAL);
+            ], 14, TEAL, 0.8, 0.8);
             q.ball(TEAL, 0.0, -0.18, -0.062, 0.052, 0.155, 0.04, 12);
             q.ball(BRONZE, s * 0.06, -0.18, 0.006, 0.022, 0.105, 0.055, 10);
             q.ball(GRAPH, 0.0, -0.2, 0.066, 0.05, 0.12, 0.036, 10);
@@ -1422,8 +1457,9 @@ fn build_suit_geometry() -> BuiltSuit {
                 let a = uu * 0.94;
                 let half_h = 0.024 * (1.0 - 0.34 * uu * uu);
                 let y = 0.135 + (v - 0.5) * 2.0 * half_h - 0.005 * uu.abs().powf(1.6);
-                let z = 0.008 - 0.117 * a.cos() - 0.003 * (1.0 - uu.abs());
-                grid.push([0.106 * a.sin(), y, z]);
+                // Visor radii follow the x1.18 helmet/faceplate scale.
+                let z = 0.008 - 0.138 * a.cos() - 0.003 * (1.0 - uu.abs());
+                grid.push([0.125 * a.sin(), y, z]);
             }
         }
         visor.patch_grid(&grid, rows, cols, DARK, false, false);
@@ -1752,19 +1788,19 @@ fn fs_body(v: VOut) -> @location(0) vec4<f32> {
     let diff = max(dot(n, sun), 0.0);
     let hemi = mix(vec3<f32>(0.36, 0.33, 0.28), vec3<f32>(0.42, 0.52, 0.62), n.y * 0.5 + 0.5);
     let sun_col = mix(vec3<f32>(1.0, 0.95, 0.88), vec3<f32>(1.0, 0.72, 0.50), u.sun_dir.w);
-    var col = v.color * (hemi * 0.85 + sun_col * diff * 1.05);
+    var col = v.color * (hemi * 0.62 + sun_col * diff * 1.0);
     let r = reflect(-view_dir, n);
-    let fres = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), 4.2);
-    var dome = mix(vec3<f32>(0.58, 0.72, 0.8), vec3<f32>(0.052, 0.15, 0.33), smoothstep(0.02, 1.0, r.y));
+    let fres = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), 5.0);
+    var dome = mix(vec3<f32>(0.36, 0.5, 0.62), vec3<f32>(0.052, 0.15, 0.33), smoothstep(0.02, 1.0, r.y));
     dome = mix(dome, vec3<f32>(0.86, 0.52, 0.27), u.sun_dir.w * (1.0 - smoothstep(0.08, 0.7, r.y)));
     var env = mix(vec3<f32>(0.012, 0.05, 0.055), dome, smoothstep(-0.12, 0.08, r.y));
     let lum = clamp(dot(v.color, vec3<f32>(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
     let env_k = 0.3 + 0.7 * lum;
-    col = mix(col * 0.92, env, (0.06 + 0.42 * fres) * env_k);
+    col = mix(col * 0.92, env, (0.02 + 0.16 * fres) * env_k);
     let s = clamp(dot(r, sun), 0.0, 1.0);
     let glint = mix(vec3<f32>(1.0, 0.93, 0.79), vec3<f32>(1.0, 0.67, 0.29), u.sun_dir.w);
     col += glint * (0.95 * pow(s, 210.0) + 0.065 * pow(s, 28.0)) * env_k;
-    col += vec3<f32>(0.07, 0.24, 0.28) * fres * (0.35 + 0.65 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * env_k;
+    col += vec3<f32>(0.028, 0.096, 0.112) * fres * (0.35 + 0.65 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0)) * env_k;
     return vec4<f32>(col, 1.0);
 }
 @vertex
@@ -1884,7 +1920,7 @@ fn vs_plume(input: PlumeIn) -> PlumeOut {
     }
     let radial = qrot(q, vec3<f32>(input.pos.x, input.pos.y, 0.0));
     let axis = qrot(q, vec3<f32>(0.0, 0.0, 1.0));
-    var wp = socks_u.items[i].pos.xyz + axis * (z * sh.x * select(1.0, 0.86, input.shell > 0.5)) + radial * (sh.y * prof);
+    var wp = socks_u.items[i].pos.xyz + axis * (z * sh.x * 0.75 * select(1.0, 0.86, input.shell > 0.5)) + radial * (sh.y * prof);
     if (input.shell > 0.5 && u.params.y < 0.5) { wp = socks_u.items[i].pos.xyz; }
     let vd = normalize(-wp);
     let edge = abs(dot(normalize(radial), vd));
@@ -1927,6 +1963,9 @@ fn fs_plume(v: PlumeOut) -> @location(0) vec4<f32> {
         if (detail < 0.5) { gain = 0.0; } else { gain = 0.46; }
     }
     gain *= v.gain;
+    // Foot sockets (indices 0/1 -> seed 0 / 1.7): gentler plume so the
+    // boots don't blow out into white discs; cyan identity kept.
+    if (v.seed < 2.0) { gain *= 0.5; }
     let a = glow * wave * v.fade * gain * p * dia;
     if (a < 0.004) { discard; }
     let hot = mix(vec3<f32>(1.0, 0.98, 0.92), vec3<f32>(1.0, 0.9, 0.68), warm);
@@ -1957,6 +1996,7 @@ fn vs_socketglow(input: GlowIn) -> GlowOut {
     var size = 0.062 + 0.16 * sqrt(max(p, 0.0));
     size *= 1.0 + 0.34 * warm_all * is_boost;
     if (input.kind > 1.5) { size *= 0.72; }
+    size *= 0.7;
     size *= 0.93 + 0.07 * sin(time * 37.0 + input.index * 2.3);
     let c = socks_u.items[i].pos.xyz;
     let wp = c + (u.cam_right.xyz * input.pos.x + u.cam_up.xyz * input.pos.y) * size;
@@ -1964,6 +2004,9 @@ fn vs_socketglow(input: GlowIn) -> GlowOut {
     out.uv = input.pos.xy;
     var aval = smoothstep(0.015, 0.25, p) * (0.3 + 0.58 * p) * (1.0 + 0.38 * warm_all * is_boost);
     aval *= smoothstep(0.2, 1.0, length(c));
+    aval *= 0.75;
+    // Foot sockets (indices 0/1): smaller, dimmer glow discs at the boots.
+    if (input.index < 1.5) { aval *= 0.65; }
     out.a = aval;
     out.kind = input.kind;
     return out;

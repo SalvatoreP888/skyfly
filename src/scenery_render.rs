@@ -239,11 +239,15 @@ fn rot_z(p: Vec3, a: f64) -> Vec3 {
 fn euler_yxz(p: Vec3, rx: f64, ry: f64, rz: f64) -> Vec3 {
     rot_y(rot_x(rot_z(p, rz), rx), ry)
 }
+/// sRGB EOTF: display-referred channel -> linear light.
+fn lin(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
 fn hex_rgb(c: u32) -> [f32; 3] {
     [
-        ((c >> 16) & 0xff) as f32 / 255.0,
-        ((c >> 8) & 0xff) as f32 / 255.0,
-        (c & 0xff) as f32 / 255.0,
+        lin(((c >> 16) & 0xff) as f32 / 255.0),
+        lin(((c >> 8) & 0xff) as f32 / 255.0),
+        lin((c & 0xff) as f32 / 255.0),
     ]
 }
 

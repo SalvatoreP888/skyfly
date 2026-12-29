@@ -1275,10 +1275,15 @@ async fn try_backend(
         height: h,
         present_mode: wgpu::PresentMode::Fifo,
         desired_maximum_frame_latency: 2,
+        // Prefer Opaque: on the WebGL backend the first mode can be
+        // Premultiplied, which lets the page background bleed through the
+        // canvas and washes the whole scene out.
         alpha_mode: caps
             .alpha_modes
-            .first()
+            .iter()
             .copied()
+            .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
+            .or_else(|| caps.alpha_modes.first().copied())
             .unwrap_or(wgpu::CompositeAlphaMode::Auto),
         view_formats: vec![],
     };

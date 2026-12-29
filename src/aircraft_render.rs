@@ -354,11 +354,15 @@ fn smoothstepf(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// sRGB EOTF: display-referred channel -> linear light.
+fn lin(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
 fn rgb(hex: u32) -> [f32; 3] {
     [
-        ((hex >> 16) & 0xff) as f32 / 255.0,
-        ((hex >> 8) & 0xff) as f32 / 255.0,
-        (hex & 0xff) as f32 / 255.0,
+        lin(((hex >> 16) & 0xff) as f32 / 255.0),
+        lin(((hex >> 8) & 0xff) as f32 / 255.0),
+        lin((hex & 0xff) as f32 / 255.0),
     ]
 }
 fn parse_paint(s: &str) -> [f32; 3] {

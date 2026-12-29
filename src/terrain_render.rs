@@ -123,17 +123,21 @@ struct Uniforms {
 
 fn horizon_color(dir: vec3<f32>) -> vec3<f32> {
     let s = clamp(dot(dir, u.sun_dir.xyz), 0.0, 1.0);
-    let blue = mix(vec3<f32>(0.798, 0.85, 0.861), vec3<f32>(1.0, 0.934, 0.798), pow(s, 5.0) * 0.85);
-    let gold = mix(vec3<f32>(0.793, 0.71, 0.653), vec3<f32>(1.0, 0.772, 0.511), pow(s, 3.5));
+    // Deepened ~x0.92 from the TS values, with the daylight blue base
+    // saturated a touch (B lifted, R/G lowered); gold/daylight mixes intact.
+    let blue = mix(vec3<f32>(0.724, 0.775, 0.815), vec3<f32>(0.920, 0.859, 0.734), pow(s, 5.0) * 0.85);
+    let gold = mix(vec3<f32>(0.730, 0.653, 0.601), vec3<f32>(0.920, 0.710, 0.470), pow(s, 3.5));
     return mix(blue, gold, u.params.w);
 }
 
 fn apply_haze(col: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
     let d = length(rel);
     let dir = rel / max(d, 1.0);
-    var f = 1.0 - exp(-d * 0.00008);
-    f = max(f, smoothstep(14000.0, 16000.0, d)); // forced fully hazed by 16 km
-    return mix(col, horizon_color(dir), clamp(f, 0.0, 1.0));
+    var f = 1.0 - exp(-d * 0.000045);
+    // Gentle far ramp to the 0.97 cap by 20 km (was forced 1.0 at 16 km);
+    // the 3% remainder keeps distant land from washing out completely.
+    f = max(f, smoothstep(12000.0, 20000.0, d) * 0.97);
+    return mix(col, horizon_color(dir), clamp(f, 0.0, 0.97));
 }
 
 fn dither(p: vec2<f32>) -> f32 {
