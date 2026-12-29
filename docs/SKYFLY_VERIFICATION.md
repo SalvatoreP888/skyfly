@@ -14,7 +14,7 @@ npm run playtest
 
 Use `CHROME_BIN` to select a system Chromium installation. To reproduce the software path on Linux, run `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
 
-The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 6,103,883 bytes. The local SHA-256 digest was `9a37daeb10c5431a4525d1a0a161e1ecb0d250fce0fbb939373b08e7ad3990cd`.
+The recorded environment used Node 24.22.3, npm 11.19.1, TypeScript 5.9.3, Vite 7.3.8, Three.js 0.180.0, Rapier 0.12.0, Playwright 1.66.1 and Chromium 156.0.8078.79. The standalone game and `dist/index.html` matched byte for byte at 6,106,620 bytes. The local SHA-256 digest was `2704e3e04a5f893f8ec04d99aced5f9975a33da21969c9c259d741545ab90416`.
 
 ## Simulation and animation
 
@@ -32,11 +32,11 @@ The [measurement file](evidence/skyfly-flight.json) includes 20 scripted shutdow
 
 The [browser suite](../test/skyfly/browser.mjs) passed on the production build. Its [recorded results](evidence/skyfly-browser.json) omit the temporary local origin.
 
-- Keyboard, drag, tap, simultaneous stick and aim, interrupted touches, orientation changes, focus restoration and pause on blur.
+- Keyboard, drag, continuous mouse steering, tap, simultaneous stick and aim, held touch boost, interrupted touches, orientation changes, focus restoration and pause on blur. The touch test crosses Mach 1 with the stick held forward, releases boost to return to Street, then cuts power during another boost.
 - Selecting a location, switching cameras, cutting and restoring power, saving and retrying a maneuver, freezing a tumble, orbiting and exporting a PNG.
 - Four screen states at 12 sizes from 320 × 568 through 1280 × 800. The checks cover clipping and overlap for the selected controls and readouts. Touch was emulated.
 - Each served page made one HTTP request. The suite disabled networking after load and observed no console or page errors. A separate run loaded the standalone HTML in memory with networking disabled before parsing, launched, flew, cut power, restarted and paused. Direct file URLs were blocked by the test browser's administrative policy. Run `npm run test:browser -- file` where local HTML is allowed.
-- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 100 ms median and 233 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 325 × 181 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
+- The real animation loop survived a simulated WebGL context loss and restoration. A short sample of 16 submitted frame intervals at a settled Midtown hover measured 100 ms median and 133 ms maximum with software WebGL. The viewport was 860 × 480 and Auto ended the sample at 472 × 263 drawing resolution. This CPU-only path is slow. The frame-by-frame videos run at 24 fps independently of live rendering performance.
 
 ## What remains unverified
 

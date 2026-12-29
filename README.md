@@ -15,10 +15,10 @@ A browser flight sandbox about learning what a powered suit can do. Run down an 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
 | Move on foot or fly | W A S D | Floating stick in the lower left |
-| Aim | Drag or arrow keys | Drag the sky |
+| Aim | Drag or arrow keys. M locks or releases the mouse | Drag the sky |
 | Jump or launch from the ground | Tap or hold Space | Tap or hold the up arrow |
 | Climb or descend | Space or C | Up or down arrow |
-| Sprint or boost | Hold Shift | Full stick on foot, select Sonic in flight |
+| Sprint or boost | Hold Shift | Full stick on foot, hold » in flight |
 | Brake | B or S at speed | Pull the stick back |
 | Roll | Q or E | Roll button |
 | Change speed mode | 1, 2, 3 or F | Tap the speed mode |
@@ -30,7 +30,7 @@ A browser flight sandbox about learning what a powered suit can do. Run down an 
 | Controls | H | Pause → Controls |
 | Pause | Esc or P | Pause button |
 
-A held brake brings you to a hover. Release it and press back again to reverse. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restart the suit. Save an approach during powered flight to store position, velocity, heading, pitch, bank and speed mode for this session. A retry starts a fresh maneuver from that state.
+A held brake brings you to a hover. Release it and press back again to reverse. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restart the suit. Save an approach during powered flight to store position, velocity, heading, pitch, bank and speed mode for this session. A retry starts a fresh maneuver from that state.
 
 In photo mode, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. G or Esc exits the camera.
 

@@ -24,6 +24,7 @@ const taps: Record<string, string> = {
   KeyF: 'tier',
   KeyP: 'pause',
   KeyH: 'controls',
+  KeyM: 'mouse',
   KeyG: 'photo',
   KeyK: 'save',
   KeyL: 'retry',
@@ -34,15 +35,16 @@ const taps: Record<string, string> = {
   Digit2: 'sonic',
   Digit3: 'stratos',
 }
-type Drag = { type: 'stick' | 'look' | 'sink' | 'rise'; x: number; y: number; element: HTMLElement }
+type Hold = 'sink' | 'rise' | 'boost'
+type Drag = { type: 'stick' | 'look' | Hold; x: number; y: number; element: HTMLElement }
 export class Input {
   private pressed = new Set<string>()
   private pointers = new Map<number, Drag>()
   private stickX = 0
   private stickY = 0
-  private accessible = { rise: 0, sink: 0 }
-  access(key: 'rise' | 'sink') {
-    this.accessible[key] = key === 'rise' ? 0.46 : 0.63
+  private accessible = { rise: 0, sink: 0, boost: 0 }
+  access(key: Hold) {
+    this.accessible[key] = key === 'rise' ? 0.46 : key === 'boost' ? 0.75 : 0.63
   }
   private jumpPulse = false
   private yaw = 0
@@ -60,6 +62,19 @@ export class Input {
     window.addEventListener('keyup', (event) => this.pressed.delete(event.code))
     window.addEventListener('pointerdown', this.down, { passive: false })
     window.addEventListener('pointermove', this.move, { passive: false })
+    document.addEventListener('mousemove', (e) => {
+      if (this.ui.playing && document.pointerLockElement === byId('world'))
+        this.look(e.movementX, e.movementY, true)
+    })
+    document.addEventListener('pointerlockchange', () => {
+      const locked = document.pointerLockElement === byId('world')
+      if (locked && !this.ui.playing) {
+        document.exitPointerLock()
+        return
+      }
+      this.ui.mouseSteering(locked, this.f)
+    })
+    document.addEventListener('pointerlockerror', this.mouseUnavailable)
     for (const type of ['pointercancel', 'pointerup', 'lostpointercapture'] as const) {
       window.addEventListener(type, (e) => this.end(e.pointerId), true)
     }
@@ -68,6 +83,30 @@ export class Input {
     })
     window.addEventListener('orientationchange', () => this.clear())
     window.addEventListener('blur', () => this.clear())
+  }
+  private mouseUnavailable = () => {
+    if (this.ui.playing) this.ui.toast(this.f, 'Mouse capture unavailable · Drag to look')
+  }
+  toggleMouse() {
+    const canvas = byId('world')
+    if (document.pointerLockElement === canvas) {
+      document.exitPointerLock()
+      return
+    }
+    for (const [id, drag] of this.pointers) if (drag.type === 'look') this.end(id)
+    if (!canvas.requestPointerLock) return this.mouseUnavailable()
+    // Some browsers still return void and notify only through the lock events.
+    try {
+      canvas.requestPointerLock()?.catch(this.mouseUnavailable)
+    } catch {
+      this.mouseUnavailable()
+    }
+  }
+  private look(dx: number, dy: number, mouse: boolean) {
+    const sensitivity = [0.47, 0.73, 1, 1.36, 1.82][this.ui.options.sensitivity]
+    const rate = mouse ? 0.0045 : 0.00785
+    this.yaw += dx * sensitivity * rate
+    this.pitch -= dy * sensitivity * rate * 0.78
   }
   action(key: string) {
     switch (key) {
@@ -136,11 +175,11 @@ export class Input {
   }
   private down = (e: PointerEvent) => {
     if (e.pointerType === 'touch' && !this.ui.mobile) this.ui.setTouch(true)
-    if (!this.ui.playing) return
+    if (!this.ui.playing || (e.pointerType === 'mouse' && document.pointerLockElement)) return
     const target = e.target as HTMLElement
     const button = target.closest<HTMLButtonElement>('button')
     const cmd = button?.dataset.do
-    if (button && cmd !== 'rise' && cmd !== 'sink') return
+    if (button && cmd !== 'rise' && cmd !== 'sink' && cmd !== 'boost') return
     if (e.button !== 0 && e.button !== 2) return
     e.preventDefault()
     this.activate()
@@ -151,7 +190,8 @@ export class Input {
       e.pointerType !== 'mouse' &&
       x < innerWidth * (innerHeight > innerWidth ? 0.46 : 0.38) &&
       y > innerHeight - Math.min(innerHeight * 0.64, 272)
-    const type: Drag['type'] = cmd === 'rise' || cmd === 'sink' ? cmd : stick ? 'stick' : 'look'
+    const type: Drag['type'] =
+      cmd === 'rise' || cmd === 'sink' || cmd === 'boost' ? cmd : stick ? 'stick' : 'look'
     if (this.has(type)) return
     const element = button ?? byId('world')
     this.pointers.set(e.pointerId, { x, y, type, element })
@@ -177,10 +217,7 @@ export class Input {
     const dx = e.clientX - p.x,
       dy = e.clientY - p.y
     if (p.type === 'look') {
-      const sensitivity = [0.47, 0.73, 1, 1.36, 1.82][this.ui.options.sensitivity]
-      const rate = e.pointerType === 'mouse' ? 0.0045 : 0.00785
-      this.yaw += dx * sensitivity * rate
-      this.pitch -= dy * sensitivity * rate * 0.78
+      this.look(dx, dy, e.pointerType === 'mouse')
       p.x = e.clientX
       p.y = e.clientY
     } else if (p.type === 'stick') {
@@ -225,8 +262,11 @@ export class Input {
     c.boost = !!(
       key('ShiftLeft') ||
       key('ShiftRight') ||
+      this.has('boost') ||
+      this.accessible.boost > 0 ||
       (this.f.phase === 'walk' && Math.hypot(this.stickX, this.stickY) > 0.86)
     )
+    this.accessible.boost -= DT
     c.brake = !!key('KeyB') || (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
     c.roll = this.rolls
     c.cut = this.cut > 0
@@ -239,11 +279,12 @@ export class Input {
   }
   clear(keepHeld = false) {
     if (!keepHeld) {
+      if (document.pointerLockElement === byId('world')) document.exitPointerLock()
       for (const id of this.pointers.keys()) this.end(id)
       this.pressed.clear()
       this.stickX = this.stickY = 0
     }
-    this.accessible.rise = this.accessible.sink = 0
+    this.accessible.rise = this.accessible.sink = this.accessible.boost = 0
     this.yaw = this.pitch = this.cut = this.rolls = 0
     this.next = -1
     this.jumpPulse = false

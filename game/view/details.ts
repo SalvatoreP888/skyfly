@@ -12,10 +12,26 @@ varying vec3 wp,lit;
 varying float emission;
 uniform vec3 direct,sun,shade;
 uniform float night;
+#ifdef CABLE
+  uniform float bufferHeight;
+  varying float coverage;
+#endif
 void main(){
   float angle=extent.w;
   mat2 twist=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
-  vec3 pt=position*extent.xyz;
+  vec3 size=extent.xyz;
+  #ifdef CABLE
+    // A narrow cable can fall entirely between consecutive samples. Give
+    // it a pixel of width and blend according to its projected thickness.
+    float depth=max(0.,-(viewMatrix*vec4(center.xyz,1.)).z);
+    float pixel=2.*depth/(bufferHeight*projectionMatrix[1][1]);
+    float width=clamp(1.12*pixel,size.z,5.);
+    coverage=pow(size.z/width,.74);
+    if(size.x>size.y)size.y=width;
+    else size.x=width;
+    size.z=width;
+  #endif
+  vec3 pt=position*size;
   pt.xy=twist*pt.xy;
   wp=center.xyz+pt;
   vec3 n=normal;
@@ -32,6 +48,9 @@ const materialFragment =
   `
 varying vec3 wp,lit;
 varying float emission;
+#ifdef CABLE
+  varying float coverage;
+#endif
 void main(){
   vec3 eye=wp-cameraPosition;
   float d=length(eye);
@@ -43,6 +62,9 @@ void main(){
   #endif
   if(emission<.01&&d<600.&&quality>.5)color*=.7+.3*lightAt(wp);
   gl_FragColor=vec4(localHaze(color,eye/d,d,wp.y),1.);
+  #ifdef CABLE
+    gl_FragColor.a=coverage;
+  #endif
 }`
 
 class Instances {
@@ -54,7 +76,7 @@ class Instances {
   private color = new T.Color()
   constructor(
     private range: number,
-    private leaves = false,
+    private kind: 'solid' | 'foliage' | 'cable' = 'solid',
   ) {}
   piece(
     x: number,
@@ -99,7 +121,9 @@ class Instances {
     )
   }
   create(group: T.Group, u: Rig) {
-    const shape = this.leaves ? new T.IcosahedronGeometry(0.5, 0) : new T.BoxGeometry()
+    const leaves = this.kind === 'foliage',
+      cable = this.kind === 'cable'
+    const shape = leaves ? new T.IcosahedronGeometry(0.5, 0) : new T.BoxGeometry()
     const geo = new T.InstancedBufferGeometry()
     geo.index = shape.index
     geo.attributes = shape.attributes
@@ -110,7 +134,9 @@ class Instances {
     geo.setAttribute('tint', new T.InterleavedBufferAttribute(buf, 3, 8))
     const mat = new T.ShaderMaterial({
       uniforms: u,
-      defines: this.leaves ? { FOLIAGE: 1 } : {},
+      defines: leaves ? { FOLIAGE: 1 } : cable ? { CABLE: 1 } : {},
+      transparent: cable,
+      depthWrite: !cable,
       vertexShader: materialVertex,
       fragmentShader: materialFragment,
     })
@@ -141,7 +167,7 @@ class Instances {
   }
 }
 
-function crossings(city: City, far: Instances) {
+function crossings(city: City, far: Instances, cables: Instances) {
   const steel = 0x788d9b,
     rail = 0xadbac1
   for (const deck of city.bridge.filter((b) => b.w > 100)) {
@@ -179,8 +205,8 @@ function crossings(city: City, far: Instances) {
             next = (j + 1) / count
           const x = px(a + (b - a) * t),
             top = height(t)
-          far.beam(x, top, px(a + (b - a) * next), height(next), z, 1.14, rail)
-          if (top > 46) far.piece(x, (44 + top) / 2, z, 0.36, top - 44, 0.36, steel)
+          cables.beam(x, top, px(a + (b - a) * next), height(next), z, 1.14, rail)
+          if (top > 46) cables.piece(x, (44 + top) / 2, z, 0.36, top - 44, 0.36, steel)
           far.piece(x, 44, z, 0.43, 2, 0.43, steel)
           if (j % 2 === 0) {
             far.piece(x, 45.4, z, 0.87, 0.52, 0.8, tone, 0.76)
@@ -298,16 +324,18 @@ function streets(city: City, near: Instances, leaves: Instances) {
 
 export class Details {
   private far = new Instances(2350)
+  private cables = new Instances(2350, 'cable')
   private near = new Instances(337)
-  private leaves = new Instances(488, true)
+  private leaves = new Instances(488, 'foliage')
   constructor(root: T.Group, u: Rig, city: City) {
-    crossings(city, this.far)
+    crossings(city, this.far, this.cables)
     for (const t of city.towers) if (t.kind === 'crown') crown(t, this.far)
     streets(city, this.near, this.leaves)
-    for (const g of [this.far, this.near, this.leaves]) g.create(root, u)
+    for (const g of [this.far, this.near, this.leaves, this.cables]) g.create(root, u)
   }
   update(p: T.Vector3, frustum: T.Frustum, light: boolean) {
     this.far.update(p, frustum, light)
+    this.cables.update(p, frustum, light)
     this.near.update(p, frustum, light)
     this.leaves.update(p, frustum, light)
   }

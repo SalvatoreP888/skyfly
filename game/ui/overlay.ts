@@ -49,9 +49,10 @@ export function save(prefs: Options) {
 export const help = [
   ['Move / steer', 'W A S D', 'Left stick'],
   ['Look around', 'Drag or arrows', 'Drag the sky'],
+  ['Lock / release mouse', 'M', ''],
   ['Jump / launch', 'Tap / hold Space', 'Tap / hold up'],
   ['Climb / descend', 'Space / C', 'Up / down'],
-  ['Sprint / boost', 'Hold Shift', 'Full stick / Sonic'],
+  ['Sprint / boost', 'Hold Shift', 'Full stick / hold »'],
   ['Brake to hover', 'S or B', 'Pull back'],
   ['Speed mode', 'F or 1 2 3', 'Tap speed mode'],
   ['Roll', 'Q / E', 'Roll button'],
@@ -101,12 +102,14 @@ function hud() {
       <div id="touch">
         <div id="stick"><i></i></div>
         <div id="actions">
+          ${button('boost', 'boost', 'Hold to boost', 'circle boost')}
           ${button('roll', 'roll', 'Barrel roll', 'circle roll')}
           ${button('rise', 'rise', 'Jump or ascend', 'circle rise')}
           ${button('sink', 'descend', 'Descend or land', 'circle sink')}
         </div>
       </div>
       <div id="keys">
+        <span id="mouse-shortcut">${badge('M')} <b id="mouse-label">Mouse steering</b></span>
         <span>${badge('X')} <b id="cutlabel">Cut power</b></span>
         <span>${badge('V')} View</span>
         <span>${badge('H')} Controls</span>
@@ -178,7 +181,7 @@ export class Overlay {
     byId('hud').addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'touch' || !this.playing) return
       const button = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-do]')
-      if (!button || button.dataset.do === 'rise' || button.dataset.do === 'sink') return
+      if (!button || ['rise', 'sink', 'boost'].includes(button.dataset.do!)) return
       pending.set(e.pointerId, button)
       try {
         button.setPointerCapture(e.pointerId)
@@ -221,7 +224,7 @@ export class Overlay {
           performance.now() - (triggered.get(button) ?? -1000) < 500)
       )
         return
-      if ((action === 'rise' || action === 'sink') && e.detail !== 0) return
+      if (['rise', 'sink', 'boost'].includes(action) && e.detail !== 0) return
       if (action === 'keyboard' || action === 'touch') {
         this.controlTouch = action === 'touch'
         this.panel()
@@ -370,7 +373,12 @@ export class Overlay {
       content = `<nav class="toggle"><button data-do="keyboard" aria-pressed="${!this.controlTouch}">Keyboard</button>
       <button data-do="touch" aria-pressed="${this.controlTouch}">Touch</button></nav>
       <p>Look where you want to fly. Release to hover. Cut power to tumble until you restart.</p>
-      <div class="chart">${help.map((line) => `<div><span>${line[0]}</span><strong>${line[this.controlTouch ? 2 : 1]}</strong></div>`).join('')}</div>
+      <div class="chart">${help
+        .filter((line) => !this.controlTouch || line[2])
+        .map(
+          (line) => `<div><span>${line[0]}</span><strong>${line[this.controlTouch ? 2 : 1]}</strong></div>`,
+        )
+        .join('')}</div>
       <p>Street for tight turns. Sonic for open water. In Stratos, hold climb to reach the edge of space.</p>`
     }
     panel.className = s
@@ -399,6 +407,13 @@ export class Overlay {
   toast(f: Flight, label: string, duration = 1.7) {
     this.messageTime = f.time + duration
     txt('toast', label)
+  }
+  mouseSteering(locked: boolean, f: Flight) {
+    txt('mouse-label', locked ? 'Release mouse' : 'Mouse steering')
+    if (this.playing) {
+      if (locked) this.hintTime = 0
+      this.toast(f, locked ? 'Mouse steering · M to release' : 'Drag to look')
+    }
   }
   update(f: Flight, cam: PerspectiveCamera, first: boolean, starting = false) {
     const off = f.phase === 'off'

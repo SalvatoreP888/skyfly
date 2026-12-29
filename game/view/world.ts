@@ -177,6 +177,7 @@ export class View {
         false,
       )
       this.renderer.getDrawingBufferSize(this.buffer)
+      this.u.bufferHeight.value = this.buffer.y
       this.limit = budget
     }
     this.u.quality.value = light ? 0.34 : cinema ? 1 : this.touch ? 0.67 : 0.96

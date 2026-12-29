@@ -128,14 +128,26 @@ async function boot() {
     }
     if (
       ui.playing &&
-      ['roll', 'leftRoll', 'power', 'tier', 'street', 'sonic', 'stratos', 'view', 'rise', 'sink'].includes(
-        key,
-      )
+      [
+        'roll',
+        'leftRoll',
+        'power',
+        'tier',
+        'street',
+        'sonic',
+        'stratos',
+        'view',
+        'rise',
+        'sink',
+        'boost',
+        'mouse',
+      ].includes(key)
     ) {
       if (key === 'view') {
         view.chase.first = !view.chase.first
         ui.toast(flight, view.chase.first ? 'Visor' : 'Chase')
-      } else if (key === 'rise' || key === 'sink') input.access(key)
+      } else if (key === 'mouse') input.toggleMouse()
+      else if (key === 'rise' || key === 'sink' || key === 'boost') input.access(key)
       else input.action(key)
       return
     }

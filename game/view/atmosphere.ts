@@ -76,6 +76,7 @@ export function lightRig() {
     pilot: { value: new T.Vector3() },
     lightStep: { value: 1 / 2048 },
     quality: { value: 1 },
+    bufferHeight: { value: 1 },
   }
 }
 export type Rig = ReturnType<typeof lightRig>
