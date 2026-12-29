@@ -42,3 +42,18 @@ export function coast(f: Flight, dt: number) {
   f.burn = damp(f.burn, 0, 7, dt)
   f.braking = damp(f.braking, 0, 9, dt)
 }
+
+/** Resolve a surface strike in the normal and tangential directions. A
+ * shallow, fast approach can skip. Plunging straight down makes no lift.
+ * Both the splash and the continuing wake cost some horizontal momentum. */
+export function skim(v: Vector3, dt: number) {
+  if (v.y > 0) return
+  const speed = Math.hypot(v.x, v.z)
+  const down = -v.y
+  const slope = down / Math.max(1, speed)
+  const skip = smooth(11, 38, speed) * (1 - smooth(0.24, 0.84, slope))
+  const retained = Math.exp(-0.37 * dt) * clamp(1 - 0.48 * slope, 0.68, 1)
+  v.x *= retained
+  v.z *= retained
+  v.y = down > 1.5 ? Math.min(8, 0.44 * skip * down) : 0
+}

@@ -41,7 +41,7 @@ async function boot() {
   const canvas = view.canvas
   const take = view.take
   await view.init()
-  const input = new Input(ui, flight, () => sound.unlock())
+  const input = new Input(ui, flight, () => sound.unlock(), view.chase.glance)
   let dirty = true,
     sceneTime = 0,
     last = performance.now(),
@@ -333,7 +333,8 @@ async function boot() {
       intro || ui.inMenu || (view.orbit.active && !take.running),
     )
     if (take.active) ui.updateReplay(take, view.orbit.directed)
-    if (ui.playing) ui.update(flight, view.chase.camera, view.chase.visor, starting > 0.4)
+    if (ui.playing)
+      ui.update(flight, view.chase.camera, view.chase.visor, starting > 0.4, view.chase.glance.active)
     dirty = false
     lastDraw = sceneTime
     if (first) {
@@ -418,6 +419,7 @@ async function boot() {
       speed: flight.speed,
       thrust: flight.thrust,
       heading: flight.heading,
+      looking: view.chase.glance.active,
       pitch: flight.pitch,
       bank: flight.bank,
       roll: flight.roll,

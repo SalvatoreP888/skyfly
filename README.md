@@ -20,16 +20,17 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 
 **Midtown** begins with a rooftop launch. Hold **W** and drag the view toward a gap. Let go to coast. Look sideways and watch the buildings slide by while your flight path stays the same. Tap **B** to brake to a hover, or thrust again to change course. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Release the stick to coast and pull back to brake. Tap the power symbol to cut or restart.
 
-**Momentum** is the default. The winged circle appears when your path separates from your aim. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
+**Momentum** is the default. The small dot shows your aim. The winged circle shows where you’re moving when the two diverge. Right drag or drag from the camera button to look around under full thrust. Release to look forward again. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
 
 **Hard impacts** in Momentum knock the power out and send you tumbling. You can glance off a wall or land with **C** without losing control. Hit a wall, roof or the water head-on above 42 m/s and you'll need to relight with **X** or the power button. Choose **Settings → Hard impacts → Absorb** to stay powered on contact.
 
-**East River** is a good place to practice. Fly straight to pass under the first bridge, climb above the bridge deck to pass over it, or descend to throw a wake across the water. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
+**East River** is a good place to practice. Fly straight to pass under the first bridge, climb above the bridge deck to pass over it, or descend to throw a wake across the water. In Momentum a shallow hit skips off the water and costs you speed. A fall from the waterfront leaves you floating until you restart. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
 | Move on foot or fly | W A S D | Floating stick in the lower left |
 | Aim | Drag or arrow keys. M locks or releases the mouse | Drag the sky |
+| Look around while holding thrust | Right drag, or hold Z and use the arrows | Drag from the camera button |
 | Jump or launch from the ground | Tap or hold Space | Tap or hold the up arrow |
 | Climb or descend | Space or C | Up or down arrow |
 | Sprint or boost | Hold Shift | Full stick on foot, hold » in flight |

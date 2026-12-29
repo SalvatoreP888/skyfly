@@ -41,6 +41,7 @@ async function boot(width, height, touch = false, live = false) {
     await page.addInitScript(() => {
       for (const type of [
         'pointerdown',
+        'pointermove',
         'pointerup',
         'pointercancel',
         'lostpointercapture',
@@ -225,6 +226,27 @@ async function desktop() {
   }
   assert.ok(restored.age > cruise.age)
   assert.ok((await advance(0.15, false)).speed > 46, 'held throttle survives a retry')
+  // The camera can swing around the pilot while steering and thrust stay fixed.
+  await p.mouse.move(550, 330)
+  await p.mouse.down({ button: 'right' })
+  await p.mouse.move(737, 301, { steps: 3 })
+  const glanced = await advance(0.18)
+  assert.ok(glanced.looking && glanced.speed > 46 && !glanced.coasting)
+  assert.ok(Math.abs(glanced.heading - cruise.heading) < 1e-12)
+  assert.ok(Math.abs(glanced.pitch - cruise.pitch) < 1e-12)
+  assert.equal(await p.locator('#aim').isVisible(), false)
+  await shot('glance')
+  await p.mouse.up({ button: 'right' })
+  await down('z')
+  await down('ArrowLeft')
+  const glanceKey = await advance(0.36)
+  assert.ok(glanceKey.looking)
+  assert.ok(Math.abs(glanceKey.heading - cruise.heading) < 1e-12)
+  await up('ArrowLeft')
+  await up('z')
+  await press('l')
+  assert.equal((await advance(0.15)).looking, false)
+  assert.equal(await p.locator('#aim').isVisible(), true)
   await up('w')
   await down('ArrowRight')
   const drifting = await advance(0.19)
@@ -232,6 +254,27 @@ async function desktop() {
   assert.ok(drifting.coasting && drifting.speed > 45 && drifting.heading > cruise.heading + 0.3)
   assert.ok(Math.abs(drifting.v[0] - cruise.v[0]) < 0.02, 'looking to the side leaves velocity alone')
   assert.ok(await p.locator('#vector').isVisible())
+  // Compare each marker against a distant point on its world-space ray,
+  // with the banked, lagging chase camera in its actual rendered position.
+  const errors = await p.evaluate(() => {
+    const { flight, view } = skyfly
+    const camera = view.chase.camera
+    return [
+      ['aim', flight.aim],
+      ['vector', flight.v],
+    ].map(([id, direction]) => {
+      const pt = camera.position.clone().addScaledVector(direction, 100000).project(camera)
+      const rect = document.getElementById(id).getBoundingClientRect()
+      return Math.hypot(
+        ((pt.x + 1) * innerWidth) / 2 - rect.x - rect.width / 2,
+        ((1 - pt.y) * innerHeight) / 2 - rect.y - rect.height / 2,
+      )
+    })
+  })
+  assert.ok(
+    errors.every((error) => error < 0.1),
+    'HUD projection in pixels ' + errors,
+  )
   await shot('drift')
   await press('h')
   const paused = await read()
@@ -275,6 +318,13 @@ async function desktop() {
   const steered = await advance(4 / 120, false)
   assert.ok(Math.abs(steered.heading - oldAim.heading - 0.45) < 1e-6)
   assert.ok(Math.abs(steered.pitch - oldAim.pitch - 0.1404) < 1e-6)
+  await p.mouse.down({ button: 'right' })
+  await p.mouse.move(514, 332)
+  const glanceLocked = await advance(0.2)
+  assert.ok(glanceLocked.looking)
+  assert.ok(Math.abs(glanceLocked.heading - steered.heading) < 1e-12)
+  assert.ok(Math.abs(glanceLocked.pitch - steered.pitch) < 1e-12)
+  await p.mouse.up({ button: 'right' })
   await press('m')
   await p.waitForFunction(() => !document.pointerLockElement)
   await p.mouse.move(380, 320)
@@ -475,15 +525,36 @@ async function dhor() {
   const boost = await button(p, 'boost').boundingBox()
   const cdp = await p.context().newCDPSession(p)
   const finger = { id: 1, x: boost.x + boost.width / 2, y: boost.y + boost.height / 2 }
-  const touch = async (type, points) =>
-    cdp.send('Input.dispatchTouchEvent', { type: 'touch' + type, touchPoints: points })
+  const touch = async (type, points) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touch' + type, touchPoints: points })
+    // Chrome can coalesce a second finger's movement until the next frame.
+    if (type === 'Move')
+      await p.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      )
+  }
   const stick = { id: 2, x: 71, y: 707 }
   await touch('Start', [stick])
   await touch('Move', [{ ...stick, y: 641 }])
   const drive = await advance(1.5, false)
   assert.equal(drive.handling, 'momentum')
+  const camera = await button(p, 'view').boundingBox()
+  const glance = { id: 3, x: camera.x + camera.width / 2, y: camera.y + camera.height / 2 }
+  const throttle = { ...stick, y: 641 }
+  await touch('Start', [throttle, glance])
+  await touch('Move', [throttle, { ...glance, x: glance.x - 106, y: glance.y + 16 }])
+  const looking = await advance(0.19)
+  assert.ok(looking.looking && !looking.coasting && looking.speed > 45)
+  assert.ok(Math.abs(looking.heading - drive.heading) < 1e-12)
+  assert.ok(Math.abs(looking.pitch - drive.pitch) < 1e-12)
+  await shot('dhor-glance')
+  // Even when the thumb returns to the icon, ending a drag shouldn't also switch to visor.
+  await touch('Move', [throttle, glance])
   await touch('End', [])
-  const drift = await advance(0.5, false)
+  for (let i = 0; i < 4; i++) await advance(0.1)
+  const drift = await advance(0.1)
+  assert.equal(drift.looking, false)
+  assert.equal(drift.view, 'chase')
   assert.ok(drift.coasting && drift.speed > 45 && drift.p[1] < drive.p[1])
   await touch('Start', [stick])
   await touch('Move', [{ ...stick, y: 769 }])

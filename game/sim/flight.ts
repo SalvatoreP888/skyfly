@@ -6,7 +6,7 @@ import { City, SEA, starts, surfaceGravity } from './city'
 import { Collision, stand } from './collision'
 import { Hammer, type Pilot } from './hammer'
 import { Sash } from './sash'
-import { accelerate, coast, type Handling } from './momentum'
+import { accelerate, coast, skim, type Handling } from './momentum'
 import { clamp, damp, mix, PI, smooth, TAU, wrap } from './math'
 
 export const DT = 1 / 120
@@ -317,7 +317,7 @@ export class Flight {
     if (this.ragdoll) {
       this.ragdoll.dispose()
       this.ragdoll = undefined
-      this.collision.recover(this.p)
+      this.collision.recover(this.p, this.free ? 0 : 1.5)
       this.body.fromRagdoll(this)
       if (!this.free) this.v.multiplyScalar(0.84)
       else this.carry = this.speed > 3 && this.p.y - this.ground > 2
@@ -571,9 +571,18 @@ export class Flight {
       this.powered &&
       this.launch < 0.8 &&
       this.collision.hardImpact(this.p, this.v, dt, this.dhor)
+    // A fall off the quay can end in the river. Leave the choice to light
+    // the jets to the pilot, even on a gentle unpowered splashdown.
+    const splashdown =
+      this.free &&
+      (this.phase === 'jump' || this.phase === 'fall') &&
+      this.overWater &&
+      !first &&
+      this.v.y < 0 &&
+      this.p.y + (this.v.y - 10 * dt) * dt <= SEA + stand
     if (this.ragdoll && (c.cut || first)) {
       this.ignite()
-    } else if ((c.cut || crash) && !this.ragdoll) {
+    } else if ((c.cut || crash || splashdown) && !this.ragdoll) {
       this.phase = 'off'
       this.crashed = crash && !c.cut
       this.carry = this.coasting = false
@@ -708,7 +717,14 @@ export class Flight {
       this.impact = 1
       this.cue('scrape', clamp(contact.impact / 65, 0.4))
     }
-    if (this.overWater && this.height < 1.5) {
+    if (this.free) {
+      if (this.overWater && this.p.y <= SEA + stand) {
+        if (this.v.y < -3 && !this.wasSinking) this.cue('splash', clamp(-this.v.y / 15, 0.35, 1))
+        this.wasSinking = true
+        this.p.y = SEA + stand
+        skim(this.v, dt)
+      } else if (!this.overWater || this.height > 0.12) this.wasSinking = false
+    } else if (this.overWater && this.height < 1.5) {
       if (!this.powered || (this.v.y < -6 && !this.wasSinking)) this.cue('splash', 1)
       this.wasSinking = true
       this.phase = 'fly'

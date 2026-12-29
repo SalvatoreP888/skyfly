@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import RAPIER from '@dimforge/rapier3d-compat'
-import { City } from '../../game/sim/city'
+import { City, SEA } from '../../game/sim/city'
+import { stand } from '../../game/sim/collision'
 import { DT, Flight, neutral, edge, ceiling, type Controls } from '../../game/sim/flight'
 import { Chase } from '../../game/view/camera'
 import { hammerCenter } from '../../game/sim/hammer'
@@ -31,6 +32,72 @@ test('Momentum is the default and the automatic rooftop launch ends in a stable 
 })
 
 for (const pilot of ['atlas', 'dhor'] as const) {
+  test(pilot + ' can skim all the way down, skip off the river, then thrust out of the water', () => {
+    f.spawn(2, pilot)
+    f.yaw = 0
+    f.p.y = SEA + stand + 2.25
+    tick({ forward: 1 }, 1.95)
+    f.v.y = -7
+    tick({}, 0.2)
+    assert.ok(f.height > 0 && f.height < 1, 'no invisible shelf above the waterline')
+    assert.ok(f.v.y < -7 && f.coasting)
+    for (let i = 0; i < 30 && f.v.y < 0; i++) tick()
+    assert.equal(f.height, 0)
+    assert.ok(f.v.y > 3 && f.v.y < 4 && f.powered)
+    assert.ok(f.v.z < -41 && f.v.z > -44 && Math.abs(f.v.x) < 0.001)
+    tick({}, 0.65)
+    assert.ok(f.height > 1 && f.height < 1.45 && f.coasting)
+    tick({ sink: true }, 1.6)
+    assert.ok(f.powered && f.height < 0.001 && f.v.y === 0)
+    tick({ rise: true }, 0.5)
+    assert.ok(f.height > 4)
+  })
+  test(pilot + ' stays powerless on a hard dive or a fall into the water until restarted', () => {
+    for (const falling of [false, true]) {
+      f.spawn(2, pilot)
+      f.p.y = SEA + stand + (falling ? 2 : 6)
+      if (falling) f.phase = 'fall'
+      f.v.y = falling ? -7 : -52
+      f.body.reset(f)
+      tick({}, 2)
+      assert.equal(f.phase, 'off')
+      assert.equal(f.crashed, !falling)
+      assert.ok(f.overWater && f.height === 0 && f.thrust === 0)
+      tick({ rise: true }, 0.15)
+      assert.ok(f.powered && f.v.y > 10 && f.height > 1)
+    }
+  })
+  test(pilot + ' can look over a shoulder under thrust and recenter through a roll without steering', () => {
+    start(pilot)
+    tick({ forward: 1 }, 2)
+    const chase = new Chase()
+    const fixed = new Chase()
+    for (const camera of [chase, fixed]) {
+      camera.reset(f)
+      camera.update(f, DT, 0, f.time)
+    }
+    const original = f.v.clone().normalize()
+    const heading = f.heading
+    chase.glance.turn((2 * Math.PI) / 3, 0.17)
+    const advance = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        tick({ forward: 1, roll: 1 })
+        chase.update(f, DT, 0, f.time)
+        fixed.update(f, DT, 0, f.time)
+      }
+    }
+    advance(32)
+    assert.ok(chase.glance.active)
+    assert.ok(chase.camera.quaternion.angleTo(fixed.camera.quaternion) > 2)
+    assert.ok(chase.camera.position.distanceTo(fixed.camera.position) > 4)
+    assert.ok(original.dot(f.v.clone().normalize()) > 0.99999)
+    assert.equal(heading, f.heading)
+    chase.glance.release()
+    advance(60)
+    assert.ok(!chase.glance.active)
+    assert.ok(chase.camera.quaternion.angleTo(fixed.camera.quaternion) < 1e-6)
+    assert.ok(chase.camera.position.distanceTo(fixed.camera.position) < 1e-6)
+  })
   test(pilot + ' braces on planted boots, can skip the windup or cut it short', () => {
     f.spawn(0, pilot)
     const { bootR, bootL, hip, handR } = f.body.pose
@@ -197,6 +264,29 @@ for (const pilot of ['atlas', 'dhor'] as const) {
     assert.ok(f.powered && f.coasting && f.v.distanceTo(v) < 0.3)
   })
 }
+test('pinning the hammer against a wall does not pull the elbow apart or launch the pilot', () => {
+  for (const time of [0, 45.552, 81.50833333334427, 197.392, 372.008, 387.192]) {
+    f.time = time
+    f.spawn(3, 'dhor')
+    f.yaw = f.bodyYaw = -Math.PI / 2
+    f.pitch = 0
+    f.p.set(0, 115, 948)
+    f.v.set(-2680, 0, 0)
+    f.speed = f.horizontal = f.v.length()
+    f.aim.copy(f.v).normalize()
+    f.body.reset(f)
+    let gap = 0,
+      peak = 0
+    for (let i = 0; i < 36; i++) {
+      tick({ forward: 1 })
+      const pose = f.body.pose
+      const elbow = offsets.foreR.clone().applyQuaternion(pose.armR.q).add(pose.armR.p)
+      gap = Math.max(gap, elbow.distanceTo(pose.foreR.p))
+      peak = Math.max(peak, f.speed)
+    }
+    assert.ok(f.crashed && gap < 0.002 && peak < 27, JSON.stringify({ time, gap, peak }))
+  }
+})
 test('changing to Assisted while inverted preserves the aim vector, including on retry', () => {
   start()
   tick({ pitch: 2.4, yaw: 0.22, forward: 1 })

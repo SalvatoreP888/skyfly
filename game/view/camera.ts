@@ -2,12 +2,14 @@ import * as T from 'three'
 import type { Flight } from '../sim/flight'
 import { clamp, damp, mix, smooth, wrap } from '../sim/math'
 import { SEA } from '../sim/city'
+import { Glance } from './glance'
 
 const anchor = new T.Vector3(),
   target = new T.Vector3(),
   offset = new T.Vector3()
 const e = new T.Euler()
 export class Chase {
+  readonly glance = new Glance()
   readonly camera = new T.PerspectiveCamera(58, 1, 0.12, 18000)
   screenHeight = 840
   private yaw = 0
@@ -36,6 +38,7 @@ export class Chase {
   reduced = false
   private actualFirst = false
   reset(f: Flight) {
+    this.glance.reset()
     this.yaw = f.yaw
     this.pitch = f.pitch
     this.walk = f.phase === 'walk' ? 1 : 0
@@ -61,6 +64,7 @@ export class Chase {
     this.previous.copy(next)
     this.tracking = true
     this.camera.quaternion.setFromEuler(e.set(pitch, -yaw, bank + this.leveling, 'YXZ'))
+    this.glance.apply(this.camera.quaternion, dt)
   }
   update(f: Flight, dt: number, intro: number, time: number) {
     const cam = this.camera,
@@ -121,8 +125,10 @@ export class Chase {
         (this.reduced ? 63 : 58 + this.speedFov - 3 * this.walk + 4 * this.loose + 4.7 * this.surge) +
         7 * portrait
       // Damping is local to the camera arm. The suit won't outrun its camera at Mach 1.
+      const sideView = this.glance.profile
       const boom =
         3.94 +
+        sideView * portrait * (f.dhor ? 2.02 : 1.3) +
         0.45 * portrait +
         0.35 * f.burn -
         0.29 * this.glide +
@@ -137,6 +143,7 @@ export class Chase {
         0.19 * motion * f.launch ** 2
       const strafe = this.shoulder * (0.72 - 0.36 * portrait) + 0.39 * this.walk * (1 - portrait)
       offset.set(strafe, up, boom).applyQuaternion(cam.quaternion)
+      if (f.dhor && f.powered) offset.addScaledVector(f.aim, sideView * 0.39)
       anchor.copy(f.p)
       if (!off) anchor.add(f.body.recovery)
       anchor.y += 0.13 + 0.38 * this.loose

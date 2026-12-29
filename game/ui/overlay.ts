@@ -16,6 +16,24 @@ const txt = (id: string, text: string) => {
 export const touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
 const storageKey = 'skyfly.controls.v1'
 const travel = new Vector3()
+// Both symbols use the same view transform. The camera looks slightly
+// downward in chase, so screen center isn't the direction of thrust.
+function pointInstrument(el: HTMLElement, direction: Vector3, camera: PerspectiveCamera, enabled: boolean) {
+  if (enabled) {
+    travel.copy(direction).transformDirection(camera.matrixWorldInverse)
+    if (travel.z < -0.1) {
+      const x = (travel.x * camera.projectionMatrix.elements[0]) / -travel.z
+      const y = (travel.y * camera.projectionMatrix.elements[5]) / -travel.z
+      if (Math.abs(x) < 0.9 && Math.abs(y) < 0.76) {
+        el.style.left = 50 * (1 + x) + '%'
+        el.style.top = 50 * (1 - y) + '%'
+        el.hidden = false
+        return
+      }
+    }
+  }
+  el.hidden = true
+}
 const defaults = {
   assisted: false,
   absorb: false,
@@ -54,7 +72,8 @@ export function save(prefs: Options) {
 }
 export const help = [
   ['Thrust / move', 'W A S D', 'Left stick'],
-  ['Look around', 'Drag or arrows', 'Drag the sky'],
+  ['Aim', 'Drag or arrows', 'Drag the sky'],
+  ['Free look', 'Right drag or Z + arrows', 'Drag camera button'],
   ['Lock / release mouse', 'M', ''],
   ['Jump / launch', 'Tap / hold Space', 'Tap / hold up'],
   ['Climb / descend', 'Space / C', 'Up / down'],
@@ -143,6 +162,10 @@ export class Overlay {
   screen: Screen = 'home'
   canSave = false
   canReplay = false
+  private pending = new Map<number, HTMLButtonElement>()
+  consumeTap(pointerId: number) {
+    this.pending.delete(pointerId)
+  }
   canRetry = false
   private parent: 'home' | 'pause' | 'play' = 'home'
   private ui = byId('app')
@@ -200,7 +223,7 @@ export class Overlay {
       <div id="shade"><section id="panel" role="dialog" aria-modal="true"></section></div>`
     // A browser may omit the compatibility click after a second contact or
     // orientation change. Give each HUD button its own cancellable touch.
-    const pending = new Map<number, HTMLButtonElement>()
+    const pending = this.pending
     const triggered = new WeakMap<HTMLButtonElement, number>()
     byId('hud').addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'touch' || !this.playing) return
@@ -493,7 +516,9 @@ export class Overlay {
       this.toast(f, locked ? 'Mouse steering · M to release' : 'Drag to look')
     }
   }
-  update(f: Flight, cam: PerspectiveCamera, first: boolean, starting = false) {
+  update(f: Flight, cam: PerspectiveCamera, first: boolean, starting = false, looking = false) {
+    pointInstrument(byId('aim'), f.aim, cam, !looking && !starting && f.phase !== 'off')
+    byId('heading').hidden = looking
     const off = f.phase === 'off'
     const distance = Math.hypot(f.p.x, f.p.z)
     const toCity = (Math.round((Math.atan2(-f.p.x, f.p.z) * 180) / Math.PI) + 360) % 360
@@ -519,18 +544,12 @@ export class Overlay {
         el.style.top = 50 + (sy * 50) / 0.52 + '%'
       })
     }
-    const marker = byId('vector')
-    marker.hidden = true
-    if (f.free && f.powered && !starting && f.speed > 8 && f.v.dot(f.aim) < 0.998 * f.speed) {
-      travel.copy(f.v).transformDirection(cam.matrixWorldInverse)
-      const x = (travel.x * cam.projectionMatrix.elements[0]) / -travel.z
-      const y = (travel.y * cam.projectionMatrix.elements[5]) / -travel.z
-      if (travel.z < -0.1 && Math.abs(x) < 0.9 && Math.abs(y) < 0.76) {
-        marker.style.left = 50 * (1 + x) + '%'
-        marker.style.top = 50 * (1 - y) + '%'
-        marker.hidden = false
-      }
-    }
+    pointInstrument(
+      byId('vector'),
+      f.v,
+      cam,
+      f.free && f.powered && !starting && f.speed > 8 && (looking || f.v.dot(f.aim) < 0.998 * f.speed),
+    )
     txt('geartext', off ? 'Offline' : f.burn > 0.5 && f.tier === 0 ? 'Boost' : modes[f.tier])
     txt('cutlabel', off ? 'Restart' : 'Cut power')
     const power = document.querySelector<HTMLButtonElement>('[data-do=power]')!

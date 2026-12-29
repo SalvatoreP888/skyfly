@@ -286,7 +286,11 @@ export class Ragdoll {
       if (angle <= maximum) continue
       const center = specs[name].center
       const pivot = axis.copy(hand.translation()).sub(tmp.copy(center).applyQuaternion(child))
-      child.slerp(rot, 1 - maximum / angle)
+      // Snapping a pinned hammer through the wall injects a large separating
+      // impulse into the elbow. Limit the speed of this extra correction,
+      // allowing the contact solver to move the rest of the arm with it.
+      const weighted = this.dhor && name === 'handR' && !this.flying
+      child.slerp(rot, weighted ? Math.min(15 * dt, angle - maximum) / angle : 1 - maximum / angle)
       hand.setRotation(child, true)
       hand.setTranslation(pivot.add(tmp.copy(center).applyQuaternion(child)), true)
     }

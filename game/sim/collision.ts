@@ -69,7 +69,7 @@ export class Collision {
     if (low > this.highest) return false
     const hit = this.world.castShape(p, identity, v, this.suit, ahead, false)
     if (hit) return -v.dot(hit.normal1) > 42
-    return v.y < -42 && low < SEA + 1.5
+    return v.y < -42 && low <= SEA
   }
   /** Predict a hard hit if velocity is maintained. Reuse the movement sweep
    * so that a clear path under a bridge or beside a spire stays clear. */
@@ -104,11 +104,11 @@ export class Collision {
     })
     return shapes
   }
-  recover(p: Vector3) {
+  recover(p: Vector3, waterClearance = 1.5) {
     // Rebuild the upright volume around the limp hip. Use uncut bounds so a
     // point centered in a solid always has a definite way out, even in a seam.
     const half = { x: 0.46, y: stand, z: 0.46 }
-    const low = SEA + stand + 1.5
+    const low = SEA + stand + waterClearance
     p.y = Math.max(p.y, low)
     const start = p.clone()
     let top = p.y
