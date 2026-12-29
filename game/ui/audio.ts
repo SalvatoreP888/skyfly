@@ -1,5 +1,6 @@
 import { random, smooth } from '../sim/math'
-import type { Flight, Cue } from '../sim/flight'
+import type { FlightImage } from '../sim/take'
+import type { Cue } from '../sim/flight'
 import type { Options } from './overlay'
 
 type Voice = { gain: GainNode; filter: BiquadFilterNode }
@@ -62,7 +63,7 @@ export class Sound {
     const target = live && this.options.audio ? 0.15 * (this.options.volume + 1) : 0
     this.master.gain.setTargetAtTime(target, this.context.currentTime, 0.03)
   }
-  update(f: Flight) {
+  update(f: FlightImage) {
     if (!this.live || !this.context || !this.options.audio) return
     const t = this.context.currentTime
     if (t - this.then < 0.025) return

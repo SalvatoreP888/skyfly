@@ -9,15 +9,18 @@ import { launch, monitor } from '../launch.mjs'
 
 const movie = !process.argv.includes('sample')
 const shutdown = process.argv.includes('shutdown')
-const folder = shutdown
-  ? 'verification/shutdown' + (movie ? '' : '-sample')
-  : movie
-    ? 'verification/flight'
-    : 'verification/storyboard'
+const duo = process.argv.includes('duo')
+const folder = duo
+  ? 'verification/duo' + (movie ? '' : '-sample')
+  : shutdown
+    ? 'verification/shutdown' + (movie ? '' : '-sample')
+    : movie
+      ? 'verification/flight'
+      : 'verification/storyboard'
 const width = movie ? (shutdown ? 960 : 1280) : 848
 const height = (width * 9) / 16
 const fps = 24
-const takeEvery = movie ? 1 : shutdown ? 6 : 12
+const takeEvery = movie ? 1 : shutdown || duo ? 6 : 12
 const rate = 48000
 const html = readFileSync('releases/Skyfly.html')
 const server = createServer((_, response) => {
@@ -113,7 +116,84 @@ try {
     }
   }
 
-  if (shutdown) {
+  if (duo) {
+    // All alternate angles come from the in-game replay of the preceding
+    // flight. The timeline is the only thing that moves backwards.
+    const clip = async (start, count, showControls = false) => {
+      const live = track.at(-1)
+      await key('j')
+      await page.locator('#scrub').evaluate((input, t) => {
+        input.value = String(t)
+        input.dispatchEvent(new Event('input'))
+      }, start)
+      await button('playback')
+      if (showControls) await fly(18)
+      await key('h')
+      await fly(count)
+      const frame = track.at(-1)
+      assert.ok(frame.replay)
+      assert.deepEqual(live.p, frame.p)
+      assert.equal(live.age, frame.age)
+      await key('j')
+    }
+    await fly(21)
+    await button('start')
+    await fly(25)
+    await down('w')
+    await fly(24)
+    await key('e')
+    await fly(18)
+    await down('Shift')
+    await fly(38)
+    assert.ok(track.at(-1).speed > 395)
+    await up('w', 'Shift')
+    await down('ArrowLeft')
+    await fly(9)
+    await up('ArrowLeft')
+    await fly(5)
+    assert.ok(track.at(-1).coasting && track.at(-1).speed > 330)
+    await key('x')
+    await fly(17)
+    assert.equal(track.at(-1).phase, 'off')
+    await key('x')
+    await fly(17)
+    assert.equal(track.at(-1).phase, 'fly')
+    await clip(4.09, 87, true)
+    // A full loop, with sustained thrust through both vertical attitudes.
+    await jump(3, true)
+    await down('w')
+    await fly(18)
+    const pitch = track.at(-1).pitch
+    await down('ArrowUp')
+    await fly(118)
+    assert.ok(Math.abs(track.at(-1).pitch - pitch) < 0.05)
+    await up('w', 'ArrowUp')
+    await key('Escape')
+    await button('home')
+    await button('dhor')
+    await fly(20)
+    await button('start')
+    await fly(23)
+    await down('w')
+    await fly(27)
+    await key('q')
+    await fly(21)
+    await down('Shift')
+    await fly(41)
+    assert.equal(track.at(-1).pilot, 'dhor')
+    await up('Shift', 'w')
+    await key('x')
+    await fly(12)
+    await key('x')
+    await fly(19)
+    await clip(1.92, 187)
+    await jump(2, true)
+    await down('Shift')
+    await fly(68)
+    assert.ok(track.at(-1).p[2] < 1584 && track.at(-1).phase === 'fly')
+    await up('Shift')
+    await fly(12)
+  } else if (shutdown) {
     // One continuous take. Leave steering and lift neutral until the explicit restart.
     await button('start')
     await fly(25)
@@ -275,7 +355,11 @@ if (movie) {
       '160k',
       '-movflags',
       '+faststart',
-      shutdown ? 'verification/Skyfly-shutdown.mp4' : 'verification/Skyfly-flight.mp4',
+      duo
+        ? 'verification/Skyfly-duo.mp4'
+        : shutdown
+          ? 'verification/Skyfly-shutdown.mp4'
+          : 'verification/Skyfly-flight.mp4',
     ],
     { stdio: 'inherit' },
   )

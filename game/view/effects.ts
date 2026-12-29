@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { clamp, random, smooth, TAU } from '../sim/math'
-import type { Flight, Cue } from '../sim/flight'
+import type { FlightImage } from '../sim/take'
+import type { Cue } from '../sim/flight'
 import type { Joint } from '../sim/pose'
 import type { Rig } from './atmosphere'
 import type { Suit } from './suit'
@@ -97,7 +98,7 @@ function jets(u: Rig, suit: Suit) {
   glow.renderOrder = 12
   flame.renderOrder = 11
   const a = geo.attributes
-  function update(f: Flight, visible: boolean, reduced: boolean) {
+  function update(f: FlightImage, visible: boolean, reduced: boolean) {
     flame.visible = glow.visible = visible && (f.powered || f.preparing) && !f.dhor
     if (!flame.visible) return
     const cruise = smooth(12, 38, f.coasting ? f.speed : f.v.dot(f.aim))
@@ -205,7 +206,7 @@ export class Particles {
       particle.type = kind
     }
   }
-  pulse(f: Flight, cue: Cue, intensity: number) {
+  pulse(f: FlightImage, cue: Cue, intensity: number) {
     if (cue === 'launch' || cue === 'land' || cue === 'slam' || cue === 'splash') {
       this.center.copy(f.p)
       this.center.y = f.ground + 0.14
@@ -221,7 +222,7 @@ export class Particles {
     this.near = false
     this.carry = 0
   }
-  update(f: Flight, dt: number, height: number) {
+  update(f: FlightImage, dt: number, height: number) {
     const a = this.points.geometry.attributes
     if (f.powered && f.height < 5) {
       const water = f.overWater
@@ -302,7 +303,7 @@ export class Effects {
     this.lines.frustumCulled = false
     this.root.add(this.shock, this.lines, this.exhaust.flame, this.exhaust.glow, this.particles.root)
   }
-  cue(f: Flight, c: Cue, p: number) {
+  cue(f: FlightImage, c: Cue, p: number) {
     this.particles.pulse(f, c, p)
   }
   reset() {
@@ -310,11 +311,18 @@ export class Effects {
     this.wake.clear()
     this.vapor.clear()
   }
-  sample(f: Flight) {
+  sample(f: FlightImage) {
     this.wake.sample(f)
     this.vapor.sample(f)
   }
-  update(f: Flight, cam: T.PerspectiveCamera, dt: number, third: boolean, height: number, reduced: boolean) {
+  update(
+    f: FlightImage,
+    cam: T.PerspectiveCamera,
+    dt: number,
+    third: boolean,
+    height: number,
+    reduced: boolean,
+  ) {
     this.wake.update(f, !reduced)
     this.vapor.update(f, third && !reduced)
     this.exhaust.update(f, third, reduced)

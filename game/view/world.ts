@@ -6,7 +6,8 @@ import { Metropolis } from './metropolis'
 import { Effects } from './effects'
 import { Suit } from './suit'
 import { Storm } from './storm'
-import type { Flight } from '../sim/flight'
+import type { Flight, Cue } from '../sim/flight'
+import { Take } from '../sim/take'
 import type { Options } from '../ui/overlay'
 
 export class View {
@@ -20,7 +21,10 @@ export class View {
   private renderer: T.WebGLRenderer
   readonly chase = new Chase()
   readonly orbit: Orbit
+  readonly take = new Take()
   effects!: Effects
+  private screening!: Effects
+  private lastScreenTime = 0
   private hardware: boolean
   private lowPower: boolean
   private gl: WebGL2RenderingContext
@@ -85,6 +89,9 @@ export class View {
     this.dhor = dhor
     this.storm = new Storm(this.u, dhor, this.f.sash.strands[0].length)
     this.effects = new Effects(this.u, suit)
+    this.screening = new Effects(this.u, suit)
+    this.screening.root.visible = false
+    this.scene.add(this.screening.root)
     this.city = new Metropolis(this.u, this.f.city)
     this.scene.add(sky, suit.root, dhor.root, this.city.root, this.effects.root, this.storm.root)
     this.settings()
@@ -128,9 +135,33 @@ export class View {
     this.limit = 0
   }
   reset() {
+    this.take.clear()
     this.chase.reset(this.f)
     this.effects.reset()
     this.resize()
+  }
+  openReplay() {
+    if (!this.take.open()) return false
+    this.orbit.open(this.f, this.chase.camera, this.chase.visor)
+    this.orbit.directed = !this.prefs.reduced
+    this.seek(0)
+    this.take.running = true
+    return true
+  }
+  seek(seconds: number) {
+    if (!this.take.active) return
+    this.screening.reset()
+    this.take.seek(seconds, this.prefs.reduced ? undefined : (frame) => this.screening.sample(frame))
+    this.lastScreenTime = this.take.position
+  }
+  advanceReplay(dt: number, cue: (name: Cue, power: number) => void) {
+    this.take.advance(dt, (image, events) => {
+      if (!this.prefs.reduced) this.screening.sample(image)
+      for (const event of events) {
+        this.screening.cue(image, event.key, event.strength)
+        cue(event.key, event.strength)
+      }
+    })
   }
   restore() {
     this.fence = null
@@ -188,25 +219,35 @@ export class View {
       this.limit = budget
     }
     this.u.quality.value = light ? 0.34 : cinema ? 1 : this.touch ? 0.67 : 0.96
-    this.u.clock.value = t % 4000
+    const replay = this.take.active
+    const pilot = replay ? this.take.image : this.f
+    this.u.clock.value = (replay ? this.take.clock : t) % 4000
     const cam = this.chase.camera
-    if (this.orbit.active) this.orbit.place(this.f, cam)
+    if (this.orbit.active) this.orbit.place(this.f, cam, this.take)
     else this.chase.update(this.f, Math.min(dt, 0.12), intro, t)
     this.city.update(cam.position, cam)
     const visibility = this.orbit.active ? 1 : this.chase.visibility
-    this.dhor.root.visible = this.f.dhor
-    this.suit.root.visible = !this.f.dhor
-    const active = this.f.dhor ? this.dhor : this.suit
-    active.update(this.f, visibility)
-    this.storm.update(this.f, cam, visibility > 0.2, this.prefs.reduced)
-    this.effects.update(
-      this.f,
+    this.dhor.root.visible = pilot.dhor
+    this.suit.root.visible = !pilot.dhor
+    const active = pilot.dhor ? this.dhor : this.suit
+    active.update(pilot, visibility)
+    this.storm.update(pilot, cam, visibility > 0.2, this.prefs.reduced)
+    this.effects.root.visible = !replay
+    this.screening.root.visible = replay
+    const effects = replay ? this.screening : this.effects
+    effects.update(
+      pilot,
       cam,
-      this.orbit.active ? 0 : Math.min(dt, 0.11),
+      replay
+        ? Math.min(0.11, Math.max(0, this.take.position - this.lastScreenTime))
+        : this.orbit.active
+          ? 0
+          : Math.min(dt, 0.11),
       visibility > 0.1,
       this.buffer.y,
       this.prefs.reduced,
     )
+    this.lastScreenTime = this.take.position
     this.renderer.render(this.scene, cam)
     this.frames++
     if (this.fence) this.gl.deleteSync(this.fence)

@@ -3,6 +3,7 @@ import { locationName, starts } from '../sim/city'
 import type { Threat } from '../sim/collision'
 import { modes, type Flight } from '../sim/flight'
 import { clamp } from '../sim/math'
+import type { Take } from '../sim/take'
 import { lighting } from '../view/atmosphere'
 import { finishes, stormFinishes } from '../view/suit'
 import { icon, logo, mark, type Icon } from './icons'
@@ -66,6 +67,7 @@ export const help = [
   ['Camera', 'V', 'Camera button'],
   ['Return to start', 'R', 'Pause → Restart'],
   ['Save / retry approach', 'K / L', 'Pause menu'],
+  ['Instant replay', 'J', 'Pause menu'],
   ['Photo mode', 'G', 'Pause menu'],
   ['Pause', 'Esc / P', 'Pause button'],
 ]
@@ -140,6 +142,7 @@ const footer = `
 export class Overlay {
   screen: Screen = 'home'
   canSave = false
+  canReplay = false
   canRetry = false
   private parent: 'home' | 'pause' | 'play' = 'home'
   private ui = byId('app')
@@ -176,7 +179,7 @@ export class Overlay {
       </div>
       ${hud()}
       <section id="photo" aria-label="Photo mode">
-        <div class="place">${icon('camera')} Photo mode</div>
+        <div class="place" id="shot-label">${icon('camera')} Photo mode</div>
         <div class="bar">
           ${button('out', 'minus', 'Zoom out')}
           ${button('in', 'plus', 'Zoom in')}
@@ -185,6 +188,14 @@ export class Overlay {
           ${button('back', 'close', 'Exit photo mode')}
         </div>
         <div id="photo-hint">Drag to orbit · Tap the sky to hide controls</div>
+        <div id="timeline" role="group" aria-label="Replay controls" hidden>
+          ${button('playback', 'pause', 'Pause replay')}
+          <span id="timecode">0.0</span>
+          <input id="scrub" type="range" min="0" max="8" step="any" value="0" aria-label="Replay position"/>
+          <span id="duration">8.0</span>
+          <button id="rate" data-do="rate" title="Change replay speed" aria-label="Change replay speed">0.5×</button>
+          <button id="director" data-do="director" title="Toggle automatic camera" aria-label="Toggle automatic camera" aria-pressed="true">${icon('camera')}<span>Auto</span></button>
+        </div>
       </section>
       <div id="shade"><section id="panel" role="dialog" aria-modal="true"></section></div>`
     // A browser may omit the compatibility click after a second contact or
@@ -355,6 +366,7 @@ export class Overlay {
       content = `<button class="primary" data-do="resume">Resume ${icon('play')}</button>
       ${this.canRetry ? row('retry', 'reset', 'Retry approach') : ''}
       ${this.canSave ? row('save', 'mark', this.canRetry ? 'Update approach' : 'Save approach') : ''}
+      ${this.canReplay ? row('replay', 'replay', 'Instant replay') : ''}
       ${row('photo', 'camera', 'Photo mode')}
       ${row('restart', 'reset', 'Restart at ' + starts[this.location].name)}${row('locations', 'map', 'Change start point')}${row('controls', 'game', 'Controls')}${row('settings', 'settings', 'Settings')}${row('home', 'back', 'Main menu')}`
     }
@@ -413,6 +425,45 @@ export class Overlay {
     if (active)
       panel.querySelector<HTMLButtonElement>('[data-do="' + active + '"]')?.focus({ preventScroll: true })
     panel.scrollTop = pos
+  }
+  openShot(take: Take) {
+    this.show('photo')
+    const active = take.active
+    const panel = byId('photo')
+    panel.classList.remove('clean')
+    panel.setAttribute('aria-label', active ? 'Instant replay' : 'Photo mode')
+    byId('shot-label').innerHTML = active
+      ? icon('replay') + ' Instant replay'
+      : icon('camera') + ' Photo mode'
+    const exit = panel.querySelector<HTMLButtonElement>('[data-do=back]')!
+    exit.title = active ? 'Exit replay' : 'Exit photo mode'
+    exit.setAttribute('aria-label', exit.title)
+    byId('timeline').hidden = !active
+    byId('photo-hint').hidden = active
+    if (active) {
+      const timeline = byId('scrub') as HTMLInputElement
+      timeline.max = String(take.duration)
+      txt('duration', take.duration.toFixed(1))
+    }
+  }
+  updateReplay(take: Take, auto: boolean) {
+    const timeline = byId('scrub') as HTMLInputElement
+    timeline.value = String(take.position)
+    timeline.setAttribute('aria-valuetext', take.position.toFixed(1) + ' seconds')
+    txt('timecode', take.position.toFixed(1))
+    txt('rate', take.rate + '×')
+    byId('director').setAttribute('aria-pressed', String(auto))
+    const toggle = byId('timeline').querySelector<HTMLButtonElement>('[data-do=playback]')!
+    const label = take.running
+      ? 'Pause replay'
+      : take.position >= take.duration
+        ? 'Restart replay'
+        : 'Play replay'
+    if (toggle.dataset.label !== label) {
+      toggle.dataset.label = toggle.title = label
+      toggle.setAttribute('aria-label', label)
+      toggle.innerHTML = icon(take.running ? 'pause' : take.position >= take.duration ? 'replay' : 'play')
+    }
   }
   guide(f: Flight, showHint = true) {
     this.warnUntil = this.messageTime = 0

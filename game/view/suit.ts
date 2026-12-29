@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import shellUrl from '../assets/shell.glb?url'
 import dhorUrl from '../assets/dhor.glb?url'
 import { bones, poseMap, type Joint } from '../sim/pose'
-import type { Flight } from '../sim/flight'
+import type { FlightImage } from '../sim/take'
 import { common, type Rig } from './atmosphere'
 
 export const finishes = [
@@ -185,7 +185,7 @@ export class Suit {
     this.uniforms.accent.value.setHex(paint.accent).convertLinearToSRGB()
     this.uniforms.energy.value.setHex(paint.core).convertLinearToSRGB()
   }
-  update(f: Flight, visibility: number) {
+  update(f: FlightImage, visibility: number) {
     const visible = visibility > 0.02
     this.uniforms.charge.value = f.phase === 'off' ? 0 : 1
     this.uniforms.fade.value = visibility

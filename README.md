@@ -41,13 +41,20 @@ Both pilots use the same controls. Pick one above Launch or return to the main m
 | Visor or chase view | V | Camera button |
 | Restart at the selected location | R | Pause → Restart |
 | Save or retry an approach | K or L | Pause → Save or Retry approach |
+| Instant replay | J | Pause → Instant replay |
 | Photo mode | G | Pause → Photo mode |
 | Controls | H | Pause → Controls |
 | Pause | Esc or P | Pause button |
 
 A held brake brings you to a hover. Release it and press back again to reverse. Press **M** during play to steer without holding a mouse button. Pause or press **M** again to release the cursor. When you cut power, the camera moves outside so you can see the fall. Your visor preference returns on ignition. A held climb cannot accidentally restore power. Save an approach during powered flight to store the pilot, position, velocity, heading, pitch, bank, hammer pull, coasting state and speed mode for this session. A retry starts a fresh maneuver from that state.
 
-In photo mode, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. G or Esc exits the camera.
+## Replay a flight
+
+Press **J** to watch the last eight seconds from an orbiting camera. Live flight freezes until you return. The replay starts at half speed. Scrub to a moment, tap the speed to switch between quarter, half and normal speed, or press **Space** to play and pause. Drag to take over the camera and tap the camera on the timeline to restore automatic movement. Reduce motion starts with a fixed camera angle. Replay stays in memory and resets on a new start or retry.
+
+![Dhor flying over the rooftops in instant replay](docs/replay.jpg)
+
+In photo mode or replay, drag to orbit, use the wheel or + / − to zoom, and tap the sky or press H to hide the buttons. The download button saves a PNG without the interface. J, G or Esc exits the camera.
 
 On a hard stop, the back panels flare first, followed by the panels on the calves. In a turn, look for the panels on the inside of the bank. The impact warning checks your current path through the city. It suggests braking if you are about to hit a wall or bridge, and restarting if your power is off. You stay in control.
 
@@ -86,15 +93,16 @@ This runs the simulation tests, type-checks the project and builds the release. 
 
 ## Inspect the work
 
-- [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Measurements](docs/evidence/skyfly-flight.json) are reproducible with `npm run measure`.
+- [Twenty studies in powered flight](docs/SKYFLY_RESEARCH.md) compares approaches, implementation examples and academic reading. [Assisted measurements](docs/evidence/skyfly-flight.json) and [Momentum measurements](docs/evidence/skyfly-momentum.json) are reproducible with `npm run measure`.
 - [Verification notes](docs/SKYFLY_VERIFICATION.md) cover the standalone build, gameplay, mobile input and known limits.
 - `npm run playtest` exercises the last production build in Chromium. Install a Playwright browser with `npx playwright install chromium` or set `CHROME_BIN` to an existing executable. On CPU-only Linux with system Chromium, use `CHROME_BIN=/usr/bin/chromium SWIFT_SHADER=1 npm run playtest`.
-- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
+- `npm run screenshots` saves game captures in `verification/`. `npm run record` uses FFmpeg and Chromium to write `verification/Skyfly-flight.mp4`. Run `npm run record -- duo` to capture the latest two-pilot flight and replay sequence in `verification/Skyfly-duo.mp4`. Run `npm run record -- shutdown` for a continuous rooftop fall and manual recovery in `verification/Skyfly-shutdown.mp4`. Capture advances five 120 Hz physics ticks per video frame, with synchronized offline Web Audio. Its 24 fps playback does not measure device performance.
 
 | Path | Contents |
 | --- | --- |
 | `game/main.ts` | Boot, fixed-step clock, menus, audio and gameplay transitions |
-| `game/sim/flight.ts` | Assisted velocity control, turn rate, speed envelope and power state |
+| `game/sim/flight.ts`, `momentum.ts` | Thrust, coasting, Assisted velocity control, speed envelope and power state |
+| `game/sim/take.ts` | In-memory replay of the last eight seconds, including joint and cloth movement |
 | `game/sim/hammer.ts`, `sash.ts`, `game/view/storm.ts` | Dhor's turning guide, cloth motion and electrical effects |
 | `game/sim/pose.ts`, `footwork.ts`, `ragdoll.ts` | Articulation, stance, two-bone leg solver, physical tumble and recovery |
 | `game/sim/city.ts`, `collision.ts` | Seeded buildings, bridge geometry, sweeps and camera obstruction |

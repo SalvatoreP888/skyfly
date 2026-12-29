@@ -27,6 +27,7 @@ const taps: Record<string, string> = {
   KeyM: 'mouse',
   KeyT: 'handling',
   KeyG: 'photo',
+  KeyJ: 'replay',
   KeyK: 'save',
   KeyL: 'retry',
   KeyQ: 'leftRoll',
@@ -146,7 +147,11 @@ export class Input {
     if (!this.ui.playing) {
       if (e.repeat) return
       if (this.ui.screen === 'photo') {
-        if (key === 'KeyG') this.ui.onAction('back')
+        if (key === 'KeyG' || key === 'KeyJ') this.ui.onAction('back')
+        if (key === 'Space' && !(document.activeElement instanceof HTMLButtonElement)) {
+          e.preventDefault()
+          this.ui.onAction('playback')
+        }
         if (key === 'KeyH') this.ui.onAction('hide')
         return
       }

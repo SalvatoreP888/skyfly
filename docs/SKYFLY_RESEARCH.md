@@ -2,7 +2,27 @@
 
 **What makes the suit feel powerful?** A pilot should be able to pick a gap between two buildings, arc through it, turn the engines off, keep moving, tumble, and light the suit again before hitting the river. Three things sell that sequence. The world gives a clear sense of scale. The pilot's body anticipates each change of direction. The physics preserves consequences until the player takes action.
 
-**The recommendation** is a hybrid. Use a velocity controller with acceleration limits for powered travel, gravity and air resistance for free flight, and an articulated body for power loss. A purely kinematic controller makes hovering easy but can erase momentum. An unassisted rigid body with four independent thrust inputs makes balancing the suit the player's main task. A learned full-body controller would require training data, time to train, and a reliable fallback. A hybrid gives those different jobs to systems we can test separately on the web.
+**The recommendation** is a hybrid. Use directional thrust to build momentum, gravity and air resistance to shape a coast, and an articulated body for power loss. Keep a velocity controller for deliberate braking and optional assistance. A purely kinematic controller makes hovering easy but can erase momentum. An unassisted rigid body with four independent thrust inputs makes balancing the suit the player's main task. A learned full-body controller would require training data, time to train, and a reliable fallback. A hybrid gives those different jobs to systems we can test separately on the web.
+
+## Who controls the flight path?
+
+Three automatic responses made it hard to choose a path. Releasing the throttle commanded a stop. Moving the view redirected travel. Reaching the outer edge initiated a turn back toward the city.
+
+**Momentum** is now the default for both pilots. A forward command adds thrust and corrects sideslip. A sideways burst preserves forward motion. Release the throttle and the pilot glides with drag, residual lift and gravity. The winged circle shows the actual path when it diverges from the aim. Press **B** or pull back on the stick to hover. **T** restores the earlier Assisted controller.
+
+### Looking back during a glide
+
+After four seconds of level thrust, release and turn the view 120°. These are Atlas’s results one second later. The two lower speed settings begin at 810 m and Stratos begins at 35 km. Both pilots kept the original heading at all three speeds.
+
+| Setting | Entry | After 1 s | Forward travel | Drop |
+| --- | ---: | ---: | ---: | ---: |
+| Street | 47.00 m/s | 46.01 m/s | 46.36 m | 2.55 m |
+| Sonic | 455.97 m/s | 359.43 m/s | 403.46 m | 2.38 m |
+| Stratos | 2,679.57 m/s | 2,648.20 m/s | 2,663.69 m | 2.53 m |
+
+A 125 ms brake tap then stopped Atlas within 10.79 m in Street. A five-second loop ended 5.62 m from the start for Atlas and 8.85 m for Dhor. His hammer leads his body through a wider arc. Hard direct impacts can interrupt either pilot’s flight. Press **J** to inspect the last eight seconds, including every articulated joint during a shutdown.
+
+[Reproduce the trials](https://github.com/SalvatoreP888/skyfly/blob/main/test/skyfly/measure.mts) · [Recorded results](https://github.com/SalvatoreP888/skyfly/blob/main/docs/evidence/skyfly-momentum.json). These checks establish what the controls do. The next question for human pilots is whether the extra freedom makes a missed turn more satisfying to recover from.
 
 ## How to read the evidence
 
@@ -25,9 +45,9 @@ These choices draw on the [two-body active ragdoll design](https://github.com/se
 
 For a future collection of paired poses, [La Forge's benchmark notes](https://github.com/ubisoft/ubisoft-laforge-animation-dataset#evaluation-metrics) distinguish orientation error, position error and frequency content. The present checks use joint separation, surface clearance, launch framing and displacement on restart. No training set or third-party movement clips are bundled.
 
-## Measured in the rebuild
+## Assisted flight measurements
 
-Run `npm run measure` for the fixed-step trials. Turn the commanded heading by 180° after four seconds of level flight. Separately, start from the same speed and measure distance until velocity falls below 1 m/s. Street and Sonic start at 800 m world height, Stratos at 35 km.
+Run `npm run measure` for both handling modes. This comparison uses Assisted. Turn the commanded heading by 180° after four seconds of level flight. Separately, start from the same speed and measure distance until velocity falls below 1 m/s. Street and Sonic start at 800 m world height, Stratos at 35 km.
 
 | Flight mode | Entry speed | Slowest in reversal | Release to stop | Brake to stop |
 | --- | ---: | ---: | ---: | ---: |

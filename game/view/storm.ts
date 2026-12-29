@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { Flight } from '../sim/flight'
+import type { FlightImage } from '../sim/take'
 import { hammerCenter } from '../sim/hammer'
 import { smooth } from '../sim/math'
 import type { Rig } from './atmosphere'
@@ -149,7 +149,7 @@ export class Storm {
     this.glow.renderOrder = 12
     this.root.add(this.tails, this.arc, this.glow)
   }
-  update(f: Flight, cam: T.PerspectiveCamera, visible: boolean, reduced: boolean) {
+  update(f: FlightImage, cam: T.PerspectiveCamera, visible: boolean, reduced: boolean) {
     this.root.visible = f.dhor && visible
     if (!this.root.visible) return
     const pos = this.tails.geometry.attributes.position

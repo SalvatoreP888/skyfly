@@ -39,6 +39,7 @@ async function boot() {
   if (options.dhor) flight.spawn(0, 'dhor')
   const view = new View(flight, options, touch)
   const canvas = view.canvas
+  const take = view.take
   await view.init()
   const input = new Input(ui, flight, () => sound.unlock())
   let dirty = true,
@@ -52,22 +53,40 @@ async function boot() {
   let first = true
   let bookmark: Approach | undefined,
     fromPause = false
+  byId('scrub').addEventListener('input', (event) => {
+    if (!take.active) return
+    view.seek((event.target as HTMLInputElement).valueAsNumber)
+    sound.volume(false)
+    dirty = true
+  })
   const action = (key: string) => {
     if (view.lost) return
     if (ui.screen === 'photo') {
       if (key === 'back') {
+        take.close()
         view.orbit.close()
         key = fromPause ? 'pause' : 'resume'
       } else {
         if (key === 'in' || key === 'out') view.orbit.zoom(key === 'in' ? -1 : 1)
         if (key === 'hide') byId('photo').classList.toggle('clean')
+        if (take.active) {
+          if (key === 'playback') {
+            if (take.position >= take.duration) view.seek(0)
+            take.running = !take.running
+            sound.volume(take.running)
+          }
+          if (key === 'rate') take.cycleRate()
+          if (key === 'director') view.orbit.directed = !view.orbit.directed
+          dirty = true
+        }
         if (key === 'capture') {
           paint()
           canvas.toBlob((blob) => {
             if (!blob) return
             const url = URL.createObjectURL(blob)
             const link = document.createElement('a')
-            link.download = 'Skyfly-' + Math.floor(flight.time * 1000) + '.png'
+            link.download =
+              'Skyfly-' + Math.floor((take.active ? take.image.time : flight.time) * 1000) + '.png'
             link.href = url
             link.click()
             setTimeout(() => URL.revokeObjectURL(url), 15000)
@@ -182,14 +201,19 @@ async function boot() {
       else input.action(key)
       return
     }
+    if (key === 'replay' && !take.available) {
+      ui.toast(flight, 'Fly first to record a replay')
+      return
+    }
     // A mid-flight retry keeps the throttle but discards queued taps and turns.
     input.clear(key === 'retry' && ui.playing)
     switch (key) {
+      case 'replay':
       case 'photo':
         fromPause = ui.screen === 'pause'
-        view.orbit.open(flight, view.chase.camera, view.chase.visor)
-        byId('photo').classList.remove('clean')
-        ui.show('photo')
+        if (key === 'replay') view.openReplay()
+        else view.orbit.open(flight, view.chase.camera, view.chase.visor)
+        ui.openShot(take)
         break
       case 'retry':
         if (!bookmark) return
@@ -234,6 +258,7 @@ async function boot() {
         ui.back()
         break
       case 'pause':
+        ui.canReplay = take.available
         ui.canSave = flight.powered
         ui.show('pause')
         break
@@ -253,7 +278,7 @@ async function boot() {
       canvas.focus({ preventScroll: true })
       sound.unlock()
     }
-    sound.volume(ui.playing)
+    sound.volume(ui.playing || take.running)
     last = performance.now()
     lastDraw = sceneTime
     accumulator = 0
@@ -261,6 +286,7 @@ async function boot() {
   }
   ui.onAction = action
   flight.cue = (event, power) => {
+    take.note(event, power)
     sound.cue(event, power)
     view.effects.cue(flight, event, power)
     if (event === 'boom') ui.toast(flight, 'Mach 1')
@@ -270,6 +296,11 @@ async function boot() {
   }
   function pause() {
     input.clear()
+    if (take.running) {
+      take.running = false
+      sound.volume(false)
+      dirty = true
+    }
     if (ui.playing) action('pause')
   }
   document.addEventListener('visibilitychange', () => {
@@ -295,7 +326,13 @@ async function boot() {
   })
   function paint() {
     const dt = Math.max(DT, sceneTime - lastDraw)
-    view.draw(intro ? 1 : smooth(0, 1.12, starting), sceneTime, dt, intro || ui.inMenu || view.orbit.active)
+    view.draw(
+      intro ? 1 : smooth(0, 1.12, starting),
+      sceneTime,
+      dt,
+      intro || ui.inMenu || (view.orbit.active && !take.running),
+    )
+    if (take.active) ui.updateReplay(take, view.orbit.directed)
     if (ui.playing) ui.update(flight, view.chase.camera, view.chase.visor, starting > 0.4)
     dirty = false
     lastDraw = sceneTime
@@ -307,9 +344,19 @@ async function boot() {
     }
   }
   function simulate(ticks: number) {
+    if (take.active) {
+      if (take.running && ticks > 0) {
+        view.advanceReplay(ticks * DT, (event, power) => sound.cue(event, power))
+        sound.update(take.image)
+        if (!take.running) sound.volume(false)
+        dirty = true
+      }
+      return
+    }
     for (let i = 0; i < ticks; i++) {
       if (ui.playing) {
         flight.tick(input.read(ticks - i))
+        take.record(flight, sceneTime + DT)
         if (!options.reduced) view.effects.sample(flight)
         starting = Math.max(0, starting - DT)
         if (flight.tier !== lastTier) {
@@ -350,6 +397,16 @@ async function boot() {
   function read() {
     return {
       screen: ui.screen,
+      replay: take.active
+        ? {
+            position: take.position,
+            duration: take.duration,
+            rate: take.rate,
+            playing: take.running,
+            auto: view.orbit.directed,
+            phase: take.image.phase,
+          }
+        : null,
       pilot: flight.pilot,
       handling: flight.handling,
       coasting: flight.coasting,

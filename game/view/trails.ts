@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { Flight } from '../sim/flight'
+import type { FlightImage } from '../sim/take'
 import { SEA } from '../sim/city'
 import { clamp, smooth } from '../sim/math'
 import type { Rig } from './atmosphere'
@@ -92,7 +92,7 @@ export class Trails {
       slot.weight = 0
     }
   }
-  sample(f: Flight) {
+  sample(f: FlightImage) {
     const last = this.samples[this.last]
     if (this.water && f.time - last.time < 0.024) return
     let weight = 0
@@ -135,7 +135,7 @@ export class Trails {
       cap.weight = 0
     }
   }
-  update(f: Flight, visible: boolean) {
+  update(f: FlightImage, visible: boolean) {
     this.mesh.visible = false
     if (!visible || f.time - this.samples[this.last].time > this.life) return
     const geo = this.mesh.geometry,
