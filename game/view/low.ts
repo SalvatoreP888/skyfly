@@ -7,7 +7,7 @@ uniform highp sampler2DArray walls;
 uniform sampler2D streets;
 varying vec2 tile;
 varying vec3 wp,norm,local,dimensions;
-varying vec4 info;
+flat varying vec4 info;
 void main(){
   if(wp.y< -3.)discard;
   vec3 eye=wp-cameraPosition;

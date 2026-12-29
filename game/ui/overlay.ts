@@ -17,6 +17,7 @@ const storageKey = 'skyfly.controls.v1'
 const travel = new Vector3()
 const defaults = {
   assisted: false,
+  absorb: false,
   dhor: false,
   audio: true,
   invert: false,
@@ -32,7 +33,7 @@ export function preferences(): Options {
   const prefs = { ...defaults }
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}')
-    for (const key of ['invert', 'reduced', 'audio', 'dhor', 'assisted'] as const)
+    for (const key of ['invert', 'reduced', 'audio', 'dhor', 'assisted', 'absorb'] as const)
       if (typeof saved[key] === 'boolean') prefs[key] = saved[key]
     for (const key of ['light', 'paint', 'quality', 'sensitivity', 'volume'] as const) {
       const max = { light: 2, paint: 3, quality: 2, sensitivity: 4, volume: 4 }
@@ -364,6 +365,7 @@ export class Overlay {
         ['light', 'Time of day', lighting[o.light].name],
         ['paint', 'Armor finish', (o.dhor ? stormFinishes : finishes)[o.paint].name],
         ['assisted', 'Handling', o.assisted ? 'Assisted' : 'Momentum'],
+        ...(!o.assisted ? [['absorb', 'Hard impacts', o.absorb ? 'Absorb' : 'Tumble']] : []),
         ['quality', 'Graphics', ['Auto', 'Performance', 'Cinematic'][o.quality]],
         [
           'sensitivity',
@@ -416,7 +418,7 @@ export class Overlay {
     this.warnUntil = this.messageTime = 0
     this.mach = false
     this.hintTime = showHint ? f.time + 8 : 0
-    this.standing = f.phase === 'walk'
+    this.standing = f.phase === 'walk' && !f.preparing
     this.showCoastHint = showHint && this.mobile
     byId('hint').innerHTML = this.mobile
       ? this.standing
@@ -504,25 +506,29 @@ export class Overlay {
     }
     const danger = this.warnUntil > f.time && f.speed > 12
     const boundary = !f.free && (f.edgeDistance < 2300 || f.returning)
-    const alert = off
-      ? danger
-        ? this.mobile
-          ? 'Impact ahead  ·  Tap ⏻'
-          : 'Impact ahead  ·  X to restart'
-        : this.mobile
-          ? 'Power off  ·  Tap ⏻ to restart'
-          : 'Power off  ·  X to restart'
-      : danger
-        ? this.mobile
-          ? 'Pull back to brake'
-          : this.lastThreat === 'dive'
-            ? 'Pull up or brake · B'
-            : 'Obstacle · B to brake'
-        : boundary
-          ? f.returning
-            ? 'Turning to city'
-            : 'Approaching flight limit'
-          : ''
+    const alert = f.crashed
+      ? this.mobile
+        ? 'Crashed  ·  Tap ⏻ to restart'
+        : 'Crashed  ·  X to restart'
+      : off
+        ? danger
+          ? this.mobile
+            ? 'Impact ahead  ·  Tap ⏻'
+            : 'Impact ahead  ·  X to restart'
+          : this.mobile
+            ? 'Power off  ·  Tap ⏻ to restart'
+            : 'Power off  ·  X to restart'
+        : danger
+          ? this.mobile
+            ? 'Pull back to brake'
+            : this.lastThreat === 'dive'
+              ? 'Pull up or brake · B'
+              : 'Obstacle · B to brake'
+          : boundary
+            ? f.returning
+              ? 'Turning to city'
+              : 'Approaching flight limit'
+            : ''
     byId('reminder').classList.toggle('urgent', danger)
     txt('reminder', alert)
     byId('reminder').hidden = !alert

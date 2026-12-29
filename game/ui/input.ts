@@ -48,6 +48,7 @@ export class Input {
     this.accessible[key] = key === 'rise' ? 0.46 : key === 'boost' ? 0.75 : 0.63
   }
   private jumpPulse = false
+  private brakePulse = false
   private yaw = 0
   private pitch = 0
   private rolls = 0
@@ -167,6 +168,7 @@ export class Input {
     this.activate()
     if (!this.ui.mobile || !navigator.maxTouchPoints) this.ui.setTouch(false)
     if (key === 'Space') this.jumpPulse = true
+    if (key === 'KeyB' || (key === 'KeyS' && this.f.powered && this.f.speed > 14)) this.brakePulse = true
     this.pressed.add(key)
     if (taps[key]) this.ui.onAction(taps[key])
   }
@@ -227,6 +229,7 @@ export class Input {
       const power = clamp((d - 6) / (radius - 6))
       this.stickX = Math.abs(dx / d) < 0.09 ? 0 : (dx / d) * power
       this.stickY = Math.abs(dy / d) < 0.09 ? 0 : (-dy / d) * power
+      if (this.stickY < -0.2 && this.f.powered && this.f.speed > 14) this.brakePulse = true
       const stick = byId('stick')
       stick.style.setProperty('--x', (dx / d) * power * radius * 0.74 + 'px')
       stick.style.setProperty('--y', (dy / d) * power * radius * 0.74 + 'px')
@@ -268,7 +271,8 @@ export class Input {
       (this.f.phase === 'walk' && Math.hypot(this.stickX, this.stickY) > 0.86)
     )
     this.accessible.boost -= DT
-    c.brake = !!key('KeyB') || (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
+    c.brake = this.brakePulse || !!key('KeyB') || (this.f.powered && this.f.speed > 14 && !!key('KeyS'))
+    this.brakePulse = false
     c.roll = this.rolls || (this.f.free ? key('KeyE') - key('KeyQ') : 0)
     c.cut = this.cut > 0
     c.mode = this.next
@@ -287,6 +291,7 @@ export class Input {
     }
     this.accessible.rise = this.accessible.sink = this.accessible.boost = 0
     this.yaw = this.pitch = this.cut = this.rolls = 0
+    this.brakePulse = false
     this.next = -1
     this.jumpPulse = false
   }

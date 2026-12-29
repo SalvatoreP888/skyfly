@@ -58,6 +58,7 @@ export type Approach = {
 }
 export type Cue =
   | 'jump'
+  | 'charge'
   | 'launch'
   | 'land'
   | 'slam'
@@ -124,9 +125,21 @@ export class Flight {
   private sonic = false
   private airborneTime = 0
   private launching = 0
+  private windup = 0
+  get preparing() {
+    return this.windup > 0
+  }
+  get compression() {
+    return smooth(0, 0.145, 0.24 - this.windup) * smooth(0, 0.08, this.windup)
+  }
+  get charge() {
+    return this.preparing ? smooth(0, 0.24, 0.24 - this.windup) : this.launch
+  }
   private lastBrake = false
   private carry = false
   coasting = false
+  tumbleOnImpact = true
+  crashed = false
   private brakeLock = false
   private wasSinking = false
   private rollTime = 0
@@ -242,6 +255,7 @@ export class Flight {
     this.sash.advance(this, DT, true)
   }
   spawn(index: number, pilot: Pilot = this.pilot) {
+    this.crashed = false
     this.coasting = this.carry = false
     this.pilot = pilot
     this.hammer.reset()
@@ -263,6 +277,7 @@ export class Flight {
     this.turnDirection = 1
     this.speed = this.horizontal = this.mach = this.burn = this.running = this.roll = this.bank = 0
     this.rollTime =
+      this.windup =
       this.launching =
       this.launch =
       this.stride =
@@ -289,7 +304,15 @@ export class Flight {
     this.body.reset(this)
     this.sash.advance(this, DT, true)
   }
+  /** The opening shot anticipates takeoff. A flight command skips the wait. */
+  prepareLaunch() {
+    if (this.phase !== 'walk') return
+    this.windup = 0.24
+    this.cue('charge', 1)
+  }
   ignite() {
+    this.windup = 0
+    this.crashed = false
     if (!this.powered) this.coasting = this.carry = false
     if (this.ragdoll) {
       this.ragdoll.dispose()
@@ -537,10 +560,22 @@ export class Flight {
     if (!c.boost) this.boostLocked = false
     if (!c.rise) this.riseLocked = false
     const first = c.rise && !this.jumpHeld
+    if (this.preparing) {
+      this.windup = Math.max(0, this.windup - dt)
+      if (c.cut) this.windup = 0
+      else if (!this.preparing || c.rise || c.sink || c.forward || c.side || c.boost || c.roll) this.ignite()
+    }
+    const crash =
+      this.free &&
+      this.tumbleOnImpact &&
+      this.powered &&
+      this.launch < 0.8 &&
+      this.collision.hardImpact(this.p, this.v, dt, this.dhor)
     if (this.ragdoll && (c.cut || first)) {
       this.ignite()
-    } else if (c.cut && !this.ragdoll) {
+    } else if ((c.cut || crash) && !this.ragdoll) {
       this.phase = 'off'
+      this.crashed = crash && !c.cut
       this.carry = this.coasting = false
       this.hammer.reset()
       this.ragdoll = new Ragdoll(

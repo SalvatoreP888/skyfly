@@ -17,7 +17,7 @@ const vertex =
   `
 varying vec3 wp,norm,local;
 varying vec3 dimensions;
-varying vec4 info;
+flat varying vec4 info;
 varying vec2 tile;
 void main(){
   local=position*extent;
@@ -39,7 +39,7 @@ uniform highp sampler2DArray walls;
 uniform sampler2D streets;
 varying vec2 tile;
 varying vec3 wp,norm,local,dimensions;
-varying vec4 info;
+flat varying vec4 info;
 vec3 masonry(float f){
   if(f<.5)return vec3(.89,.79,.68);
   if(f<1.5)return vec3(.34,.48,.54);

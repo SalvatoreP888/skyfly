@@ -66,6 +66,7 @@ export class Performer {
   private previous = poseMap(() => new Quaternion())
   private local = poseMap(() => new Quaternion())
   private stretch = 0
+  private float = 0
   private forward = 0
   private hover = 0
   private diving = 0
@@ -84,7 +85,8 @@ export class Performer {
     this.right.clear()
     this.left.clear()
     this.brakes.reset()
-    this.stretch =
+    this.float =
+      this.stretch =
       this.forward =
       this.hover =
       this.diving =
@@ -132,7 +134,12 @@ export class Performer {
     this.stretch = damp(this.stretch, flight, flight > this.stretch ? 7.8 : 10, dt)
     this.hover = damp(this.hover, lift ? 1 : 0, 8, dt)
     this.diving = damp(this.diving, falling, 5.3, dt)
-    this.crouch = damp(this.crouch, clamp(f.land * 0.33 + f.slam * 1.18), 16, dt)
+    this.crouch = damp(
+      this.crouch,
+      clamp(f.land * 0.33 + f.slam * 1.18 + 0.87 * f.compression),
+      f.preparing ? 28 : 16,
+      dt,
+    )
     this.settle = Math.max(0, this.settle - dt * 2)
     if (this.settle > 0) {
       for (const b of bones) {
@@ -143,6 +150,8 @@ export class Performer {
     }
     this.rate = instant ? 1 : 1 - Math.exp(-23 * smooth(0, 0.51, 1 - this.settle) * dt)
     const tuck = this.stretch
+    this.float = damp(this.float, f.coasting ? smooth(5, 25, f.speed) : 0, f.coasting ? 6 : 10, dt)
+    const glide = this.float
     const wind = this.diving
     const twist = f.coasting ? 0 : wrap(f.yaw - f.bodyYaw)
     const lean = clamp((f.accel.x * Math.sin(f.yaw) - f.accel.z * Math.cos(f.yaw)) * 0.005, -0.18, 0.26)
@@ -162,6 +171,12 @@ export class Performer {
     const pull = f.dhor ? f.hammer.tension * this.hover : 0
     const land = this.crouch
     const start = f.launch
+    // The chest leads the corkscrew. Tuck the inside knee while the
+    // outside arm balances it, then unwind the shoulders on the exit.
+    const spin = Math.sin(0.5 * f.roll)
+    const lead = Math.sin(f.roll)
+    const catchLoad = Math.sin(PI * this.settle) ** 2
+    const push = Math.sin(PI * start) ** 2 * (1 - this.settle)
     const stand = clamp(1 - this.hover - jump - wind)
     const idle = stand * (1 - run)
     this.swing = damp(this.swing, jump, 8, dt)
@@ -184,8 +199,14 @@ export class Performer {
     this.update(
       'chest',
       -0.047 - 0.048 * run + 0.067 * hover - 0.29 * land + 0.035 * Math.sin(2.25 * t) * idle - 0.04 * tuck,
-      -0.24 * idle - 0.13 * Math.sin(stride) * run - clamp(twist, -0.52, 0.52) * 0.33 + 0.19 * pull,
-      -0.12 * f.bank + 0.037 * idle + 0.17 * pull,
+      -0.24 * idle -
+        0.13 * Math.sin(stride) * run -
+        clamp(twist, -0.52, 0.52) * 0.33 +
+        0.19 * pull -
+        0.25 * spin -
+        0.12 * lead +
+        0.16 * catchLoad,
+      -0.12 * f.bank + 0.037 * idle + 0.17 * pull - 0.115 * lead - 0.13 * push,
     )
     this.update(
       'head',
@@ -194,12 +215,14 @@ export class Performer {
           ? wrap((f.coasting ? slope : f.pitch) - this.forward) + 0.12 * Math.sin(this.forward)
           : f.pitch - this.forward * 0.88) +
           0.058 +
-          land * 0.17,
+          land * 0.17 +
+          0.4 * f.compression +
+          0.19 * push,
         -0.51,
         1.23,
       ),
-      clamp(-twist, -0.83, 0.83) - 0.18 * idle + 0.092 * idle * Math.sin(0.84 * t),
-      f.bank * 0.3 - 0.034 * idle,
+      clamp(-twist, -0.83, 0.83) - 0.18 * idle + 0.092 * idle * Math.sin(0.84 * t) + 0.12 * spin,
+      f.bank * 0.3 - 0.034 * idle + 0.19 * lead,
     )
     for (const sign of [-1, 1]) {
       const id = sign === 1 ? 'R' : 'L'
@@ -207,6 +230,8 @@ export class Performer {
       const cycle = Math.sin(phase)
       const behind = Math.max(0, -Math.cos(phase))
       const offset = sign === -1 ? 1 : 0
+      const inside = Math.max(0, spin * sign)
+      const outside = Math.max(0, -spin * sign)
       const flutter = Math.sin(t * 5.3 + sign) * hover
       const legRise = this.swing * (0.29 + offset * 0.67) + wind * (0.28 + 0.12 * Math.sin(t * 4.6 + sign))
       const sweep = cycle * run * (0.51 + 0.26 * dash)
@@ -218,6 +243,11 @@ export class Performer {
         legRise +
         land * (1.4 + 0.17 * offset) +
         start * 0.21 +
+        0.82 * inside +
+        0.16 * outside +
+        (0.11 + 0.54 * offset) * push +
+        (0.29 + 0.6 * offset) * catchLoad +
+        (0.09 + 0.23 * offset) * glide +
         idle * 0.16 +
         tuck * 0.082
       const thigh =
@@ -229,6 +259,8 @@ export class Performer {
         land * (0.25 - 0.47 * offset) -
         0.17 * hover * offset +
         f.bank * sign * 0.105 +
+        0.18 * inside +
+        0.26 * offset * catchLoad +
         0.048 * flutter -
         0.08 * tuck +
         idle * (offset * 0.18 - 0.06)
@@ -263,16 +295,21 @@ export class Performer {
       if (f.dhor && sign === 1) {
         // The hammer is rigidly gripped. Lead with the shoulder, extend
         // the elbow under tension and swing the weight up to arrest a dive.
-        const grip = this.hover
+        const grip = Math.max(this.hover, 0.76 * f.charge)
         const swing = 0.17 * Math.sin(stride) * run
         const heading = f.hammer.heading
         const desired = Math.atan2(heading.y, Math.hypot(heading.x, heading.z))
-        const lead = clamp(
+        const hammerLead = clamp(
           1.44 + (f.free ? wrap((tuck > 0.6 ? f.pitch : desired) - this.forward) : desired - this.forward),
           1.12,
           2.96,
         )
-        const raise = 2.33 * grip + (lead - 2.33) * pull + 0.32 * brake - (1 - grip) * (0.21 + swing)
+        const raise =
+          2.33 * grip +
+          (hammerLead - 2.33) * pull +
+          0.32 * brake -
+          (1 - grip) * (0.21 + swing) +
+          0.13 * outside
         this.update(
           'armR',
           raise,
@@ -289,7 +326,11 @@ export class Performer {
         continue
       }
       const open =
+        0.49 * outside +
+        0.12 * inside +
+        0.26 * catchLoad +
         0.31 * pull +
+        glide * (0.63 + 0.09 * offset + 0.055 * Math.sin(t * 3.4 + sign)) +
         0.117 +
         idle * 0.084 +
         hover * 0.32 +
@@ -301,7 +342,11 @@ export class Performer {
         0.31 * this.swing +
         land * (0.22 + 0.39 * offset)
       const shoulder =
-        -0.34 * pull +
+        0.5 * inside -
+        0.34 * outside +
+        0.82 * offset * catchLoad -
+        0.34 * pull -
+        0.24 * glide +
         back -
         0.22 * idle -
         0.42 * hover -
@@ -314,6 +359,9 @@ export class Performer {
         flare * 0.3
       this.update(('arm' + id) as Joint, shoulder, sign * (0.27 * tuck - 0.11 * hover), sign * open)
       const elbow =
+        0.51 * inside +
+        0.44 * catchLoad +
+        0.21 * offset * push +
         0.27 * idle +
         run * (0.89 + dash * 0.32) +
         0.38 * hover +
@@ -345,7 +393,8 @@ export class Performer {
       }
     }
     if (f.phase === 'walk') {
-      const drop = Math.max(this.left.place(f, this.pose, land), this.right.place(f, this.pose, land))
+      const stance = f.preparing ? 0 : land
+      const drop = Math.max(this.left.place(f, this.pose, stance), this.right.place(f, this.pose, stance))
       if (drop > 0) for (const b of bones) this.pose[b].p.y -= drop
       this.left.solve(this.pose, this.local)
       this.right.solve(this.pose, this.local)

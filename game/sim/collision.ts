@@ -58,6 +58,19 @@ export class Collision {
     const solid = this.world.castShape(center, rotation, velocity, this.mallet, time, true)
     return Math.min(water, solid?.toi ?? Infinity)
   }
+  /** Let the articulated contacts handle a direct strike. Start the handoff
+   * just ahead of the upright proxy so the raised fist or helmet hits first.
+   * Only the speed into a surface counts. Grazing it at speed is safe. */
+  hardImpact(p: Vector3, v: Vector3, dt: number, dhor: boolean) {
+    if (v.lengthSq() <= 42 ** 2) return false
+    const margin = dhor ? 1.56 : 0.74
+    const ahead = dt + margin / v.length()
+    const low = p.y + Math.min(0, v.y * ahead) - stand
+    if (low > this.highest) return false
+    const hit = this.world.castShape(p, identity, v, this.suit, ahead, false)
+    if (hit) return -v.dot(hit.normal1) > 42
+    return v.y < -42 && low < SEA + 1.5
+  }
   /** Predict a hard hit if velocity is maintained. Reuse the movement sweep
    * so that a clear path under a bridge or beside a spire stays clear. */
   threat(p: Vector3, v: Vector3, off: boolean): Threat | undefined {

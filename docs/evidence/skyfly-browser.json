@@ -1,12 +1,12 @@
 {
-  "size": 7559014,
+  "size": 7561939,
   "results": [
     {
       "name": "desktop flight and menus",
       "stats": {
-        "frames": 21,
-        "triangles": 46188,
-        "draws": 23,
+        "frames": 23,
+        "triangles": 42768,
+        "draws": 26,
         "width": 508,
         "height": 303,
         "software": true,
@@ -17,7 +17,7 @@
       "name": "portrait and landscape, simultaneous touch, cancellation and click-only controls",
       "stats": {
         "frames": 14,
-        "triangles": 50532,
+        "triangles": 50844,
         "draws": 30,
         "width": 577,
         "height": 266,
@@ -41,8 +41,8 @@
       "name": "touch controls and readouts in 60 layouts",
       "stats": {
         "frames": 4,
-        "triangles": 131598,
-        "draws": 53,
+        "triangles": 127358,
+        "draws": 52,
         "width": 390,
         "height": 844,
         "software": true,
@@ -52,11 +52,11 @@
     {
       "name": "real animation loop, graphics context restored",
       "stats": {
-        "frames": 36,
+        "frames": 40,
         "triangles": 53436,
         "draws": 24,
-        "width": 472,
-        "height": 263,
+        "width": 525,
+        "height": 293,
         "software": true,
         "samples": "single"
       }
@@ -73,11 +73,11 @@
   "browser": "156.0.8078.79",
   "render": {
     "software": true,
-    "width": 472,
-    "height": 263,
+    "width": 367,
+    "height": 205,
     "samples": 16,
-    "medianMs": 92,
-    "maxMs": 117
+    "medianMs": 100,
+    "maxMs": 133
   },
   "download": {
     "source": "memory",

@@ -4,6 +4,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { City } from '../../game/sim/city'
 import { DT, Flight, neutral, edge, ceiling, type Controls } from '../../game/sim/flight'
 import { Chase } from '../../game/view/camera'
+import { hammerCenter } from '../../game/sim/hammer'
+import { bones, offsets, parents } from '../../game/sim/pose'
 import { TAU, wrap } from '../../game/sim/math'
 import type { Pilot } from '../../game/sim/hammer'
 
@@ -29,6 +31,71 @@ test('Momentum is the default and the automatic rooftop launch ends in a stable 
 })
 
 for (const pilot of ['atlas', 'dhor'] as const) {
+  test(pilot + ' braces on planted boots, can skip the windup or cut it short', () => {
+    f.spawn(0, pilot)
+    const { bootR, bootL, hip, handR } = f.body.pose
+    const l = bootL.p.clone(),
+      r = bootR.p.clone(),
+      y = hip.p.y
+    const hammerY = () => hammerCenter.clone().applyQuaternion(handR.q).add(handR.p).y
+    const h = hammerY()
+    f.prepareLaunch()
+    tick({}, 0.2)
+    assert.ok(f.preparing && hip.p.y < y - 0.2)
+    assert.ok(l.distanceTo(bootL.p) < 0.001 && r.distanceTo(bootR.p) < 0.001)
+    if (f.dhor) assert.ok(hammerY() > h + 0.9)
+    tick({ cut: true })
+    tick({}, 0.42)
+    assert.equal(f.phase, 'off')
+    assert.ok(!f.preparing)
+    f.spawn(0, pilot)
+    f.prepareLaunch()
+    tick({ forward: 1 })
+    assert.ok(f.powered && !f.preparing)
+    f.spawn(0, pilot)
+    f.prepareLaunch()
+    tick({}, 2)
+    assert.ok(f.powered && f.height > 8 && f.speed < 0.1)
+  })
+  test(pilot + ' tumbles on a direct hit, stays in control on a graze and can opt out', () => {
+    const approach = (speed: number) => {
+      start(pilot)
+      f.p.set(0, 115, 948)
+      f.yaw = f.bodyYaw = -Math.PI / 2
+      f.pitch = 0
+      f.v.set(-speed, 0, 0)
+      f.aim.copy(f.v).normalize()
+      f.speed = f.horizontal = speed
+      f.body.reset(f)
+    }
+    for (const speed of [47, 450, 2680]) {
+      approach(speed)
+      let gap = 0
+      for (let i = 0; i < 80; i++) {
+        tick({ forward: 1 })
+        const pose = f.body.pose
+        for (const b of bones) {
+          const parent = parents[b]
+          if (!parent) continue
+          const anchor = offsets[b].clone().applyQuaternion(pose[parent].q).add(pose[parent].p)
+          gap = Math.max(gap, pose[b].p.distanceTo(anchor))
+        }
+      }
+      assert.ok(f.crashed && f.phase === 'off' && f.thrust === 0)
+      assert.ok(gap < 0.004 && f.p.x > -13, 'joint gap ' + gap + ' at ' + speed)
+      tick({ cut: true })
+      assert.ok(f.powered && !f.crashed)
+    }
+    approach(5)
+    f.p.x = -12.55
+    f.v.z = -220
+    assert.ok(!f.collision.hardImpact(f.p, f.v, DT, f.dhor))
+    approach(300)
+    f.tumbleOnImpact = false
+    tick({ forward: 1 }, 0.3)
+    assert.ok(f.powered && !f.crashed && f.p.x > -13)
+    f.tumbleOnImpact = true
+  })
   test(pilot + ' can look behind while coasting, save the drift and brake deliberately', () => {
     start(pilot)
     tick({ forward: 1 }, 3)

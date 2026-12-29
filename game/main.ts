@@ -26,6 +26,7 @@ async function boot() {
     sound = new Sound(options)
   await RAPIER.init()
   const flight = new Flight(new City(), options.assisted ? 'assisted' : 'momentum')
+  flight.tumbleOnImpact = !options.absorb
   const changeHandling = () => {
     options.assisted = !options.assisted
     flight.setHandling(options.assisted ? 'assisted' : 'momentum')
@@ -136,7 +137,10 @@ async function boot() {
       const [k, step] = key.split('-') as [keyof typeof options, string]
       const d = step === 'up' ? 1 : -1
       if (k === 'assisted') changeHandling()
-      else if (k === 'invert' || k === 'reduced') options[k] = !options[k]
+      else if (k === 'absorb') {
+        options.absorb = !options.absorb
+        flight.tumbleOnImpact = !options.absorb
+      } else if (k === 'invert' || k === 'reduced') options[k] = !options[k]
       else if (k === 'volume') {
         const vol = ((options.audio ? options.volume + 1 : 0) + d + 6) % 6
         options.audio = vol !== 0
@@ -214,9 +218,12 @@ async function boot() {
         sound.volume(true)
         flight.spawn(ui.location)
         view.reset()
-        starting = fromTitle && !options.reduced ? 0.91 : 0
+        starting = fromTitle && !options.reduced ? 1.12 : 0
         lastTier = flight.tier
-        if (ui.location === 0) flight.ignite()
+        if (ui.location === 0) {
+          if (starting) flight.prepareLaunch()
+          else flight.ignite()
+        }
         ui.guide(flight)
         break
       }
@@ -288,7 +295,7 @@ async function boot() {
   })
   function paint() {
     const dt = Math.max(DT, sceneTime - lastDraw)
-    view.draw(intro ? 1 : smooth(0, 0.91, starting), sceneTime, dt, intro || ui.inMenu || view.orbit.active)
+    view.draw(intro ? 1 : smooth(0, 1.12, starting), sceneTime, dt, intro || ui.inMenu || view.orbit.active)
     if (ui.playing) ui.update(flight, view.chase.camera, view.chase.visor, starting > 0.4)
     dirty = false
     lastDraw = sceneTime
@@ -346,6 +353,7 @@ async function boot() {
       pilot: flight.pilot,
       handling: flight.handling,
       coasting: flight.coasting,
+      crashed: flight.crashed,
       phase: flight.phase,
       age: flight.time,
       p: flight.p.toArray(),

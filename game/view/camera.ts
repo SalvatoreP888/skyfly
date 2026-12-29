@@ -16,6 +16,9 @@ export class Chase {
   private reach = 1
   private walk = 1
   private glide = 0
+  private surge = 0
+  private loose = 0
+  private shoulder = 0
   private speedFov = 0
   private skimming = 0
   private shake = 0
@@ -37,6 +40,7 @@ export class Chase {
     this.pitch = f.pitch
     this.walk = f.phase === 'walk' ? 1 : 0
     this.speedFov = this.shake = this.roll = this.glide = this.skimming = 0
+    this.surge = this.loose = this.shoulder = 0
     this.tracking = false
     this.leveling = 0
     this.reach = 1
@@ -74,6 +78,12 @@ export class Chase {
       dt,
     )
     this.glide = damp(this.glide, smooth(7, 37, f.v.dot(f.aim)) * (off ? 0 : 1), 6, dt)
+    // Let the camera fall behind the first burst, then catch up. The
+    // relative arm is bounded even if the pilot is already supersonic.
+    const along = f.accel.dot(f.v) / Math.max(1, f.speed)
+    this.surge = damp(this.surge, motion * smooth(5, 38, f.speed) * clamp(along / 110, -1, 1), 9, dt)
+    this.loose = damp(this.loose, Number(off), 9, dt)
+    this.shoulder = damp(this.shoulder, motion * clamp(-f.bank, -1, 1), 5.9, dt)
     this.speedFov = damp(
       this.speedFov,
       8 * smooth(0, 57, f.speed) + 10 * smooth(56, 445, f.speed) + 3 * f.boom,
@@ -86,7 +96,7 @@ export class Chase {
     this.pitch = f.free
       ? wrap(this.pitch + wrap(f.pitch - this.pitch) * (1 - Math.exp(-25 * dt)))
       : damp(this.pitch, f.pitch, 25, dt)
-    this.roll = damp(this.roll, (-f.bank * 0.14 - 0.065 * Math.sin(f.roll)) * motion, 6, dt)
+    this.roll = damp(this.roll, (-f.bank * 0.2 - 0.149 * Math.sin(f.roll)) * motion, 7, dt)
     const shake = motion * (this.shake * 0.011 + 0.00076 * f.burn)
     const swaying = shake * Math.sin(time * 49)
     const pitch = this.pitch + swaying
@@ -107,16 +117,29 @@ export class Chase {
         (-0.048 - 0.118 * this.glide - 0.052 * this.walk - 0.135 * this.skimming) *
         (1 - smooth(1.08, 1.46, Math.abs(Math.asin(Math.sin(pitch)))))
       this.orient(pitch + tilt, yaw, roll, dt)
-      cam.fov = (this.reduced ? 63 : 58 + this.speedFov - 3 * this.walk + 4 * Number(off)) + 7 * portrait
+      cam.fov =
+        (this.reduced ? 63 : 58 + this.speedFov - 3 * this.walk + 4 * this.loose + 4.7 * this.surge) +
+        7 * portrait
       // Damping is local to the camera arm. The suit won't outrun its camera at Mach 1.
       const boom =
-        3.94 + 0.45 * portrait + 0.44 * f.burn - 0.29 * this.glide + 0.54 * Number(off) + 1.61 * this.skimming
-      const up = 0.55 + 0.15 * this.walk + 0.09 * this.glide + 0.09 * Math.sin(time * 26) * shake
-      const strafe = clamp(-f.bank, -1, 1) * 0.26 + 0.39 * this.walk * (1 - portrait)
+        3.94 +
+        0.45 * portrait +
+        0.35 * f.burn -
+        0.29 * this.glide +
+        0.54 * this.loose +
+        1.61 * this.skimming +
+        0.27 * this.surge
+      const up =
+        0.55 +
+        0.15 * this.walk +
+        0.09 * this.glide +
+        0.09 * Math.sin(time * 26) * shake -
+        0.19 * motion * f.launch ** 2
+      const strafe = this.shoulder * (0.72 - 0.36 * portrait) + 0.39 * this.walk * (1 - portrait)
       offset.set(strafe, up, boom).applyQuaternion(cam.quaternion)
       anchor.copy(f.p)
       if (!off) anchor.add(f.body.recovery)
-      anchor.y += off ? 0.51 : 0.13
+      anchor.y += 0.13 + 0.38 * this.loose
       target.copy(anchor).add(offset)
       const fraction = f.collision.cameraFraction(anchor, target)
       this.reach = Math.min(fraction, damp(this.reach, fraction, 8, dt))
@@ -149,6 +172,7 @@ export class Chase {
       // start leaves the character above the top of the frame during launch.
       target.copy(f.p).add(this.introP)
       cam.position.lerp(target, intro)
+      cam.position.y -= f.compression * 0.24 * motion
       cam.quaternion.slerp(this.introQ, intro)
       cam.fov = mix(cam.fov, this.introFov, intro)
     }

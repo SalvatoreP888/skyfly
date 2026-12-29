@@ -131,6 +131,10 @@ export class Sound {
       }
     }
     switch (name) {
+      case 'charge':
+        event(1250, 4400, 0.14, 0.26)
+        event(this.options.dhor ? 54 : 133, this.options.dhor ? 310 : 590, 0.095, 0.29, true)
+        break
       case 'launch':
       case 'reignite':
         if (this.options.dhor) {

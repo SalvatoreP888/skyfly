@@ -169,12 +169,16 @@ export class Storm {
     }
     pos.needsUpdate = true
     this.glow.visible = f.phase !== 'off'
-    this.arc.visible = f.powered && !reduced
+    this.arc.visible = (f.powered || f.charge > 0.52) && !reduced
     if (!this.glow.visible) return
     const hand = f.body.pose.handR
     center.copy(hammerCenter).applyQuaternion(hand.q).add(hand.p)
     this.glow.position.copy(center)
-    this.charge.value = f.powered ? (reduced ? 0.61 : 0.94 + f.burn * 0.32 + 0.4 * f.launch) : 0.27
+    this.charge.value = f.powered
+      ? reduced
+        ? 0.61
+        : 0.94 + f.burn * 0.32 + 0.4 * f.launch - (f.coasting ? 0.42 * (1 - f.hammer.tension) : 0)
+      : 0.27 + 0.7 * f.charge
     if (!this.arc.visible) return
     const t = f.time * 8.1
     const weight = f.hammer.tension

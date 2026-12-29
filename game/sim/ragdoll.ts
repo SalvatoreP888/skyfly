@@ -369,7 +369,10 @@ export class Ragdoll {
     const wind = smooth(1, 64, v.length() * Math.sqrt(density))
     this.prev.copy(v)
     const hardContact = this.hitSpeed > 3 || this.impactCooldown > 0 || v.lengthSq() > 16
-    const steps = this.flying ? 2 : hardContact ? 6 : 3
+    // Resolve the first blow of a weighted hammer in smaller increments.
+    // The wrist can reverse while the torso is still moving into the wall.
+    const hammerStrike = this.dhor && (this.hitSpeed > 3 || this.impactCooldown > 0.16)
+    const steps = this.flying ? 2 : hammerStrike ? 12 : hardContact ? 6 : 3
     this.world.timestep = dt / steps
     for (let i = 0; i < steps; i++) this.substep(dt / steps, wind)
     for (const b of bones) {

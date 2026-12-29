@@ -14,13 +14,15 @@ A browser flight sandbox with two pilots. Run down an avenue, lift off from a ro
 
 ![Dhor following his hammer over the city](docs/dhor.jpg)
 
-Both pilots use the same controls. Pick one above Launch or return to the main menu to switch. The four paint buttons change to match the pilot. Returning to the other pilot clears the saved approach.
+Both pilots use the same controls. Pick one above Launch or return to the main menu to switch. Atlas plants both feet before liftoff. Dhor raises his hammer first. A flight input skips the short launch windup. The four paint buttons change to match the pilot. Returning to the other pilot clears the saved approach.
 
 ## First flight
 
 **Midtown** begins with a rooftop launch. Hold **W** and drag the view toward a gap. Let go to coast. Look sideways and watch the buildings slide by while your flight path stays the same. Tap **B** to brake to a hover, or thrust again to change course. Hold **Shift** to accelerate through the sound barrier. Tap **X** to switch off the suit. Press **X** again, or release and press **Space**, to recover. On a touchscreen, steer with the left stick and drag the open sky with your other thumb. Release the stick to coast and pull back to brake. Tap the power symbol to cut or restart.
 
 **Momentum** is the default. The winged circle appears when your path separates from your aim. Gravity pulls you down as you coast. A sideways or vertical burst adds to your existing motion. Lean back through vertical to loop, or keep a roll key down for a series of rolls. To fly with automatic braking and a level horizon, choose **Assisted** in Settings or press **T**. The game remembers your choice.
+
+**Hard impacts** in Momentum knock the power out and send you tumbling. You can glance off a wall or land with **C** without losing control. Hit a wall, roof or the water head-on above 42 m/s and you'll need to relight with **X** or the power button. Choose **Settings → Hard impacts → Absorb** to stay powered on contact.
 
 **East River** is a good place to practice. Fly straight to pass under the first bridge, climb above the bridge deck to pass over it, or descend to throw a wake across the water. Press **K** before a maneuver and **L** to try it again. **G** freezes the scene for an orbit shot, even while tumbling.
 

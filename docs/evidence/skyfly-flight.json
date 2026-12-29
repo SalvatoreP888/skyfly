@@ -154,8 +154,8 @@
       "setup": "lateral",
       "impactCues": 0,
       "peakWristDeg": 66.38,
-      "peakWristAfter65msDeg": 42,
-      "maxJointGapMm": 0.08
+      "peakWristAfter65msDeg": 41.99,
+      "maxJointGapMm": 0.17
     },
     {
       "start": "Midtown",
@@ -195,15 +195,15 @@
       "impactCues": 2,
       "peakWristDeg": 72.93,
       "peakWristAfter65msDeg": 60.75,
-      "maxJointGapMm": 0.62
+      "maxJointGapMm": 0.32
     },
     {
       "start": "Park Avenue",
       "setup": "dash",
       "impactCues": 1,
       "peakWristDeg": 84.55,
-      "peakWristAfter65msDeg": 49.93,
-      "maxJointGapMm": 0.41
+      "peakWristAfter65msDeg": 49.69,
+      "maxJointGapMm": 0.49
     },
     {
       "start": "Park Avenue",

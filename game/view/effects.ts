@@ -98,10 +98,11 @@ function jets(u: Rig, suit: Suit) {
   flame.renderOrder = 11
   const a = geo.attributes
   function update(f: Flight, visible: boolean, reduced: boolean) {
-    flame.visible = glow.visible = visible && f.powered && !f.dhor
+    flame.visible = glow.visible = visible && (f.powered || f.preparing) && !f.dhor
     if (!flame.visible) return
-    const cruise = smooth(12, 38, f.v.dot(f.aim))
+    const cruise = smooth(12, 38, f.coasting ? f.speed : f.v.dot(f.aim))
     const charge = f.thrust
+    const jet = f.preparing ? f.charge * 0.12 : f.coasting ? 0.15 + 0.85 * smooth(0.12, 0.54, charge) : 1
     for (let i = 0; i < emitters.length; i++) {
       const [name, x, y, z, w] = emitters[i]
       const joint = f.body.pose[name]
@@ -125,7 +126,7 @@ function jets(u: Rig, suit: Suit) {
       const amplitude = (0.48 + charge * 0.52 + 0.42 * f.burn + 0.35 * f.launch) * (i > 3 ? 0.66 : 1)
       a.origin.setXYZ(i, source.x, source.y, source.z)
       a.axis.setXYZ(i, dir.x, dir.y, dir.z)
-      a.power.setXYZ(i, length, w, amplitude)
+      a.power.setXYZ(i, length * jet, w, amplitude * (f.preparing ? f.charge : Math.sqrt(jet)))
     }
     a.origin.needsUpdate = a.axis.needsUpdate = a.power.needsUpdate = true
   }
