@@ -3,6 +3,10 @@ import type { Flight } from './flight'
 import { smooth } from './math'
 
 const links = 16
+// The widest cross section is 75 mm either side of its center. Its
+// corrugations add up to another 21 mm normal to the ribbon.
+const padding = 0.025
+const flat = new Vector3()
 const back = new Vector3(),
   right = new Vector3(),
   wind = new Vector3()
@@ -11,6 +15,19 @@ const force = new Vector3(),
   sideways = new Vector3(),
   normal = new Vector3()
 const joint = () => ({ p: new Vector3(), tangent: new Vector3(), across: new Vector3() })
+
+function layFlat(segment: ReturnType<typeof joint>, ground: number) {
+  const height = segment.p.y - ground
+  if (height >= 0.16) return
+  // Turn the ribbon across the floor as it settles. Preserve which edge
+  // is which so a passing bend cannot swap the two sides of the mesh.
+  flat.set(segment.tangent.z, 0, -segment.tangent.x)
+  if (flat.lengthSq() < 1e-8) flat.copy(segment.across).setY(0)
+  if (flat.lengthSq() < 1e-8) flat.set(1, 0, 0)
+  flat.normalize()
+  if (segment.across.dot(flat) < 0) flat.negate()
+  segment.across.lerp(flat, 1 - smooth(padding, 0.16, height)).normalize()
+}
 
 /** A pair of split scarf tails anchored to Dhor's collar. The chain stores
  * directions rather than positions so the fabric cannot stretch or teleport
@@ -34,8 +51,12 @@ export class Sash {
         .set(-0.171 + k * 0.016, 0.49, 0.218 - k * 0.004)
         .applyQuaternion(chest.q)
         .add(chest.p)
+      // The back of the collar can lie under the contact plane when
+      // the pilot lands face up. The cloth is trapped above that plane.
+      first.p.y = Math.max(first.p.y, f.ground + padding)
       first.tangent.copy(back).addScaledVector(right, -0.44).normalize()
       first.across.copy(right)
+      layFlat(first, f.ground)
       for (let i = 1; i <= links; i++) {
         const u = i / links,
           prev = tail[i - 1],
@@ -56,10 +77,18 @@ export class Sash {
         if (reset) segment.tangent.copy(force)
         else segment.tangent.lerp(force, 1 - Math.exp((-dt * (19 + air * 12)) / (1 + u * 1.4)))
         segment.tangent.normalize()
-        const clearance = prev.p.y - f.ground - 0.055
-        if (clearance < step && segment.tangent.y * step < -clearance) {
-          segment.tangent.y = Math.min(1, -clearance / step)
-          segment.tangent.addScaledVector(back, 0.25).normalize()
+        const clearance = prev.p.y - f.ground - padding
+        if (segment.tangent.y * step < -clearance) {
+          // Preserve the length of every link. Renormalizing after
+          // clamping its height alone can put the end below ground again.
+          const y = Math.max(-1, Math.min(1, -clearance / step))
+          flat.copy(segment.tangent).addScaledVector(back, 0.25).setY(0)
+          if (flat.lengthSq() < 1e-8) flat.copy(prev.tangent).setY(0)
+          if (flat.lengthSq() < 1e-8) flat.set(1, 0, 0)
+          segment.tangent
+            .copy(flat)
+            .setLength(Math.sqrt(1 - y * y))
+            .setY(y)
         }
         segment.p.copy(prev.p).addScaledVector(segment.tangent, step)
         sideways.copy(right).addScaledVector(back, flutter * 0.8)
@@ -68,6 +97,7 @@ export class Sash {
         tip.crossVectors(normal, segment.tangent).normalize()
         if (tip.dot(prev.across) < 0) tip.negate()
         segment.across.copy(prev.across).lerp(tip, 0.71).normalize()
+        layFlat(segment, f.ground)
       }
     }
   }

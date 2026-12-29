@@ -611,6 +611,34 @@ test('Dhor can boost under the bridge, roll and cut while the scarf keeps its le
   }
 })
 
+test("Dhor's scarf settles above the street and roof without stretching either tail", () => {
+  const pilot = new Flight(city)
+  try {
+    for (const site of [0, 1])
+      for (const delay of [0, 60, 180, 240, 342]) {
+        pilot.time = 0
+        pilot.spawn(site, 'dhor')
+        const rest = neutral()
+        for (let i = 0; i < delay; i++) pilot.tick(rest)
+        for (let i = 0; i < 390; i++) {
+          rest.cut = i === 0
+          pilot.tick(rest)
+          for (const [k, tail] of pilot.sash.strands.entries())
+            for (const [j, link] of tail.entries()) {
+              // Even at maximum ribbon width and ripple, both outer edges
+              // must clear the plane. Also test the collar when lying face up.
+              const low = link.p.y - Math.abs(link.across.y) * 0.075 - 0.021
+              if (low < pilot.ground)
+                assert.fail(JSON.stringify({ site, delay, i, k, j, low, ground: pilot.ground }))
+              if (j) near(link.p.distanceTo(tail[j - 1].p), (k === 0 ? 1.39 : 1.14) / 16, 1e-6)
+            }
+        }
+      }
+  } finally {
+    pilot.dispose()
+  }
+})
+
 test('a low camera arm clears the avenue through a full orbit but stops at walls and floors', () => {
   const eye = new Vector3(0, 1.0708508540788622, 974)
   const end = new Vector3(0.3920387263457453, 0.2349997842051087, 977.920478344575)
